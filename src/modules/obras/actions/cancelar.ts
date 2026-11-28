@@ -20,7 +20,7 @@ const cancelarSchema = z.object({ projetoId: idSchema, motivo: z.string().trim()
 /** Prévia (só leitura) do que cancelar a obra muda e do que o sistema NÃO desfaz. O servidor recalcula tudo ao cancelar. */
 export async function previaCancelarObraAcao(projetoIdBruto: string): Promise<ResultadoAcao<PreviaDoCancelamento>> {
   const sessao = await exigirSessao();
-  if (!can(sessao, "cancelar", "obra")) return falha("Sem permissão.");
+  if (!can(sessao, "cancelar", "obra") || !can(sessao, "ver", "valores")) return falha("Sem permissão.");
   const id = idSchema.safeParse(projetoIdBruto);
   if (!id.success) return falha("Obra inválida.");
   return executar("obras.previaCancelar", async () => sucesso(await previaDoCancelamento(prisma, id.data)));

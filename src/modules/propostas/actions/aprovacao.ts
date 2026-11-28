@@ -86,7 +86,7 @@ export async function reabrirRevisaoAcao(propostaIdBruto: string): Promise<Resul
 /** Prévia (só leitura) do que desfazer a aprovação causa. O servidor recalcula tudo ao desfazer. */
 export async function previaDesfazerAcao(propostaIdBruto: string): Promise<ResultadoAcao<PreviaDoDesfazer>> {
   const sessao = await exigirSessao();
-  if (!can(sessao, "desfazer", "aprovacao")) return falha("Sem permissão.");
+  if (!can(sessao, "desfazer", "aprovacao") || !can(sessao, "ver", "valores")) return falha("Sem permissão.");
   const id = idSchema.safeParse(propostaIdBruto);
   if (!id.success) return falha("Proposta inválida.");
   return executar("propostas.previaDesfazer", async () => sucesso(await previaDoDesfazer(prisma, id.data)));
@@ -97,7 +97,7 @@ const previaTrocaSchema = z.object({ deId: idSchema, paraId: idSchema, opcaoId: 
 /** Prévia (só leitura) do que trocar a aprovação muda: parcelas, valor fechado, etapas, prazo e tarefas. */
 export async function previaTrocaAcao(entrada: z.input<typeof previaTrocaSchema>): Promise<ResultadoAcao<PreviaDaTroca>> {
   const sessao = await exigirSessao();
-  if (!can(sessao, "desfazer", "aprovacao")) return falha("Sem permissão.");
+  if (!can(sessao, "desfazer", "aprovacao") || !can(sessao, "ver", "valores")) return falha("Sem permissão.");
   const lido = previaTrocaSchema.safeParse(entrada);
   if (!lido.success) return falhaDeValidacao(lido.error);
   return executar("propostas.previaTroca", async () => sucesso(await previaDaTroca(prisma, { deId: lido.data.deId, paraId: lido.data.paraId, opcaoId: lido.data.opcaoId || null, formaPagamento: lido.data.formaPagamento })));

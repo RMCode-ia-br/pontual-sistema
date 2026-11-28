@@ -317,7 +317,7 @@ describe("matriz gerada: cada Server Action × cada perfil", () => {
 
     it("o Escritório só tem ação destrutiva em Comercial, Obras e Financeiro", () => {
       const fora = escritorioDestrutivasPermitidas
-        .filter((i) => modulosDaAcao(i).some((m) => !MODULOS_COM_DESTRUTIVA_DO_ESCRITORIO.has(m) && m !== TRANSVERSAL))
+        .filter((i) => modulosDaAcao(i).some((m) => !MODULOS_COM_DESTRUTIVA_DO_ESCRITORIO.has(m) && m !== TRANSVERSAL && m !== "Transversal (valores e custo)"))
         .map((i) => `${i.nome} (${modulosDaAcao(i).join(" + ")})`);
       expect(fora).toEqual([]);
     });
