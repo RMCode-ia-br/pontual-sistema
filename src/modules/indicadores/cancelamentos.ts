@@ -5,9 +5,9 @@ import { prisma } from "@/lib/db";
 import { limitesEmInstantes, type Periodo } from "@/lib/periodo";
 
 /**
- * "Cancelado depois de aprovado" (decisão do Marcelo, 2026-11-13, decisão 130): a venda de um projeto que depois
- * CANCELA continua no "Vendido" do mês em que foi aprovada (os meses passados nunca mudam); o cancelamento aparece em linha
- * própria, no mês em que aconteceu. Uma obra cancelada = o projeto está CANCELADO, tem proposta ainda APROVADA e entrou em
+ * Obras canceladas no período (decisão 185, do Marcelo, 2026-11-28, que SUBSTITUI a 130): a venda de uma obra que depois CANCELA
+ * SAI do "Vendido" do mês em que foi aprovada, retroativamente (a função única é `venda-valida.ts`). Esta lista só INFORMA o que
+ * saiu e quando foi cancelada; é o único lugar que lê o contrário do "Vendido", de propósito. Uma obra cancelada = o projeto está CANCELADO, tem proposta ainda APROVADA e entrou em
  * "Cancelado" dentro do período (pelo histórico de fases, em horário de São Paulo).
  *
  * Isto NÃO é a "aprovação desfeita" da Fase 7A.1: desfazer uma aprovação deixa a proposta de ser aprovada (deixa de
@@ -32,7 +32,7 @@ export type CanceladoDepoisDeAprovado = {
   titulo: string;
   cliente: string;
   canceladoEm: Date;
-  /** Soma das propostas aprovadas do projeto: o mesmo valor que entrou no Vendido, no mês de cada aprovação. */
+  /** Soma das propostas aprovadas do projeto: o valor que SAIU do Vendido, no mês de cada aprovação. */
   valorAprovadoCentavos: number;
   /** Data do primeiro aceite (o mês em que a venda foi contada). */
   aprovadoEm: Date | null;
@@ -52,7 +52,7 @@ export async function cancelamentosNoPeriodo(p: Periodo): Promise<ResumoDosCance
   return { projetos, valorAprovadoCentavos: soma._sum.valorAprovadoCentavos ?? 0 };
 }
 
-/** A lista que explica o número: cada obra cancelada no período, com o valor que tinha sido vendido. */
+/** A lista que explica o número: cada obra cancelada no período, com o valor que saiu das vendas. */
 export async function listarCancelamentos(p: Periodo): Promise<{ linhas: CanceladoDepoisDeAprovado[]; truncado: boolean }> {
   const { inicio, fimExclusivo } = limitesEmInstantes(p);
   const encontrados = await prisma.projeto.findMany({

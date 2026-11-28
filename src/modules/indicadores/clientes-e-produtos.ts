@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { fecharMixComOutros, precoPorM2, type LinhaDoMix } from "@/lib/dominio/relatorios-comerciais";
 import { limitesEmInstantes, somarMeses, type Periodo } from "@/lib/periodo";
+import { VENDA_VALIDA_SQL } from "./venda-valida";
 
 /**
  * Relatórios de CLIENTES (reativação e cidade) e de PRODUTOS E PREÇOS (mix e preço por m²), Fase 7B, Bloco 6. A venda é a
@@ -46,7 +47,7 @@ export async function clientesParaReativar(referencia: string, meses: number = M
                     WHERE j2."clienteId" = c.id AND p2.status = 'ENVIADA' AND p2."deletadoEm" IS NULL AND j2."deletadoEm" IS NULL) AS aberta,
            count(*) OVER ()::int AS todos
       FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId" JOIN "Cliente" c ON c.id = j."clienteId"
-     WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND c."deletadoEm" IS NULL AND pr."aceitaEm" IS NOT NULL
+     WHERE ${VENDA_VALIDA_SQL} AND c."deletadoEm" IS NULL AND pr."aceitaEm" IS NOT NULL
      GROUP BY c.id
     HAVING ${SP('max(pr."aceitaEm")')} <= ${limite}::date
      ORDER BY max(pr."aceitaEm") ASC, c.nome
@@ -75,7 +76,7 @@ export async function clientesPorCidade(p: Periodo): Promise<LinhaDeCidade[]> {
            mode() WITHIN GROUP (ORDER BY upper(btrim(e.uf))) FILTER (WHERE btrim(coalesce(e.uf, '')) <> '') AS uf,
            count(DISTINCT j."clienteId")::int AS clientes, count(DISTINCT j.id)::int AS obras, COALESCE(sum(pr."valorAprovadoCentavos"), 0)::bigint AS total
       FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId" LEFT JOIN "EnderecoCliente" e ON e.id = j."enderecoObraId"
-     WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}
+     WHERE ${VENDA_VALIDA_SQL} AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}
      GROUP BY NULLIF(lower(public.f_unaccent(btrim(coalesce(e.cidade, '')))), '') ORDER BY total DESC, cidade NULLS LAST`;
   return linhas.map((l) => ({ cidade: l.cidade, uf: l.uf, clientes: l.clientes, obras: l.obras, vendidoCentavos: num(l.total) }));
 }
@@ -108,7 +109,7 @@ export async function mixPorTipologia(p: Periodo): Promise<MixDeTipologia> {
   const base = Prisma.sql`
     SELECT pr.id, pr."opcaoAprovadaId", pr."valorAprovadoCentavos" AS valor, pr.snapshot
       FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-     WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}`;
+     WHERE ${VENDA_VALIDA_SQL} AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}`;
   const itens = Prisma.sql`
     SELECT v.id AS "propostaId", ip.id AS "itemId", ip."tipologiaId", ip."precoTotalCentavos" AS preco,
            COALESCE((SELECT sum(m."larguraMm"::bigint * m."alturaMm" * m.quantidade) FROM "ItemPropostaMedida" m WHERE m."itemId" = ip.id AND m."deletadoEm" IS NULL), 0) AS mm2
@@ -165,7 +166,7 @@ export async function precoMedioPorM2(p: Periodo, por: DimensaoDePreco): Promise
     WITH v AS (
       SELECT pr.id, pr."opcaoAprovadaId", to_char(${SP('pr."aceitaEm"')}, 'YYYY-MM') AS mes
         FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}),
+       WHERE ${VENDA_VALIDA_SQL} AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}),
     it AS (
       SELECT v.mes, ${coluna} AS dimensao, ip."precoTotalCentavos" AS preco,
              COALESCE((SELECT sum(m."larguraMm"::bigint * m."alturaMm" * m.quantidade) FROM "ItemPropostaMedida" m WHERE m."itemId" = ip.id AND m."deletadoEm" IS NULL), 0) AS mm2
@@ -176,7 +177,7 @@ export async function precoMedioPorM2(p: Periodo, por: DimensaoDePreco): Promise
   const contagens = await prisma.$queryRaw<{ sem_medida: number; sem_dimensao: number }[]>`
     WITH v AS (
       SELECT pr.id, pr."opcaoAprovadaId" FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo})
+       WHERE ${VENDA_VALIDA_SQL} AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo})
     SELECT count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM "ItemPropostaMedida" m WHERE m."itemId" = ip.id AND m."deletadoEm" IS NULL))::int AS sem_medida,
            count(*) FILTER (WHERE ${coluna} IS NULL)::int AS sem_dimensao
       FROM v JOIN "ItemProposta" ip ON ip."propostaId" = v.id AND ip."opcaoId" = v."opcaoAprovadaId" AND ip."deletadoEm" IS NULL`;

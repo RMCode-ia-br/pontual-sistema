@@ -368,7 +368,7 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 ## Fase 7C: cancelar obra aprovada (Bloco 8)
 - [ ] **Devolver ao cliente o dinheiro já recebido segue como estorno manual e separado** (Financeiro, em cada recebimento). O cancelamento não estorna nada: a parcela com recebimento fica como está e a prévia e a mensagem avisam disso.
 - [ ] **Compras, saídas de estoque, retalhos, sucata, contas a pagar, despesas, agendamentos e chamados em aberto da obra NÃO são desfeitos**, só avisados na prévia, com onde tratar cada um. Decidir com o Marcelo se algum deles deve ser cancelado junto (hoje não, para não apagar custo real).
-- [ ] Obra cancelada some de `/obras` (a lista só traz aprovadas, em execução e concluídas) e a página dela redireciona: ela continua no relatório de vendas ("cancelado depois de aprovado") e na página do projeto para quem tem Comercial.
+- [x] Obra cancelada: aparece na aba "Canceladas" de `/obras` (selo com a data); a página da obra continua redirecionando e o projeto fica na página do projeto para quem tem Comercial. **Decisão 185:** a venda dela sai do mês da aprovação (substitui a regra de "continua no Vendido").
 
 ## Fase 7C: revisão sênior (o que ficou aberto; nenhum item é bloqueio do mês de teste)
 - [ ] **Clientes e parceiros para quem só VÊ Clientes** (Campo): a lista ainda traz documento (CPF/CNPJ), origem e e-mail e a busca aceita documento e e-mail; tirar as colunas e a busca por esses campos sem "editar cliente". Idem o detalhe de e-mail na busca global.

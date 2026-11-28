@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { limitesDeCalendario, limitesEmInstantes, ultimosMeses, type Periodo } from "@/lib/periodo";
 
 import { exigirDadosDoAceite } from "./dados-do-aceite";
+import { VENDA_VALIDA_SQL } from "./venda-valida";
 
 /**
  * Faturamento mensal dos últimos 12 meses, com nota e sem nota separados (sem RBT12, sem imposto calculado).
@@ -42,7 +43,7 @@ export async function faturamentoMensal(hoje: string, meses = 12): Promise<{ per
              COALESCE(sum(pr."repasseCartaoAprovadoCentavos"), 0)::bigint AS "repasseCartao",
              string_agg(pr."numero", ', ') FILTER (WHERE pr."valorAprovadoCentavos" IS NOT NULL AND (pr."valorReferenciaAprovadoCentavos" IS NULL OR pr."ajusteAprovadoCentavos" IS NULL OR pr."acrescimoNotaAprovadoCentavos" IS NULL OR pr."repasseCartaoAprovadoCentavos" IS NULL)) AS "numerosIncompletos"
         FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL
+       WHERE ${VENDA_VALIDA_SQL}
          AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}
        GROUP BY 1, 2`,
     prisma.$queryRaw<LinhaRecebido[]>`

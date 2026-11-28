@@ -35,9 +35,15 @@ export function ListaDeObras({ obras }: { obras: ObraDaLista[] }) {
       {obras.map((o) => (
         <li key={o.id} className="grid gap-2 rounded-xl border p-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.6fr)_minmax(0,1.6fr)_auto] lg:items-center lg:gap-4">
           <div className="min-w-0">
-            <Link href={`/obras/${o.id}`} className="font-medium hover:underline">
-              {o.titulo}
-            </Link>
+            {o.status === "CANCELADO" ? (
+              <span className="font-medium">
+                {o.titulo} <Badge variant="destructive">Cancelada{o.canceladaEm ? ` em ${o.canceladaEm.split("-").reverse().join("/")}` : ""}</Badge>
+              </span>
+            ) : (
+              <Link href={`/obras/${o.id}`} className="font-medium hover:underline">
+                {o.titulo}
+              </Link>
+            )}
             <p className="text-muted-foreground text-xs">
               {o.codigo} · {o.clienteNome}
               {o.responsavelNome ? ` · ${o.responsavelNome}` : ""}

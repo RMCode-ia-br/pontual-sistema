@@ -17,7 +17,7 @@ import { visaoDoPrazo, type PrazoDaObraVisao } from "./visao";
 /** A lista calcula em memória (prazo, semáforo e pontualidade são derivados): o limite protege a consulta. */
 export const LIMITE_DE_OBRAS = 300;
 
-export type SituacaoDaLista = "andamento" | "concluidas";
+export type SituacaoDaLista = "andamento" | "concluidas" | "canceladas";
 export const SEMAFOROS: readonly Semaforo[] = ["VERDE", "AMARELO", "VERMELHO"];
 
 export type FiltrosDeObras = {
@@ -41,7 +41,7 @@ export function lerFiltrosDeObras(brutos: Record<string, string | string[] | und
   const etapa = um(brutos.etapa);
   const semaforo = um(brutos.semaforo);
   return {
-    situacao: um(brutos.situacao) === "concluidas" ? "concluidas" : "andamento",
+    situacao: um(brutos.situacao) === "concluidas" ? "concluidas" : um(brutos.situacao) === "canceladas" ? "canceladas" : "andamento",
     busca: termoDeBusca(um(brutos.busca)),
     etapa: (TIPOS_DE_ETAPA as readonly string[]).includes(etapa ?? "") ? (etapa as TipoDeEtapa) : undefined,
     semaforo: (SEMAFOROS as readonly string[]).includes(semaforo ?? "") ? (semaforo as Semaforo) : undefined,
@@ -71,6 +71,8 @@ export type ObraDaLista = {
   semaforo: Semaforo | null;
   prazo: PrazoDaObraVisao;
   dataConclusao: string | null;
+  /** Só nas canceladas: dia (aaaa-mm-dd) em que a obra foi cancelada. O motivo está na linha do tempo do projeto e na auditoria. */
+  canceladaEm: string | null;
 };
 
 export type ResumoDaLista = { total: number; vermelhas: number; amarelas: number; semPrazo: number };
@@ -88,22 +90,23 @@ export async function listarObras(filtros: FiltrosDeObras, agora: Date = new Dat
   const idsDaBusca = busca ? await idsDeProjetos(busca) : null;
   const where: Prisma.ProjetoWhereInput = {
     deletadoEm: null,
-    status: andamento ? { in: ["APROVADO", "EM_EXECUCAO"] } : "CONCLUIDO",
+    status: andamento ? { in: ["APROVADO", "EM_EXECUCAO"] } : filtros.situacao === "canceladas" ? "CANCELADO" : "CONCLUIDO",
     ...(filtros.responsavelId ? { responsavelId: filtros.responsavelId } : {}),
-    ...(!andamento && (de || ate) ? { dataConclusao: { ...(de ? { gte: de } : {}), ...(ate ? { lte: ate } : {}) } } : {}),
+    ...(filtros.situacao === "concluidas" && (de || ate) ? { dataConclusao: { ...(de ? { gte: de } : {}), ...(ate ? { lte: ate } : {}) } } : {}),
     ...(idsDaBusca ? { id: { in: idsDaBusca } } : {}),
   };
 
   const [projetos, periodos, cfg] = await Promise.all([
     prisma.projeto.findMany({
       where,
-      orderBy: andamento ? [{ prazoFinalPrometido: { sort: "asc", nulls: "last" } }, { criadoEm: "desc" }] : [{ dataConclusao: "desc" }],
+      orderBy: andamento ? [{ prazoFinalPrometido: { sort: "asc", nulls: "last" } }, { criadoEm: "desc" }] : filtros.situacao === "canceladas" ? [{ atualizadoEm: "desc" }] : [{ dataConclusao: "desc" }],
       take: LIMITE_DE_OBRAS,
       include: {
         cliente: { select: { nome: true } },
         responsavel: { select: { nome: true } },
         etapas: { where: { deletadoEm: null }, orderBy: { ordem: "asc" }, select: { id: true, tipo: true, nome: true, ordem: true, status: true, inicioPrevisto: true, fimPrevisto: true, equipeId: true, equipe: { select: { nome: true } } } },
         pausas: { where: { deletadoEm: null }, select: { inicio: true, fim: true, justificada: true } },
+        historicoFases: { where: { para: "CANCELADO" }, orderBy: { criadoEm: "desc" }, take: 1, select: { criadoEm: true } },
       },
     }),
     carregarPeriodosDeFeriado(prisma),
@@ -154,6 +157,7 @@ export async function listarObras(filtros: FiltrosDeObras, agora: Date = new Dat
       semaforo: semaforoDaObra(etapas, prazo.comPausas, p.status === "CONCLUIDO", hoje, diasAlerta),
       prazo,
       dataConclusao: dia(p.dataConclusao),
+      canceladaEm: p.status === "CANCELADO" ? dataLocalDoInstante(p.historicoFases[0]?.criadoEm ?? p.atualizadoEm) : null,
     };
   });
 
@@ -183,7 +187,7 @@ export async function listarObras(filtros: FiltrosDeObras, agora: Date = new Dat
     amarelas: linhas.filter((l) => l.semaforo === "AMARELO").length,
     semPrazo: linhas.filter((l) => !l.prazo.definido).length,
   };
-  const pontualidade = andamento ? null : resumirPontualidade(linhas.map((l): AvaliacaoDeObra => l.prazo.pontualidade ?? { avaliavel: false }));
+  const pontualidade = filtros.situacao !== "concluidas" ? null : resumirPontualidade(linhas.map((l): AvaliacaoDeObra => l.prazo.pontualidade ?? { avaliavel: false }));
   const truncado = projetos.length >= LIMITE_DE_OBRAS;
   // Só quando cortou: quantas obras existem de fato com os filtros do banco (para a tela dizer "300 de N").
   const totalNoBanco = truncado ? await prisma.projeto.count({ where }) : null;

@@ -6,6 +6,7 @@ import { ticketMedio } from "@/lib/dominio/indicadores";
 import { limitesEmInstantes, type Periodo } from "@/lib/periodo";
 
 import { exigirDadosDoAceite } from "./dados-do-aceite";
+import { propostaVendida, VENDA_VALIDA_SQL } from "./venda-valida";
 
 /**
  * Vendido (decisão 116): soma do valor aprovado de cada PROPOSTA aprovada, pela data do aceite. Cada parte de uma obra
@@ -19,7 +20,7 @@ import { exigirDadosDoAceite } from "./dados-do-aceite";
 /** A MESMA cláusula do painel, do relatório de vendas e da lista: propostas aprovadas no período. */
 export function ondeVendas(p: Periodo): Prisma.PropostaWhereInput {
   const { inicio, fimExclusivo } = limitesEmInstantes(p);
-  return { status: "APROVADA", deletadoEm: null, projeto: { deletadoEm: null }, aceitaEm: { gte: inicio, lt: fimExclusivo } };
+  return { ...propostaVendida(), aceitaEm: { gte: inicio, lt: fimExclusivo } };
 }
 
 export type Vendido = {
@@ -49,7 +50,7 @@ export async function vendidoNoPeriodo(p: Periodo): Promise<Vendido> {
               OR pr."acrescimoNotaAprovadoCentavos" IS NULL OR pr."repasseCartaoAprovadoCentavos" IS NULL)) AS incompleta
         FROM "Proposta" pr
         JOIN "Projeto" j ON j.id = pr."projetoId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL
+       WHERE ${VENDA_VALIDA_SQL}
          AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}
     )
     SELECT "comNotaFiscal" AS "comNota", count(*)::int AS propostas,

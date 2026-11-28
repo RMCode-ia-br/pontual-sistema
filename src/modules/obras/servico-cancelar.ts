@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { ErroNegocio } from "@/lib/acoes";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { bloqueiosDoCancelamento, planoDoCancelamento, textoDoCancelamento, type Bloqueio, type FatosDoCancelamento, type PlanoDoCancelamento } from "@/lib/dominio/cancelar-obra";
-import { formatarData } from "@/lib/formatadores";
+import { dataLocalDoInstante, formatarData } from "@/lib/formatadores";
 import { registrarInteracao } from "@/modules/interacoes/registrar";
 import { mudarFaseDoProjeto } from "@/modules/projetos/servico";
 
@@ -14,10 +14,21 @@ type Usuario = { id: string; nome: string };
 
 const ROTULO_AGENDAMENTO: Record<string, string> = { MEDICAO_EXATA: "medição exata", MEDICAO_VIDROS: "medição dos vidros", INSTALACAO: "instalação", ENTREGA: "entrega", VISITA_TECNICA: "visita técnica", ASSISTENCIA: "assistência", REUNIAO: "reunião" };
 
+/** Soma o valor aprovado por mês do aceite (AAAA-MM, horário de São Paulo), em ordem. */
+function somarVendasPorMes(propostas: { aceitaEm: Date | null; valorAprovadoCentavos: number | null }[]): { mes: string; valorCentavos: number }[] {
+  const porMes = new Map<string, number>();
+  for (const p of propostas) {
+    if (!p.aceitaEm) continue;
+    const mes = dataLocalDoInstante(p.aceitaEm).slice(0, 7);
+    porMes.set(mes, (porMes.get(mes) ?? 0) + (p.valorAprovadoCentavos ?? 0));
+  }
+  return [...porMes.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([mes, valorCentavos]) => ({ mes, valorCentavos }));
+}
+
 /** Lê os fatos que decidem se a obra pode ser cancelada e o que o cancelamento muda. Usado na transação (depois dos locks) e na prévia. */
 export async function lerFatosDoCancelamento(db: Db, projetoId: string, projetoStatus: string, agora: Date): Promise<FatosDoCancelamento & { parcelaIds: string[] }> {
-  const [aprovadas, parcelas, tarefas, eventos, compras, saidas, retalhos, sucata, pagar, despesas, chamados] = await Promise.all([
-    db.proposta.count({ where: { projetoId, status: "APROVADA", deletadoEm: null } }),
+  const [propostasAprovadas, parcelas, tarefas, eventos, compras, saidas, retalhos, sucata, pagar, despesas, chamados] = await Promise.all([
+    db.proposta.findMany({ where: { projetoId, status: "APROVADA", deletadoEm: null }, select: { aceitaEm: true, valorAprovadoCentavos: true } }),
     db.contaReceber.findMany({
       where: { projetoId, propostaId: { not: null }, deletadoEm: null },
       orderBy: [{ ordem: "asc" }, { id: "asc" }],
@@ -35,7 +46,8 @@ export async function lerFatosDoCancelamento(db: Db, projetoId: string, projetoS
   ]);
   return {
     projetoStatus,
-    temPropostaAprovada: aprovadas > 0,
+    temPropostaAprovada: propostasAprovadas.length > 0,
+    vendas: somarVendasPorMes(propostasAprovadas),
     parcelaIds: parcelas.map((p) => p.id),
     parcelas: parcelas.map((p) => ({ ordem: p.ordem, status: p.status, valorCentavos: p.valorCentavos, valorPagoCentavos: p.valorPagoCentavos, lancamentosAtivos: p.lancamentos.length })),
     tarefasAbertas: tarefas,
@@ -67,7 +79,7 @@ export type ResultadoCancelarObra = { projetoId: string; codigo: string; parcela
  * Cancela uma obra já aprovada (decisão 183), numa transação só. Ordem de locks: projeto → parcelas (a mesma da aprovação, do
  * desfazer e do recebimento). Os bloqueios são LIDOS DEPOIS dos locks. O que muda: o projeto vai para CANCELADO pela função de
  * fases (histórico, que alimenta a linha "cancelado depois de aprovado"); parcelas SEM recebimento ficam canceladas; tarefas
- * abertas são canceladas. O que NÃO muda: a proposta continua aprovada (a venda do mês da aprovação não some), parcelas com
+ * abertas são canceladas. A venda SAI dos meses da aprovação (decisão 185: derivado do status CANCELADO, nada gravado). O que NÃO muda: a proposta continua aprovada, parcelas com
  * recebimento, etapas (histórico), compras, estoque, contas a pagar, despesas e chamados (só avisados).
  */
 export async function cancelarObraAprovada(tx: Tx, e: EntradaCancelarObra): Promise<ResultadoCancelarObra> {
@@ -131,6 +143,9 @@ export async function cancelarObraAprovada(tx: Tx, e: EntradaCancelarObra): Prom
       motivo,
       parcelasCanceladas: parcelas.map((p) => ({ id: p.id, ordem: p.ordem, valorCentavos: p.valorCentavos, statusAntes: p.status })),
       parcelasQueFicam: plano.parcelasQueFicam,
+      // Regra do Marcelo (decisão 185): estas vendas saem dos meses da aprovação; guardadas aqui com a data do cancelamento.
+      vendasQueSaem: plano.vendasQueSaem,
+      canceladaEm: agora.toISOString(),
       tarefasCanceladas: tarefas.map((t) => ({ id: t.id, titulo: t.titulo })),
       avisos: plano.avisos.map((a) => a.codigo),
     },

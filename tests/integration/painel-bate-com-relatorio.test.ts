@@ -161,7 +161,7 @@ async function vendasSql(de: string, ate: string) {
             COALESCE(sum(pr."repasseCartaoAprovadoCentavos"), 0)::text AS cartao,
             count(*)::int AS propostas, count(DISTINCT pr."projetoId")::int AS projetos
        FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-      WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL
+      WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND j.status <> 'CANCELADO'
         AND ${EM_SP(`pr."aceitaEm"`)} BETWEEN $1::date AND $2::date`,
     [de, ate],
   );
@@ -270,8 +270,8 @@ beforeAll(async () => {
   await perdido("Fech perdido sem proposta enviada", "2020-01-05T12:00:00Z", false); // não conta
   await perdido("Fech perdido fora (depois)", "2020-02-01T03:00:00Z", true); // 01/02 às 00:00 em SP: fora
 
-  // ----- Cancelado depois de aprovado (janeiro/2020) -----
-  // Nenhuma tela leva uma obra aprovada a "Cancelado" ainda: o teste grava o histórico direto.
+  // ----- Obras canceladas (janeiro/2020; decisão 185: a venda de obra cancelada SAI do mês da aprovação, nenhuma entra no Vendido) -----
+  // O teste grava o status e o histórico direto (a ação "Cancelar a obra" tem teste próprio).
   const cancelada = async (titulo: string, aceitaEm: string, valor: number, canceladoEm: string, entraNoVendido: boolean) => {
     const p = await projeto(titulo, { status: "CANCELADO" });
     await venda(p.id, { aceitaEm, valor }, entraNoVendido);
@@ -279,7 +279,7 @@ beforeAll(async () => {
     return p;
   };
   await cancelada("Canc mes diferente", "2019-12-10T15:00:00Z", 500_000, "2020-01-15T15:00:00Z", false); // aprovada em dezembro, cancelada em janeiro: DENTRO
-  await cancelada("Canc mesmo mes", "2020-01-08T15:00:00Z", 300_000, "2020-01-25T15:00:00Z", true); // aprovada e cancelada em janeiro: DENTRO (e continua no Vendido de janeiro)
+  await cancelada("Canc mesmo mes", "2020-01-08T15:00:00Z", 300_000, "2020-01-25T15:00:00Z", false); // aprovada e cancelada em janeiro: DENTRO da lista e FORA do Vendido de janeiro
   await cancelada("Canc borda 23h59 do dia 31", "2019-11-05T15:00:00Z", 111_100, "2020-02-01T02:59:00Z", false); // 31/01 23:59 SP: DENTRO
   await cancelada("Canc borda 00h01 do dia 1", "2019-11-06T15:00:00Z", 222_200, "2020-01-01T03:01:00Z", false); // 01/01 00:01 SP: DENTRO
   await cancelada("Canc fora fevereiro", "2019-11-07T15:00:00Z", 333_300, "2020-02-01T03:01:00Z", false); // 01/02 00:01 SP: fora
@@ -451,21 +451,21 @@ describe("Vendido com forma de pagamento: ajuste, repasse de nota e repasse de c
 });
 
 describe("Vendido: painel × relatório de vendas × SQL independente", () => {
-  it("com nota R$ 12.600,00, sem nota R$ 17.000,00, total R$ 29.600,00, repasse R$ 600,00, 5 propostas em 4 projetos, ticket R$ 7.400,00", async () => {
+  it("com nota R$ 12.600,00, sem nota R$ 14.000,00, total R$ 26.600,00, repasse R$ 600,00, 4 propostas em 3 projetos, ticket R$ 8.866,67", async () => {
     const painel = await vendidoNoPeriodo(JAN);
     const sql = await vendasSql(JAN.de, JAN.ate);
 
-    // À mão: sem nota 1.000.000 + 400.000 + 300.000 (a obra aprovada e depois cancelada em janeiro continua no Vendido);
+    // À mão: sem nota 1.000.000 + 400.000 (a obra aprovada e depois cancelada em janeiro NÃO conta: decisão 185);
     // com nota 1.050.000 + 210.000; repasse 50.000 + 10.000.
-    expect(painel.semNotaCentavos).toBe(1_700_000);
+    expect(painel.semNotaCentavos).toBe(1_400_000);
     expect(painel.comNotaCentavos).toBe(1_260_000);
-    expect(painel.totalCentavos).toBe(2_960_000);
+    expect(painel.totalCentavos).toBe(2_660_000);
     expect(painel.repasseDeImpostoCentavos).toBe(60_000);
-    expect(painel.propostas).toBe(5);
-    expect(painel.projetos).toBe(4); // a 2ª aprovação do mesmo projeto não conta de novo
-    expect(painel.ticketMedioCentavos).toBe(740_000); // 2.960.000 ÷ 4
+    expect(painel.propostas).toBe(4);
+    expect(painel.projetos).toBe(3); // a 2ª aprovação do mesmo projeto não conta de novo
+    expect(painel.ticketMedioCentavos).toBe(886_667); // 2.660.000 ÷ 3 projetos (arredondado)
 
-    expect(sql).toEqual({ com: 1_260_000, sem: 1_700_000, repasse: 60_000, cartao: 0, propostas: 5, projetos: 4 });
+    expect(sql).toEqual({ com: 1_260_000, sem: 1_400_000, repasse: 60_000, cartao: 0, propostas: 4, projetos: 3 });
     expect({ com: painel.comNotaCentavos, sem: painel.semNotaCentavos, repasse: painel.repasseDeImpostoCentavos, cartao: painel.repasseDeCartaoCentavos, propostas: painel.propostas, projetos: painel.projetos }).toEqual(sql);
   });
 
@@ -607,7 +607,7 @@ describe("Tempo da visita até a proposta: painel × SQL independente", () => {
   });
 });
 
-describe("Cancelado depois de aprovado: linha própria, sem mexer no Vendido dos meses passados", () => {
+describe("Obra cancelada: a venda sai do mês da aprovação (decisão 185), a lista só informa", () => {
   const DEZ: Periodo = { de: "2019-12-01", ate: "2019-12-31" };
 
   it("conta e soma só as obras canceladas DENTRO do período (mês diferente do da aprovação, mesmo mês e as duas bordas do mês em SP)", async () => {
@@ -641,18 +641,44 @@ describe("Cancelado depois de aprovado: linha própria, sem mexer no Vendido dos
     expect(n(sql.total)).toBe(r.valorAprovadoCentavos);
   });
 
-  it("a venda continua no Vendido do mês em que foi aprovada, e o cancelamento não altera os meses passados", async () => {
-    // Aprovada em dezembro de 2019 e cancelada em janeiro: continua em dezembro.
+  it("a venda da obra cancelada NÃO conta no mês em que foi aprovada, nem no mês do cancelamento", async () => {
+    // Aprovada em dezembro de 2019 e cancelada em janeiro: fora de dezembro (retroativo) e fora de janeiro.
     const dezembro = await listarVendas(DEZ);
-    expect(dezembro.linhas.some((l) => l.projetoTitulo === `${PREFIXO} Canc mes diferente` && l.valorCentavos === 500_000)).toBe(true);
-    // E NÃO entra no Vendido de janeiro (o cancelamento não move a venda de mês).
+    expect(dezembro.linhas.some((l) => l.projetoTitulo === `${PREFIXO} Canc mes diferente`)).toBe(false);
     const janeiro = await listarVendas(JAN);
-    expect(janeiro.linhas.some((l) => l.projetoTitulo === `${PREFIXO} Canc mes diferente`)).toBe(false);
-    // Aprovada e cancelada no mesmo mês: aparece nas duas linhas.
-    expect(janeiro.linhas.some((l) => l.projetoTitulo === `${PREFIXO} Canc mesmo mes` && l.valorCentavos === 300_000)).toBe(true);
-    // O Vendido de janeiro bate com a soma das vendas esperadas (inclui a obra cancelada no mesmo mês).
+    for (const titulo of ["Canc mes diferente", "Canc mesmo mes", "Canc borda 23h59 do dia 31", "Canc borda 00h01 do dia 1"]) {
+      expect(janeiro.linhas.some((l) => l.projetoTitulo === `${PREFIXO} ${titulo}`), titulo).toBe(false);
+    }
+    // O Vendido de janeiro bate com a soma das vendas esperadas (nenhuma cancelada entra).
     const v = await vendidoNoPeriodo(JAN);
     expect(v.totalCentavos).toBe(vendasEsperadas.reduce((s, x) => s + x.valor, 0));
+  });
+
+  it("aprovar no mês A e cancelar no mês B: o mês A deixa de contar; se a obra deixar de estar cancelada, volta a contar", async () => {
+    const ABR: Periodo = { de: "2020-04-01", ate: "2020-04-30" };
+    const antes = await vendidoNoPeriodo(ABR);
+    const p = await projeto("Canc retroativo", { status: "EM_EXECUCAO" });
+    await proposta(p.id, { aceitaEm: "2020-04-10T15:00:00Z", valor: 2_000_000 });
+    const aprovada = await vendidoNoPeriodo(ABR);
+    expect(aprovada.totalCentavos - antes.totalCentavos).toBe(2_000_000);
+    expect(aprovada.projetos - antes.projetos).toBe(1);
+
+    // Cancelada em maio (mês B): abril (mês A) perde a venda, retroativamente.
+    await prisma.projeto.update({ where: { id: p.id }, data: { status: "CANCELADO" } });
+    await prisma.historicoFaseProjeto.create({ data: { projetoId: p.id, de: "EM_EXECUCAO", para: "CANCELADO", criadoEm: instante("2020-05-12T15:00:00Z") } });
+    const depois = await vendidoNoPeriodo(ABR);
+    expect(depois.totalCentavos).toBe(antes.totalCentavos);
+    expect(depois.projetos).toBe(antes.projetos);
+    expect((await listarVendas(ABR)).linhas.some((l) => l.projetoTitulo === `${PREFIXO} Canc retroativo`)).toBe(false);
+    // E o relatório de vendas por mês (faturamento) concorda: a regra é a mesma função.
+    const maio = await cancelamentosNoPeriodo({ de: "2020-05-01", ate: "2020-05-31" });
+    expect(maio.projetos).toBeGreaterThanOrEqual(1);
+
+    // Ainda não existe ação de desfazer o cancelamento; se ela vier, o projeto volta a uma fase de obra e a venda volta a contar,
+    // porque nada é gravado: o Vendido é derivado do status.
+    await prisma.projeto.update({ where: { id: p.id }, data: { status: "EM_EXECUCAO" } });
+    const volta = await vendidoNoPeriodo(ABR);
+    expect(volta.totalCentavos - antes.totalCentavos).toBe(2_000_000);
   });
 
   it("aprovação DESFEITA não é cancelamento: a proposta deixa de ser aprovada, não é venda e não entra na linha", async () => {

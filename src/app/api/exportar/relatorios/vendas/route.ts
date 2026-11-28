@@ -32,7 +32,7 @@ const COLUNAS_CANCELADOS: ColunaDeCsv<CanceladoDepoisDeAprovado>[] = [
   { titulo: "Cliente", tipo: "texto", valor: (l) => l.cliente },
   { titulo: "Aprovada em", tipo: "dataHora", valor: (l) => l.aprovadoEm },
   { titulo: "Cancelada em", tipo: "dataHora", valor: (l) => l.canceladoEm },
-  { titulo: "Valor que tinha sido vendido (R$)", tipo: "dinheiro", valor: (l) => l.valorAprovadoCentavos },
+  { titulo: "Valor que saiu das vendas (R$)", tipo: "dinheiro", valor: (l) => l.valorAprovadoCentavos },
 ];
 
 const COLUNAS_ORIGEM: ColunaDeCsv<LinhaDeOrigem>[] = [

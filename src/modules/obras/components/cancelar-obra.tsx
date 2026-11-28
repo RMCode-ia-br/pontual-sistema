@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { AreaTexto } from "@/components/formulario";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { frasesDasVendasQueSaem } from "@/lib/dominio/cancelar-obra";
 import { formatarMoeda } from "@/lib/formatadores";
 
 import { cancelarObraAcao, previaCancelarObraAcao } from "../actions/cancelar";
@@ -66,7 +67,7 @@ export function CancelarObra({ projetoId, codigo }: { projetoId: string; codigo:
           <DialogHeader>
             <DialogTitle>Cancelar a obra {codigo}</DialogTitle>
             <DialogDescription>
-              A obra passa a “Cancelado”. A proposta continua aprovada: a venda do mês em que foi aprovada não some, e o cancelamento aparece no relatório de vendas, no mês em que acontece. Nada é apagado.
+              A obra passa a “Cancelado” e a venda dela sai dos números do mês em que foi aprovada, também nos meses que já passaram. O dinheiro já recebido continua no caixa. Nada é apagado.
             </DialogDescription>
           </DialogHeader>
 
@@ -95,6 +96,9 @@ export function CancelarObra({ projetoId, codigo }: { projetoId: string; codigo:
                   <li>
                     A obra {previa.codigo} ({previa.cliente}) vai para “Cancelado”.
                   </li>
+                  {frasesDasVendasQueSaem(plano.vendasQueSaem).map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
                   <li>
                     {plano.parcelasACancelar.length > 0
                       ? `${plural(plano.parcelasACancelar.length, "parcela a receber será cancelada", "parcelas a receber serão canceladas")} (${formatarMoeda(plano.valorACancelarCentavos)}).`

@@ -39,7 +39,7 @@ export default async function PaginaObras({ searchParams }: { searchParams: Prom
   const linhas = verValores ? linhasCompletas : linhasCompletas.map((o) => ({ ...o, valorFechadoCentavos: null }));
 
   const consulta = (extra: Record<string, string | undefined>) =>
-    montarConsulta({ situacao: filtros.situacao === "concluidas" ? "concluidas" : undefined, visao: visao === "quadro" ? "quadro" : undefined, busca: filtros.busca, etapa: filtros.etapa, semaforo: filtros.semaforo, responsavel: filtros.responsavelId, equipe: filtros.equipeId, de: filtros.de, ate: filtros.ate, ...extra });
+    montarConsulta({ situacao: filtros.situacao !== "andamento" ? filtros.situacao : undefined, visao: visao === "quadro" ? "quadro" : undefined, busca: filtros.busca, etapa: filtros.etapa, semaforo: filtros.semaforo, responsavel: filtros.responsavelId, equipe: filtros.equipeId, de: filtros.de, ate: filtros.ate, ...extra });
   const filtrado = !!(filtros.busca || filtros.etapa || filtros.semaforo || filtros.responsavelId || filtros.equipeId || filtros.de || filtros.ate);
   const linkExportar = `/api/exportar/obras${consulta({})}`;
 
@@ -61,11 +61,12 @@ export default async function PaginaObras({ searchParams }: { searchParams: Prom
             [
               ["andamento", "Em andamento"],
               ["concluidas", "Concluídas"],
+              ["canceladas", "Canceladas"],
             ] as const
           ).map(([valor, rotulo]) => (
             <Link
               key={valor}
-              href={`/obras${montarConsulta({ situacao: valor === "concluidas" ? "concluidas" : undefined })}`}
+              href={`/obras${montarConsulta({ situacao: valor === "andamento" ? undefined : valor })}`}
               aria-current={filtros.situacao === valor ? "page" : undefined}
               className={cn("rounded-md px-3 py-1.5 text-sm", filtros.situacao === valor ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}
             >
@@ -95,12 +96,12 @@ export default async function PaginaObras({ searchParams }: { searchParams: Prom
       </div>
 
       <div className="mb-4">
-        <FiltrosDaLista base="/obras" busca={filtros.busca} placeholderBusca="Obra, código ou cliente" mantidos={{ situacao: filtros.situacao === "concluidas" ? "concluidas" : undefined, visao: visao === "quadro" ? "quadro" : undefined }} filtrado={filtrado}>
+        <FiltrosDaLista base="/obras" busca={filtros.busca} placeholderBusca="Obra, código ou cliente" mantidos={{ situacao: filtros.situacao !== "andamento" ? filtros.situacao : undefined, visao: visao === "quadro" ? "quadro" : undefined }} filtrado={filtrado}>
           {andamento ? <FiltroSelect nome="etapa" rotulo="Etapa atual" valor={filtros.etapa} opcoes={TIPOS_DE_ETAPA.map((t) => ({ valor: t, rotulo: ROTULO_TIPO_ETAPA[t] }))} /> : null}
           {andamento ? <FiltroSelect nome="semaforo" rotulo="Prazo" valor={filtros.semaforo} opcoes={SEMAFOROS.map((s) => ({ valor: s, rotulo: ROTULO_SEMAFORO[s] }))} /> : null}
           <FiltroSelect nome="responsavel" rotulo="Responsável" valor={filtros.responsavelId} opcoes={usuarios.map((u) => ({ valor: u.id, rotulo: u.nome }))} />
           {andamento ? <FiltroSelect nome="equipe" rotulo="Equipe" valor={filtros.equipeId} opcoes={equipes.map((e) => ({ valor: e.id, rotulo: e.nome }))} /> : null}
-          {andamento ? null : (
+          {filtros.situacao !== "concluidas" ? null : (
             <>
               <label className="grid gap-1 text-xs">
                 <span className="text-muted-foreground">Concluída de</span>
@@ -149,7 +150,7 @@ export default async function PaginaObras({ searchParams }: { searchParams: Prom
       {linhas.length === 0 ? (
         <EstadoVazio
           icone={HardHat}
-          titulo={filtrado ? "Nenhuma obra com esses filtros" : andamento ? "Nenhuma obra em andamento" : "Nenhuma obra concluída ainda"}
+          titulo={filtrado ? "Nenhuma obra com esses filtros" : andamento ? "Nenhuma obra em andamento" : filtros.situacao === "canceladas" ? "Nenhuma obra cancelada" : "Nenhuma obra concluída ainda"}
           descricao={andamento ? "A obra nasce quando uma proposta é aprovada: as etapas são geradas do modelo e o prazo parte da proposta." : "As obras aparecem aqui quando a etapa de entrega é concluída."}
           acao={
             andamento && !filtrado ? (

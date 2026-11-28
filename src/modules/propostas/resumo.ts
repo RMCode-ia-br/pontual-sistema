@@ -5,6 +5,7 @@ import { limitesDoDia } from "@/lib/dominio/agenda";
 import { calcularTotais } from "@/lib/dominio/preco";
 import { dataLocalDoInstante } from "@/lib/formatadores";
 import { obterConfiguracao } from "@/modules/configuracoes/queries";
+import { propostaVendida } from "@/modules/indicadores/venda-valida";
 
 export type ResumoPropostas = {
   rascunhos: number;
@@ -45,7 +46,7 @@ export async function resumoDePropostas(): Promise<ResumoPropostas> {
         itens: { where: { deletadoEm: null }, select: { opcaoId: true, precoTotalCentavos: true } },
       },
     }),
-    prisma.proposta.aggregate({ where: { ...base, status: "APROVADA", aceitaEm: { gte: inicioDoMes } }, _count: { _all: true }, _sum: { valorAprovadoCentavos: true } }),
+    prisma.proposta.aggregate({ where: { ...propostaVendida(), aceitaEm: { gte: inicioDoMes } }, _count: { _all: true }, _sum: { valorAprovadoCentavos: true } }),
     prisma.proposta.count({ where: { ...base, status: "RECUSADA", recusadaEm: { gte: inicioDoMes } } }),
   ]);
 

@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { ticketDoGrupo } from "@/lib/dominio/relatorios-comerciais";
 import { limitesEmInstantes, somarMeses, ultimosMeses, type Periodo } from "@/lib/periodo";
+import { VENDA_VALIDA_SQL } from "./venda-valida";
 
 /**
  * Relatórios de VENDAS por dimensão (Fase 7B, Bloco 6): origem, parceiro, tipo de serviço e porte, e ano contra ano.
@@ -19,7 +20,7 @@ function vendasDoPeriodo(p: Periodo): Prisma.Sql {
     SELECT pr.id AS "propostaId", pr."projetoId", pr."valorAprovadoCentavos" AS valor, j."clienteId", j.origem::text AS origem, j.porte::text AS porte,
            j."tiposServico"::text[] AS tipos, j."arquitetoId", j."construtoraId"
       FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-     WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL
+     WHERE ${VENDA_VALIDA_SQL}
        AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}`;
 }
 
@@ -155,7 +156,7 @@ export async function sazonalidade(referencia: string): Promise<{ meses: LinhaDe
     prisma.$queryRaw<{ mes: string; total: bigint }[]>`
       SELECT ${SP(`pr."aceitaEm"`)} AS mes, COALESCE(sum(pr."valorAprovadoCentavos"), 0)::bigint AS total
         FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo} GROUP BY 1`,
+       WHERE ${VENDA_VALIDA_SQL} AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo} GROUP BY 1`,
     prisma.$queryRaw<{ mes: string; n: number }[]>`
       SELECT ${SP(`pr."enviadaEm"`)} AS mes, count(*)::int AS n
         FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"

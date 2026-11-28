@@ -109,10 +109,10 @@ async function VisaoPorProposta({ periodo }: { periodo: Periodo }) {
         {v.repasseDeCartaoCentavos > 0 ? <NumeroDoPainel titulo="Repasse de taxa de cartão" valor={formatarMoeda(v.repasseDeCartaoCentavos)} definicao="Parte do vendido que é o acréscimo das formas de pagamento no cartão, marcado como taxa da maquininha repassada ao cliente. Está dentro do Vendido e fora da margem." /> : null}
         <NumeroDoPainel titulo="Valor médio por obra" valor={v.ticketMedioCentavos === null ? "—" : formatarMoeda(v.ticketMedioCentavos)} definicao="Vendido dividido pelo número de projetos que tiveram aprovação no período." detalhe={v.projetos === 0 ? "Sem projeto aprovado no período" : `${v.projetos} projeto(s)`} />
         <NumeroDoPainel
-          titulo="Cancelado depois de aprovado"
+          titulo="Obras canceladas no período"
           valor={cancelados.projetos === 0 ? "Nenhum" : formatarMoeda(cancelados.valorAprovadoCentavos)}
-          definicao="Obras que o cliente tinha aprovado e que foram canceladas dentro do período. A venda continua no “Vendido” do mês em que foi aprovada (os meses passados não mudam); aqui aparece só o cancelamento, no mês em que aconteceu. Aprovação desfeita por engano não entra: ela tira a venda do Vendido."
-          detalhe={cancelados.projetos === 0 ? "Nenhuma obra cancelada no período" : `${cancelados.projetos} obra(s) · valor que tinha sido vendido`}
+          definicao="Obras que o cliente tinha aprovado e que foram canceladas dentro do período. A venda dessas obras NÃO conta no “Vendido”: ela saiu do mês em que foi aprovada, inclusive dos meses que já passaram (regra do dono). Este número só informa quanto saiu e quando foi cancelada. O dinheiro já recebido continua no caixa."
+          detalhe={cancelados.projetos === 0 ? "Nenhuma obra cancelada no período" : `${cancelados.projetos} obra(s) · valor que saiu das vendas`}
         />
       </section>
 
@@ -165,10 +165,10 @@ async function VisaoPorProposta({ periodo }: { periodo: Periodo }) {
       {listaDeCancelados.linhas.length > 0 ? (
         <section aria-labelledby="titulo-cancelados" className="mt-8">
           <h2 id="titulo-cancelados" className="mb-1 text-lg font-medium">
-            Cancelado depois de aprovado
+            Obras canceladas no período
           </h2>
           <LinkDeCsvDaTabela href={`/api/exportar/relatorios/vendas${montarConsulta({ ...parametrosDoPeriodo(periodo), tabela: "cancelados" })}`} />
-          <p className="text-muted-foreground mb-3 text-sm">Estas obras continuam no “Vendido” do mês em que foram aprovadas; o cancelamento aparece aqui, no mês em que aconteceu.</p>
+          <p className="text-muted-foreground mb-3 text-sm">Estas vendas já estão fora do “Vendido” do mês em que foram aprovadas (coluna “Aprovada em”). O dinheiro já recebido continua no caixa.</p>
           {listaDeCancelados.truncado ? (
             <p role="alert" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
               A lista mostra só {LIMITE_DE_CANCELAMENTOS} obras. Escolha um período menor para ver as outras.
@@ -181,7 +181,7 @@ async function VisaoPorProposta({ periodo }: { periodo: Periodo }) {
                 <th scope="col" className="px-3 py-2">Cliente</th>
                 <th scope="col" className="px-3 py-2">Aprovada em</th>
                 <th scope="col" className="px-3 py-2">Cancelada em</th>
-                <th scope="col" className="px-3 py-2 text-right">Valor que tinha sido vendido</th>
+                <th scope="col" className="px-3 py-2 text-right">Valor que saiu das vendas</th>
               </tr>
             </thead>
             <tbody className="divide-y">

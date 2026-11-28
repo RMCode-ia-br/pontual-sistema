@@ -6,6 +6,7 @@ import { entraNaMediaDeDias, mediaDeDias } from "@/lib/dominio/indicadores";
 import { type CasoDePreco, type FaixasDePreco, dividirEmFaixas } from "@/lib/dominio/relatorios-comerciais";
 import { formatarMoeda } from "@/lib/formatadores";
 import { limitesEmInstantes, periodoPronto, type Periodo } from "@/lib/periodo";
+import { VENDA_VALIDA_SQL } from "./venda-valida";
 
 /**
  * Tempos de resposta (proposta → decisão) e ganhas × perdidas por faixa de preço (Fase 7B, Bloco 6). A venda é a mesma
@@ -54,7 +55,7 @@ export async function temposDeDecisao(p: Periodo): Promise<TemposDeDecisao> {
       SELECT j.id AS "projetoId", j.codigo, j.titulo, c.nome AS cliente, pr."enviadaEm", pr."aceitaEm" AS "decididaEm",
              (${SP('pr."aceitaEm"')} - ${SP('pr."enviadaEm"')})::int AS dias
         FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId" JOIN "Cliente" c ON c.id = j."clienteId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."enviadaEm" IS NOT NULL
+       WHERE ${VENDA_VALIDA_SQL} AND pr."enviadaEm" IS NOT NULL
          AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}
        ORDER BY pr."aceitaEm" DESC, pr.id LIMIT ${LIMITE_DE_LINHAS_DE_DECISAO}`,
     prisma.$queryRaw<LinhaDoSql[]>`
@@ -73,7 +74,7 @@ export async function temposDeDecisao(p: Periodo): Promise<TemposDeDecisao> {
     prisma.$queryRaw<{ dias: number }[]>`
       SELECT (${SP('pr."aceitaEm"')} - ${SP('pr."enviadaEm"')})::int AS dias
         FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."enviadaEm" IS NOT NULL
+       WHERE ${VENDA_VALIDA_SQL} AND pr."enviadaEm" IS NOT NULL
          AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo} LIMIT ${TETO_DE_DIAS_LIDOS}`,
     prisma.$queryRaw<{ dias: number }[]>`
       WITH env AS (SELECT "projetoId", min("enviadaEm") AS enviada FROM "Proposta" WHERE "deletadoEm" IS NULL AND "enviadaEm" IS NOT NULL GROUP BY "projetoId")
@@ -113,7 +114,7 @@ export async function ganhasEPerdidasPorFaixa(referencia: string, cortes: readon
   const [ganhas, perdidas] = await Promise.all([
     prisma.$queryRaw<{ valor: bigint }[]>`
       SELECT pr."valorAprovadoCentavos"::bigint AS valor FROM "Proposta" pr JOIN "Projeto" j ON j.id = pr."projetoId"
-       WHERE pr.status = 'APROVADA' AND pr."deletadoEm" IS NULL AND j."deletadoEm" IS NULL AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}`,
+       WHERE ${VENDA_VALIDA_SQL} AND pr."aceitaEm" >= ${inicio} AND pr."aceitaEm" < ${fimExclusivo}`,
     prisma.$queryRaw<{ tem: boolean; valor: bigint | null }[]>`
       WITH ult AS (
         SELECT DISTINCT ON (pr."projetoId") pr."projetoId", pr.snapshot FROM "Proposta" pr

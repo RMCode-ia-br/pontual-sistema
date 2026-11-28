@@ -276,11 +276,12 @@ test("Escritório ponta a ponta: envia e aprova a proposta, recebe, estorna e ca
   await expect(toast(page, "Lançamento estornado.")).toBeVisible();
   await expect(page.getByText("Estornado em")).toBeVisible();
 
-  // Cancelar a obra: prévia, motivo obrigatório e a obra vai para "Cancelado" sem anular a venda.
+  // Cancelar a obra: prévia (com "saem das vendas de <mês>"), motivo obrigatório e a obra vai para "Cancelado"; a venda SAI do mês (decisão 185).
   await page.goto(`/obras/${proposta.projetoId}`);
   await page.getByRole("button", { name: "Cancelar a obra" }).click();
   await expect(dialogo(page).getByText("O que vai mudar")).toBeVisible();
   await expect(dialogo(page).getByText(/parcelas a receber serão canceladas/)).toBeVisible();
+  await expect(dialogo(page).getByText(/saem das vendas de junho de 2020\./)).toBeVisible();
   const confirmar = dialogo(page).getByRole("button", { name: "Cancelar a obra" });
   await expect(confirmar).toBeDisabled(); // sem motivo não confirma
   await dialogo(page).getByLabel("Motivo do cancelamento da obra").fill("O cliente desistiu da obra");
@@ -289,10 +290,12 @@ test("Escritório ponta a ponta: envia e aprova a proposta, recebe, estorna e ca
   await expect(page).toHaveURL(/\/obras$/);
   expect((await estadoDaObraDeTeste(proposta.projetoId)).status).toBe("CANCELADO");
 
-  // A venda continua: o relatório de vendas de junho de 2020 ainda lista a proposta aprovada.
+  // A venda SAI do mês da aprovação: o relatório de vendas de junho de 2020 não lista mais a proposta, e a obra aparece como "Cancelada" na lista de obras.
   await page.goto("/relatorios/vendas?mes=2020-06");
   await page.locator('section[aria-label="Resumo das vendas"]').waitFor();
-  await expect(page.getByRole("table", { name: "Propostas aprovadas no período" }).getByRole("row").filter({ hasText: proposta.numero })).toHaveCount(1);
+  await expect(page.getByRole("table", { name: "Propostas aprovadas no período" }).getByRole("row").filter({ hasText: proposta.numero })).toHaveCount(0);
+  await page.goto("/obras?situacao=canceladas");
+  await expect(page.getByText("Cancelada em", { exact: false }).first()).toBeVisible();
 });
 
 // ------------------------------------------------------------------------------------------------------------------

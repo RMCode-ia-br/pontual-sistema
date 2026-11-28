@@ -2,9 +2,10 @@
  * Cancelar uma obra JÁ APROVADA (Fase 7C, decisão 183; regra 13 do dono). Regras puras e testáveis: o servidor lê os fatos
  * do banco (dentro da transação, depois dos locks), chama estas funções e só então muda alguma coisa.
  *
- * Não confundir com "desfazer a aprovação" (7A.1): aquela anula a venda (a proposta deixa de estar aprovada). Cancelar a
- * obra mantém a proposta APROVADA, então a venda do mês da aprovação continua contada e o cancelamento aparece em linha
- * própria, no mês em que aconteceu.
+ * Regra do Marcelo (decisão 185, substitui a regra original deste bloco): a venda da obra cancelada SAI dos números do mês em
+ * que foi aprovada, retroativamente. A proposta continua APROVADA (histórico do aceite intacto), mas todo relatório conta venda
+ * pela função única `src/modules/indicadores/venda-valida.ts`, que ignora projeto CANCELADO. O dinheiro já recebido continua no caixa.
+ * "Desfazer a aprovação" (7A.1) é outra coisa: a proposta deixa de estar aprovada e as parcelas viram histórico.
  */
 import { formatarMoeda } from "@/lib/formatadores";
 
@@ -28,6 +29,8 @@ export type FatosDoCancelamento = {
   /** Parcelas a receber da proposta (as de cobrança de assistência não entram). */
   parcelas: ParcelaDoCancelamento[];
   tarefasAbertas: number;
+  /** Valor aprovado das propostas aprovadas, somado por mês do aceite (AAAA-MM, horário de São Paulo): é o que sai das vendas. */
+  vendas?: { mes: string; valorCentavos: number }[];
   /** Agendamentos ativos e ainda por vir (agendado, confirmado ou remarcado) ligados ao projeto. */
   agendamentos: { rotulo: string; dataBr: string }[];
   compras: number;
@@ -59,7 +62,22 @@ export function bloqueiosDoCancelamento(f: FatosDoCancelamento): Bloqueio[] {
   return [];
 }
 
+const NOMES_DOS_MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/** "2026-11" → "novembro de 2026". */
+export function rotuloDoMes(mes: string): string {
+  const [ano, m] = mes.split("-");
+  return `${NOMES_DOS_MESES[Number(m) - 1] ?? m} de ${ano}`;
+}
+
+/** Frase da prévia: "Os R$ 20.000,00 saem das vendas de novembro de 2026." (uma frase por mês, quando a obra tem aprovações em meses diferentes). */
+export function frasesDasVendasQueSaem(vendas: { mes: string; valorCentavos: number }[]): string[] {
+  return vendas.filter((v) => v.valorCentavos > 0).map((v) => `Os ${formatarMoeda(v.valorCentavos)} saem das vendas de ${rotuloDoMes(v.mes)}.`);
+}
+
 export type PlanoDoCancelamento = {
+  /** Vendas que deixam de contar, por mês da aprovação (o dinheiro já recebido não muda). */
+  vendasQueSaem: { mes: string; valorCentavos: number }[];
   /** Parcelas sem nenhum recebimento: ficam CANCELADAS (e a tarefa de cobrança delas é cancelada). */
   parcelasACancelar: { ordem: number; valorCentavos: number }[];
   /** Parcelas que já têm recebimento: NÃO mudam (o dinheiro recebido fica registrado). */
@@ -96,6 +114,7 @@ export function planoDoCancelamento(f: FatosDoCancelamento): PlanoDoCancelamento
   if (f.chamadosEmAberto > 0) avisos.push({ codigo: "CHAMADO", texto: `A obra tem ${plural(f.chamadosEmAberto, "chamado de assistência em aberto", "chamados de assistência em aberto")}. ${f.chamadosEmAberto === 1 ? "Ele continua" : "Eles continuam"} aberto(s): encerre em Assistência.` });
 
   return {
+    vendasQueSaem: (f.vendas ?? []).filter((v) => v.valorCentavos > 0),
     parcelasACancelar: aCancelar.map((p) => ({ ordem: p.ordem, valorCentavos: p.valorCentavos })),
     parcelasQueFicam: ficam.map((p) => ({ ordem: p.ordem, valorPagoCentavos: p.valorPagoCentavos })),
     valorACancelarCentavos: aCancelar.reduce((s, p) => s + p.valorCentavos, 0),
@@ -108,7 +127,7 @@ export function planoDoCancelamento(f: FatosDoCancelamento): PlanoDoCancelamento
 /** Frase que vai para a linha do tempo da obra. */
 export function textoDoCancelamento(p: { codigo: string; motivo: string; plano: PlanoDoCancelamento }): string {
   const { plano } = p;
-  const partes = [`Obra ${p.codigo} cancelada. Motivo: ${p.motivo}.`];
+  const partes = [`Obra ${p.codigo} cancelada. Motivo: ${p.motivo}.`, ...frasesDasVendasQueSaem(plano.vendasQueSaem)];
   if (plano.parcelasACancelar.length > 0) partes.push(`${plural(plano.parcelasACancelar.length, "parcela a receber cancelada", "parcelas a receber canceladas")} (${formatarMoeda(plano.valorACancelarCentavos)}).`);
   if (plano.parcelasQueFicam.length > 0) partes.push(`${formatarMoeda(plano.valorRecebidoCentavos)} já recebido(s) ficam registrados (devolução, se houver, é estorno à parte).`);
   if (plano.tarefasACancelar > 0) partes.push(`${plural(plano.tarefasACancelar, "tarefa aberta cancelada", "tarefas abertas canceladas")}.`);

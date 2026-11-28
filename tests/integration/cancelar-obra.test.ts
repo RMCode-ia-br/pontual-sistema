@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
+import { frasesDasVendasQueSaem, rotuloDoMes } from "@/lib/dominio/cancelar-obra";
 import { dataLocalDoInstante } from "@/lib/formatadores";
 import { cancelarObraAprovada, previaDoCancelamento } from "@/modules/obras/servico-cancelar";
 import { vendidoNoPeriodo } from "@/modules/indicadores/vendas";
@@ -171,20 +172,37 @@ describe("cancelar obra aprovada (banco real, registros de teste)", () => {
     expect(JSON.stringify(log[0]!.depois)).toContain("Cliente desistiu da obra");
   });
 
-  it("a venda do mês da aprovação continua contada e o cancelamento aparece na linha própria", async () => {
+  it("a venda da obra cancelada SAI do mês da aprovação (decisão 185); a prévia diz quanto e de que mês; a auditoria guarda data e motivo", async () => {
     const hoje = dataLocalDoInstante(new Date());
     const periodo = { de: `${hoje.slice(0, 8)}01`, ate: hoje };
-    const m = await montar("Vendido continua");
+    const m = await montar("Vendido sai");
     await enviar(m.propostaId);
     await aprovar(m.propostaId, m.opcaoId, hoje);
     const antes = await vendidoNoPeriodo(periodo);
     expect(antes.totalCentavos).toBeGreaterThanOrEqual(1280000);
 
-    await cancelar(m.projetoId);
-    expect((await vendidoNoPeriodo(periodo)).totalCentavos).toBe(antes.totalCentavos);
+    const previa = await previaDoCancelamento(prisma, m.projetoId);
+    expect(previa.plano.vendasQueSaem).toEqual([{ mes: hoje.slice(0, 7), valorCentavos: 1280000 }]);
+    const frase = frasesDasVendasQueSaem(previa.plano.vendasQueSaem)[0]!;
+    expect(frase).toContain("12.800,00");
+    expect(frase).toContain(`saem das vendas de ${rotuloDoMes(hoje.slice(0, 7))}.`);
+
+    await cancelar(m.projetoId, "Cliente desistiu da obra");
+    const depois = await vendidoNoPeriodo(periodo);
+    expect(antes.totalCentavos - depois.totalCentavos).toBe(1280000);
+    expect(antes.propostas - depois.propostas).toBe(1);
+    // A lista de obras canceladas só informa o que saiu e quando.
     const { linhas } = await listarCancelamentos(periodo);
-    const linha = linhas.find((l) => l.projetoId === m.projetoId);
-    expect(linha?.valorAprovadoCentavos).toBe(1280000);
+    expect(linhas.find((l) => l.projetoId === m.projetoId)?.valorAprovadoCentavos).toBe(1280000);
+    // A proposta continua aprovada (histórico do aceite intacto); só o Vendido a ignora.
+    const proposta = await prisma.proposta.findUniqueOrThrow({ where: { id: m.propostaId } });
+    expect(proposta.status).toBe("APROVADA");
+    // LogAuditoria guarda a data, o motivo e as vendas que saíram.
+    const log = await prisma.logAuditoria.findFirstOrThrow({ where: { entidade: "Projeto", entidadeId: m.projetoId, acao: "CANCELAR_OBRA" } });
+    const d = log.depois as { motivo: string; canceladaEm: string; vendasQueSaem: { valorCentavos: number }[] };
+    expect(d.motivo).toBe("Cliente desistiu da obra");
+    expect(Number.isNaN(Date.parse(d.canceladaEm))).toBe(false);
+    expect(d.vendasQueSaem[0]!.valorCentavos).toBe(1280000);
   });
 
   it("parcela com recebimento FICA (o dinheiro não é mexido) e a prévia e o resultado avisam do estorno à parte", async () => {
