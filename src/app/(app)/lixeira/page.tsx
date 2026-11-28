@@ -3,27 +3,32 @@ import Link from "next/link";
 
 import { CabecalhoPagina } from "@/components/layout/cabecalho-pagina";
 import { exigirModulo } from "@/lib/auth/modulo";
+import { can } from "@/lib/permissoes";
 import { cn } from "@/lib/utils";
 import { restaurarClientes, restaurarEquipes, restaurarFornecedores, restaurarFuncionarios, restaurarProdutos, restaurarProjetos } from "@/modules/lixeira/actions";
 import { ListaDaLixeira } from "@/modules/lixeira/components/lista-da-lixeira";
 import { contarLixeira, listarLixeira } from "@/modules/lixeira/queries";
-import { lerTipoDaLixeira, ROTULO_LIXEIRA, TIPOS_DA_LIXEIRA } from "@/modules/lixeira/tipos";
+import { lerTipoDaLixeira, RECURSO_DA_LIXEIRA, ROTULO_LIXEIRA, TIPOS_DA_LIXEIRA } from "@/modules/lixeira/tipos";
 
 export const metadata: Metadata = { title: "Lixeira" };
 
 const RESTAURAR = { clientes: restaurarClientes, fornecedores: restaurarFornecedores, funcionarios: restaurarFuncionarios, produtos: restaurarProdutos, equipes: restaurarEquipes, projetos: restaurarProjetos };
 
 export default async function PaginaLixeira({ searchParams }: { searchParams: Promise<{ tipo?: string }> }) {
-  await exigirModulo("CADASTROS");
+  const sessao = await exigirModulo("CADASTROS");
+  // Fase 7C (revisão sênior): cada aba só aparece (e só lista) para quem pode VER aquele tipo; clientes e projetos têm módulo próprio.
+  const tiposVisiveis = TIPOS_DA_LIXEIRA.filter((t) => can(sessao, "ver", RECURSO_DA_LIXEIRA[t]));
   const { tipo: bruto } = await searchParams;
-  const tipo = lerTipoDaLixeira(bruto);
+  const pedido = lerTipoDaLixeira(bruto);
+  const tipo = tiposVisiveis.includes(pedido) ? pedido : tiposVisiveis[0];
+  if (!tipo) return <CabecalhoPagina titulo="Lixeira" descricao="Você não tem acesso a nenhum tipo de cadastro removido. Fale com o administrador." />;
   const [itens, contagem] = await Promise.all([listarLixeira(tipo), contarLixeira()]);
 
   return (
     <>
       <CabecalhoPagina titulo="Lixeira" descricao="O que foi removido fica guardado aqui e pode voltar. Nada é apagado de verdade." />
       <nav aria-label="Tipo de cadastro" className="mb-6 flex gap-1 overflow-x-auto border-b">
-        {TIPOS_DA_LIXEIRA.map((t) => (
+        {tiposVisiveis.map((t) => (
           <Link
             key={t}
             href={`/lixeira?tipo=${t}`}

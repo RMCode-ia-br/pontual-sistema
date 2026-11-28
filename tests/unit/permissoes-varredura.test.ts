@@ -121,7 +121,7 @@ describe("varredura de can() no código", () => {
 
   it("recurso dinâmico só na lixeira (e os tipos que ela aceita estão mapeados)", () => {
     const dinamicos = usos.filter((u) => u.recursoDinamico).map((u) => u.arquivo);
-    expect(dinamicos).toEqual(["/src/modules/lixeira/actions.ts"]);
+    expect(dinamicos.sort()).toEqual(["/src/app/(app)/lixeira/page.tsx", "/src/modules/lixeira/actions.ts"]);
     // O valor REAL usado pela lixeira é RECURSO_DA_LIXEIRA[tipo] (o tipo vem no plural: "clientes"): cada um tem de estar mapeado
     // e liberado para o administrador, senão a restauração ficaria negada para todo mundo (falha fechada).
     const admin = permissoesEfetivas("ADMIN");
