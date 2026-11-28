@@ -369,3 +369,11 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 - [ ] **Devolver ao cliente o dinheiro já recebido segue como estorno manual e separado** (Financeiro, em cada recebimento). O cancelamento não estorna nada: a parcela com recebimento fica como está e a prévia e a mensagem avisam disso.
 - [ ] **Compras, saídas de estoque, retalhos, sucata, contas a pagar, despesas, agendamentos e chamados em aberto da obra NÃO são desfeitos**, só avisados na prévia, com onde tratar cada um. Decidir com o Marcelo se algum deles deve ser cancelado junto (hoje não, para não apagar custo real).
 - [ ] Obra cancelada some de `/obras` (a lista só traz aprovadas, em execução e concluídas) e a página dela redireciona: ela continua no relatório de vendas ("cancelado depois de aprovado") e na página do projeto para quem tem Comercial.
+
+## Fase 7C: revisão sênior (o que ficou aberto; nenhum item é bloqueio do mês de teste)
+- [ ] **Clientes e parceiros para quem só VÊ Clientes** (Campo): a lista ainda traz documento (CPF/CNPJ), origem e e-mail e a busca aceita documento e e-mail; tirar as colunas e a busca por esses campos sem "editar cliente". Idem o detalhe de e-mail na busca global.
+- [ ] **Estoque:** grade da contagem inicial mostra custo a quem não vê custo; esconder a coluna e preservar o valor.
+- [ ] **Repasses de nota fiscal e de cartão** (painel, vendas, faturamento mensal) aparecem a quem vê valores mas não vê custo; esses números revelam a margem. Esconder sem "ver custo e margem".
+- [ ] **Decisão do Régis/Marcelo:** o módulo Compras deve exigir "ver custo e margem"? Hoje exige só estoque/compras, e o valor da compra é custo.
+- [ ] **Formulário da empresa** (Configurações): markup, mão de obra e margem mínima aparecem a quem altera Configurações sem ver custo; esconder e preservar.
+- [ ] Itens menores do achado 9 da revisão (ações que checam um recurso mais largo que o necessário): revisar na 7C-2 ou na Fase 8.

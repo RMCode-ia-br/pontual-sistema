@@ -234,3 +234,21 @@ Regerar: `GERAR_RELATORIO_MATRIZ=<arquivo.md> npx vitest run tests/unit/acoes-ma
 - **Obras** (6): previaCancelarObraAcao, cancelarObraAcao, ajustarChamadoAcao, ajustarPausaDaObra, excluirPausaDaObra, excluirInteracaoDoProjeto
 - **Transversal (anexos e filtros salvos)** (2): excluirAnexo, excluirFiltroSalvo
 
+
+## Revisão sênior (subagente de contexto limpo, esforço High)
+
+O subagente tentou quebrar seis cenários (escalonamento, último administrador em concorrência, rotas de API e `urlDeDownloadAnexo`, fluxos sem sessão, as 91 páginas contra `exigirModulo`, vazamento por CSV, PDF, e-mail, WhatsApp, busca, notificações e auditoria). O que ele afirmou foi tratado como hipótese e conferido no código antes de corrigir.
+
+**Corrigido (um commit por correção; cada um com typecheck, lint e os 2.166 testes unitários verdes):**
+- **Crítico, escalonamento (`f4fedf7`):** um Escritório com Configurações liberada por ajuste podia se promover a Dono, promover outro e tomar a conta de um Dono (senha, desativar). Agora só o Dono/Gestão (perfil ADMIN) muda perfil e ajustes, cria outro Dono e mexe em um Dono (`podeMexerNoUsuario`, `podeMudarPerfilEPermissoes`); "administrador" para a proteção do último passa a contar só o perfil Dono. Botões somem na tela; o servidor é quem decide.
+- **Custo nos cadastros (`ec73bde`):** produto, salário/hora do funcionário, composição da tipologia e movimentações respeitam "ver custo e margem"; a ação preserva o valor guardado quando o campo não vem.
+- **Editor da proposta (`0985c09`):** sem "ver custo e margem" o servidor não manda custo estimado, custo de material, markup nem margem mínima; os campos somem; salvar item e proposta preserva o markup guardado.
+- **Prévias (`3756b35`):** cancelar obra, desfazer e trocar aprovação exigem também "ver valores".
+- **Lixeira (`2f4f084`):** cada aba só aparece e lista para quem pode ver aquele tipo.
+- **Auditoria (`d92da72`):** tela, CSV e menu exigem valores e custo, porque o histórico guarda antes e depois dos registros.
+- **Efeito financeiro escondido (`23b5174`):** receber compra gerando conta a pagar e vender sucata com lançamento exigem permissão do Financeiro.
+- **Menores (`c608c9d`):** busca de produto do campo sem custo; atualizar foto da obra exige editar Obras.
+
+**Ficou como pendência (em `docs/PENDENCIAS.md`, "Fase 7C: revisão sênior"):** lista de clientes e parceiros para quem só vê Clientes ainda traz documento, origem e e-mail (achado 4); detalhe de e-mail na busca global; grade da contagem inicial do estoque mostra custo; repasses de nota e cartão aparecem no painel, vendas e faturamento sem "ver custo e margem" (achado 5); formulário da empresa mostra markup e mão de obra a quem só altera Configurações (achado 3, parte); itens menores do achado 9. Decisão do Régis: Compras exige "ver custo e margem"?
+
+**Cenários sem achado confirmado:** último administrador em concorrência (lock `travarUsuariosAtivos` mais releitura dentro da transação); fluxos sem sessão (link público, aceite do cliente, cron e webhooks não passam por `can`); `urlDeDownloadAnexo` (fechada pela permissão da entidade dona).
