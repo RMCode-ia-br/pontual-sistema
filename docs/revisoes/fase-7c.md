@@ -203,3 +203,34 @@ Mesmo mecanismo do Bloco 6 (o dado sai do servidor e a ação preserva o valor g
 - **Produto:** sem "ver custo e margem" somem, no servidor, o custo no cabeçalho e no formulário (a seção de custo e o "custo original" nem existem), o card de custo da aba Estoque, o custo congelado de cada movimento (aba e `/estoque/movimentacoes`), a aba Histórico de preço, a coluna, o filtro e a ordem por custo na lista, o "Reajuste em lote"; `editarProduto` PRESERVA o custo e o "perfil por kg" guardados (campo ausente não é "apagar"; antes daria erro de "custo não pode ser apagado").
 - **Funcionário:** sem custo somem o salário e o custo por hora (lista, ficha e formulário; o aviso antigo "todos veem" saiu); `editarFuncionario` preserva os valores guardados.
 - **Tipologia:** a aba Composição de custo exige "ver custo e margem" e a Tabela de preços exige "ver valores" (a aba some e o endereço direto cai em Dados).
+
+## Listas finais por perfil (geradas da matriz de testes no commit ec73bde; valem no lugar das do Bloco 4)
+
+Regerar: `GERAR_RELATORIO_MATRIZ=<arquivo.md> npx vitest run tests/unit/acoes-matriz.test.ts`. "Anexos e filtros salvos" são ações de qualquer módulo cuja permissão real vem da entidade dona do arquivo (`src/modules/anexos/permissao.ts`): o Campo só mexe em anexo de agenda, visita, medida, obra, assistência e tarefa e **não apaga**; o Escritório só apaga anexo de Comercial, Obras e Financeiro.
+
+### Campo
+
+#### Ações permitidas (33)
+
+- **Agenda e tarefas** (12): buscarProjetosParaAgenda, sugerirHorarios, criarEvento, editarEvento, mudarSituacaoDoEvento, criarFeedAgenda, criarTarefa, editarTarefa, concluirTarefa, reabrirTarefa, salvarMedida, salvarDadosDaObra
+- **Clientes** (2): buscarClientesParaIndicacao, listarEnderecosDoCliente
+- **Obras** (14): criarChamado, listarObrasDoClienteParaChamado, preverClassificacao, mudarSituacaoDoChamado, mudarEtapa, editarEtapaDaObra, sugerirDatas, aplicarDatas, definirPrazo, pausarObra, encerrarPausaDaObra, aprovarFachadaDoCondominio, gerarEtapas, registrarInteracaoDoProjeto
+- **Transversal (anexos e filtros salvos)** (5): iniciarUploadAnexo, concluirUploadAnexo, urlDeDownloadAnexo, salvarFiltro, atualizarFoto
+
+### Escritório
+
+#### Ações negadas (41)
+
+- **Agenda e tarefas** (4): excluirEvento, revogarFeedAgenda, excluirTarefa, excluirMedida
+- **Cadastros** (6): excluirCondicoes, excluirFornecedores, excluirEquipe, excluirFuncionarios, excluirPreco, excluirTipologias
+- **Clientes** (4): excluirClientes, excluirContato, excluirEndereco, excluirInteracaoDoCliente
+- **Configurações** (17): salvarEmpresa, definirLogoEmpresa, criarFeriado, alternarAtivoFeriado, excluirFeriado, analisarPlanilha, confirmarImportacao, desfazerImportacao, salvarModeloTexto, verSugestaoDeMaoDeObra, aplicarSugestaoDeMaoDeObra, salvarModeloDeEtapas, criarUsuario, editarUsuario, alternarAtivoUsuario, alterarPermissoesUsuario, redefinirSenhaUsuario
+- **Estoque e compras** (10): cancelarCompraAcao, estornarRecebimentoAcao, estornarMovimento, descartarRetalhoAcao, ajustarSucataAcao, preverReajusteKg, aplicarReajusteDoKg, excluirProdutos, preverReajuste, aplicarReajuste
+
+#### Ações destrutivas permitidas (26)
+
+- **Comercial** (9): excluirProjetos, desfazerAprovacaoAcao, trocarAprovacaoAcao, reabrirRevisaoAcao, previaDesfazerAcao, previaTrocaAcao, cancelarProposta, encerrarValidadePorReajuste, excluirProposta
+- **Financeiro** (9): alternarAtivaDaConta, estornar, ajustarContaPagar, cancelarContaPagar, reabrirContaPagar, encerrarRecorrenciaAcao, ajustarContaReceber, cancelarContaReceber, reabrirContaReceber
+- **Obras** (6): previaCancelarObraAcao, cancelarObraAcao, ajustarChamadoAcao, ajustarPausaDaObra, excluirPausaDaObra, excluirInteracaoDoProjeto
+- **Transversal (anexos e filtros salvos)** (2): excluirAnexo, excluirFiltroSalvo
+

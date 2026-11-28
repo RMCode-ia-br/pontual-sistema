@@ -37,7 +37,8 @@ type Dialogo =
   | { tipo: "senha"; credencial: SenhaTemporaria; titulo: string }
   | null;
 
-export function ListaUsuarios({ usuarios, usuarioAtualId }: { usuarios: UsuarioLista[]; usuarioAtualId: string }) {
+/** `atorEhDono`: só o Dono/Gestão muda perfil e permissões, cria outro Dono e mexe em um Dono (o servidor confere; aqui só some o botão). */
+export function ListaUsuarios({ usuarios, usuarioAtualId, atorEhDono }: { usuarios: UsuarioLista[]; usuarioAtualId: string; atorEhDono: boolean }) {
   const [dialogo, setDialogo] = useState<Dialogo>(null);
   const [pendente, iniciar] = useTransition();
 
@@ -117,10 +118,12 @@ export function ListaUsuarios({ usuarios, usuarioAtualId }: { usuarios: UsuarioL
                 <DropdownMenuItem onClick={() => setDialogo({ tipo: "editar", usuario: u })}>
                   <Pencil aria-hidden /> Editar
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setDialogo({ tipo: "permissoes", usuario: u })}>
-                  <ShieldCheck aria-hidden /> Permissões
-                </DropdownMenuItem>
-                {u.id !== usuarioAtualId ? (
+                {atorEhDono ? (
+                  <DropdownMenuItem onClick={() => setDialogo({ tipo: "permissoes", usuario: u })}>
+                    <ShieldCheck aria-hidden /> Permissões
+                  </DropdownMenuItem>
+                ) : null}
+                {u.id !== usuarioAtualId && (atorEhDono || u.papel !== "ADMIN") ? (
                   <DropdownMenuItem onClick={() => setDialogo({ tipo: "redefinir", usuario: u })}>
                     <KeyRound aria-hidden /> Redefinir senha
                   </DropdownMenuItem>
@@ -143,7 +146,7 @@ export function ListaUsuarios({ usuarios, usuarioAtualId }: { usuarios: UsuarioL
       </ul>
 
       {dialogo?.tipo === "novo" ? (
-        <DialogoNovo aoFechar={() => setDialogo(null)} aoCriar={(credencial) => setDialogo({ tipo: "senha", credencial, titulo: "Usuário criado" })} />
+        <DialogoNovo atorEhDono={atorEhDono} aoFechar={() => setDialogo(null)} aoCriar={(credencial) => setDialogo({ tipo: "senha", credencial, titulo: "Usuário criado" })} />
       ) : null}
       {dialogo?.tipo === "editar" ? <DialogoEditar usuario={dialogo.usuario} aoFechar={() => setDialogo(null)} /> : null}
       {dialogo?.tipo === "permissoes" ? <DialogoPermissoes usuario={dialogo.usuario} ehVoce={dialogo.usuario.id === usuarioAtualId} aoFechar={() => setDialogo(null)} /> : null}
@@ -201,7 +204,7 @@ export function ListaUsuarios({ usuarios, usuarioAtualId }: { usuarios: UsuarioL
   );
 }
 
-function DialogoNovo({ aoFechar, aoCriar }: { aoFechar: () => void; aoCriar: (c: SenhaTemporaria) => void }) {
+function DialogoNovo({ aoFechar, aoCriar, atorEhDono }: { aoFechar: () => void; aoCriar: (c: SenhaTemporaria) => void; atorEhDono: boolean }) {
   const { estado, pendente, aoEnviar } = useAcaoDeFormulario<SenhaTemporaria>(
     (formData) => criarUsuario(null, formData),
     (r) => {
@@ -241,7 +244,7 @@ function DialogoNovo({ aoFechar, aoCriar }: { aoFechar: () => void; aoCriar: (c:
               <option value="" disabled>
                 Escolha o perfil
               </option>
-              {PAPEIS.map((p) => (
+              {PAPEIS.filter((p) => atorEhDono || p !== "ADMIN").map((p) => (
                 <option key={p} value={p}>
                   {ROTULO_DO_PAPEL[p]}
                 </option>

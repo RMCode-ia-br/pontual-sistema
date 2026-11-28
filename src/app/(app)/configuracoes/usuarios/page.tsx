@@ -17,7 +17,7 @@ export default async function PaginaUsuarios() {
         titulo="Usuários"
         descricao="Quem pode entrar no sistema e o que cada pessoa vê e faz. Escolha o perfil e, se precisar, ajuste área por área."
       />
-      <ListaUsuarios usuarios={usuarios} usuarioAtualId={sessao.id} />
+      <ListaUsuarios usuarios={usuarios} usuarioAtualId={sessao.id} atorEhDono={sessao.papel === "ADMIN"} />
     </>
   );
 }

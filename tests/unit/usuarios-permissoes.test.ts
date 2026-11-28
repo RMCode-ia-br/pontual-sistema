@@ -51,7 +51,7 @@ vi.mock("@/lib/db", () => {
 });
 
 const usuario = (id: string, papel: string, extra: Partial<U> = {}): U => ({ id, nome: id, login: id, email: null, ativo: true, precisaTrocarSenha: false, papel, ajustesPermissao: null, versaoSessao: 1, deletadoEm: null, ...extra });
-const sessaoDe = (u: U) => ({ id: u.id, nome: u.nome, login: u.login, email: null, papel: u.papel, precisaTrocarSenha: false });
+const sessaoDe = (u: U) => ({ id: u.id, nome: u.nome, login: u.login, email: null, papel: u.papel, ajustesPermissao: u.ajustesPermissao, precisaTrocarSenha: false });
 
 describe("contarAdministradoresAtivos", () => {
   const base = [{ id: "a", ativo: true, papel: "ADMIN", ajustesPermissao: null }, { id: "e", ativo: true, papel: "ESCRITORIO", ajustesPermissao: null }, { id: "i", ativo: false, papel: "ADMIN", ajustesPermissao: null }];
@@ -59,8 +59,9 @@ describe("contarAdministradoresAtivos", () => {
   it("conta só ativo com Configurações em 'Pode alterar'", () => {
     expect(contarAdministradoresAtivos(base)).toBe(1);
   });
-  it("ajuste que concede Configurações cria administrador; ajuste que tira, remove", () => {
-    expect(contarAdministradoresAtivos(base, { id: "e", ajustesPermissao: { modulos: { CONFIGURACOES: { nivel: "ALTERAR" } } } })).toBe(2);
+  it("Configurações por AJUSTE não cria administrador (só o perfil Dono/Gestão conta); ajuste que tira, remove", () => {
+    expect(contarAdministradoresAtivos(base, { id: "e", ajustesPermissao: { modulos: { CONFIGURACOES: { nivel: "ALTERAR" } } } })).toBe(1);
+    expect(contarAdministradoresAtivos(base, { id: "e", papel: "ADMIN" })).toBe(2);
     expect(contarAdministradoresAtivos(base, { id: "a", ajustesPermissao: { modulos: { CONFIGURACOES: { nivel: "VER" } } } })).toBe(0);
   });
   it("desativar ou rebaixar muda a conta; ajuste inválido de ADMIN não o tranca, de outro perfil fecha", () => {
@@ -164,13 +165,15 @@ describe("ações de usuário (banco em memória)", () => {
     expect(log.depois.ajustesPermissao).toEqual({ verValores: true });
   });
 
-  it("promover alguém a administrador por ajuste libera o rebaixamento do primeiro", async () => {
+  it("promover alguém a Dono/Gestão libera o rebaixamento do primeiro; Configurações só por ajuste NÃO libera", async () => {
     const a = usuario("a", "ADMIN");
     const e = usuario("e", "ESCRITORIO");
     estado.usuarios = [a, e];
     estado.sessao = sessaoDe(a);
     const { alterarPermissoesUsuario } = await acoes();
     expect((await alterarPermissoesUsuario({ id: "e", papel: "ESCRITORIO", ajustes: { modulos: { CONFIGURACOES: { nivel: "ALTERAR" } } } })).ok).toBe(true);
+    expect((await alterarPermissoesUsuario({ id: "a", papel: "ESCRITORIO", ajustes: null })).ok).toBe(false); // e só tem Configurações por ajuste: a ainda é o último Dono
+    expect((await alterarPermissoesUsuario({ id: "e", papel: "ADMIN", ajustes: null })).ok).toBe(true);
     expect((await alterarPermissoesUsuario({ id: "a", papel: "ESCRITORIO", ajustes: null })).ok).toBe(true);
   });
 
@@ -205,5 +208,75 @@ describe("ações de usuário (banco em memória)", () => {
     expect((await alternarAtivoUsuario("b", false)).ok).toBe(true);
     expect(b.ativo).toBe(false);
     expect(b.versaoSessao).toBe(2);
+  });
+});
+
+describe("escalonamento: Escritório com Configurações liberada por ajuste (revisão sênior)", () => {
+  const AJUSTE = { modulos: { CONFIGURACOES: { nivel: "ALTERAR", destrutivo: true } } };
+  let dono: U;
+  let escritorio: U;
+  let campo: U;
+
+  beforeEach(() => {
+    estado.auditoria = [];
+    estado.tocouOBanco = false;
+    dono = usuario("dono", "ADMIN");
+    escritorio = usuario("esc", "ESCRITORIO", { ajustesPermissao: AJUSTE });
+    campo = usuario("campo", "CAMPO");
+    estado.usuarios = [dono, escritorio, campo];
+    estado.sessao = sessaoDe(escritorio);
+  });
+
+  const acoes = () => import("@/modules/usuarios/actions/usuarios");
+  const formulario = (campos: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(campos)) f.set(k, v);
+    return f;
+  };
+
+  it("não se promove a Dono, não se concede valores nem custo, não promove outro", async () => {
+    const { alterarPermissoesUsuario } = await acoes();
+    expect((await alterarPermissoesUsuario({ id: "esc", papel: "ADMIN", ajustes: null })).ok).toBe(false);
+    expect((await alterarPermissoesUsuario({ id: "esc", papel: "ESCRITORIO", ajustes: { ...AJUSTE, verValores: true, verCustoMargem: true } })).ok).toBe(false);
+    expect((await alterarPermissoesUsuario({ id: "campo", papel: "ADMIN", ajustes: null })).ok).toBe(false);
+    expect((await alterarPermissoesUsuario({ id: "campo", papel: "CAMPO", ajustes: { verValores: true } })).ok).toBe(false);
+    expect(escritorio.papel).toBe("ESCRITORIO");
+    expect(campo.papel).toBe("CAMPO");
+    expect(estado.tocouOBanco).toBe(false);
+  });
+
+  it("não cria um Dono novo (nem recebe a senha temporária dele)", async () => {
+    const { criarUsuario } = await acoes();
+    const r = await criarUsuario(null, formulario({ nome: "Novo Dono", login: "novo-dono", email: "", papel: "ADMIN" }));
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.erro).toMatch(/Dono/);
+    expect(estado.tocouOBanco).toBe(false);
+  });
+
+  it("não toma a conta de um Dono: redefinir senha, desativar e editar um Dono são recusados", async () => {
+    const { redefinirSenhaUsuario, alternarAtivoUsuario, editarUsuario } = await acoes();
+    const senha = await redefinirSenhaUsuario("dono");
+    expect(senha.ok).toBe(false);
+    expect(!senha.ok && senha.erro).toMatch(/Dono/);
+    expect((await alternarAtivoUsuario("dono", false)).ok).toBe(false);
+    expect((await editarUsuario(null, formulario({ id: "dono", nome: "Nome trocado", email: "" }))).ok).toBe(false);
+    expect(dono.ativo).toBe(true);
+    expect(dono.versaoSessao).toBe(1);
+    expect(dono.nome).toBe("dono");
+  });
+
+  it("continua cuidando dos demais usuários (redefinir senha, desativar e editar quem não é Dono)", async () => {
+    const { redefinirSenhaUsuario, alternarAtivoUsuario, editarUsuario } = await acoes();
+    expect((await redefinirSenhaUsuario("campo")).ok).toBe(true);
+    expect((await editarUsuario(null, formulario({ id: "campo", nome: "Campo Novo", email: "" }))).ok).toBe(true);
+    expect((await alternarAtivoUsuario("campo", false)).ok).toBe(true);
+    expect(campo.ativo).toBe(false);
+  });
+
+  it("Dono continua podendo tudo isso", async () => {
+    estado.sessao = sessaoDe(dono);
+    const { alterarPermissoesUsuario, criarUsuario } = await acoes();
+    expect((await alterarPermissoesUsuario({ id: "campo", papel: "CAMPO", ajustes: { verValores: true } })).ok).toBe(true);
+    void criarUsuario;
   });
 });

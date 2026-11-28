@@ -372,7 +372,9 @@ export function contarAdministradoresAtivos(
 ): number {
   return usuarios.reduce((total, u) => {
     const x = mudanca && mudanca.id === u.id ? { ...u, ...mudanca } : u;
-    return x.ativo && ehAdministrador(permissoesEfetivas(x.papel, x.ajustesPermissao)) ? total + 1 : total;
+    // Administrador = Dono/Gestão (perfil ADMIN) ativo com Configurações "Pode alterar". Quem só ganhou Configurações por AJUSTE não conta:
+    // senão um Escritório com ajuste seguraria a proteção do último Dono e poderia derrubar os Donos de verdade.
+    return x.ativo && x.papel === "ADMIN" && ehAdministrador(permissoesEfetivas(x.papel, x.ajustesPermissao)) ? total + 1 : total;
   }, 0);
 }
 
@@ -397,4 +399,18 @@ export function ajustesDeDiferenca(papel: Papel, modulos: Record<Modulo, Permiss
   if (verValores !== base.verValores) ajustes.verValores = verValores;
   if (verCustoMargem !== base.verCustoMargem) ajustes.verCustoMargem = verCustoMargem;
   return Object.keys(ajustes).length > 0 ? ajustes : null;
+}
+
+/**
+ * Escalonamento (Fase 7C, revisão sênior): QUEM pode mexer em QUEM. Só o Dono/Gestão (perfil ADMIN) muda perfil e permissões,
+ * cria outro Dono e mexe (nome, senha, ativo) em outro Dono. Um Escritório com Configurações liberada por ajuste cuida dos
+ * demais usuários, mas nunca se promove, nunca promove ninguém a Dono e nunca toma a conta de um Dono.
+ */
+export function podeMexerNoUsuario(papelDoAtor: string, papelDoAlvo: string): boolean {
+  return papelDoAtor === "ADMIN" || papelDoAlvo !== "ADMIN";
+}
+
+/** Só o Dono/Gestão muda perfil e ajustes de permissão (de qualquer pessoa, inclusive de si). */
+export function podeMudarPerfilEPermissoes(papelDoAtor: string): boolean {
+  return papelDoAtor === "ADMIN";
 }

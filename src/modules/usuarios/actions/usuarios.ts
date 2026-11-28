@@ -10,7 +10,7 @@ import { gerarHashSenha, gerarSenhaTemporaria } from "@/lib/auth/senha";
 import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
-import { can, contarAdministradoresAtivos, ehAdministrador, permissoesEfetivas } from "@/lib/permissoes";
+import { can, contarAdministradoresAtivos, ehAdministrador, permissoesEfetivas, podeMexerNoUsuario, podeMudarPerfilEPermissoes } from "@/lib/permissoes";
 
 import { alterarPermissoesSchema, criarUsuarioSchema, editarUsuarioSchema, idSchema } from "../schemas";
 
@@ -40,6 +40,7 @@ export async function criarUsuario(_anterior: ResultadoAcao<SenhaTemporaria> | n
 
   const dados = criarUsuarioSchema.safeParse(formDataParaObjeto(formData));
   if (!dados.success) return falhaDeValidacao(dados.error);
+  if (dados.data.papel === "ADMIN" && !podeMudarPerfilEPermissoes(sessao.papel)) return falha("Só o Dono/Gestão cria outro Dono/Gestão.");
 
   return executar(
     "usuarios.criar",
@@ -87,6 +88,7 @@ export async function editarUsuario(_anterior: ResultadoAcao | null, formData: F
       await prisma.$transaction(async (tx) => {
         const antes = await tx.usuario.findFirst({ where: { id: dados.data.id, deletadoEm: null }, select: camposUsuario });
         if (!antes) throw new ErroNegocio("Usuário não encontrado.");
+        if (!podeMexerNoUsuario(sessao.papel, antes.papel)) throw new ErroNegocio("Só o Dono/Gestão mexe em um Dono/Gestão.");
 
         const depois = await tx.usuario.update({
           where: { id: antes.id },
@@ -120,6 +122,7 @@ export async function alternarAtivoUsuario(idBruto: string, ativo: boolean): Pro
 
       const antes = await tx.usuario.findFirst({ where: { id: id.data, deletadoEm: null }, select: camposUsuario });
       if (!antes) throw new ErroNegocio("Usuário não encontrado.");
+      if (!podeMexerNoUsuario(sessao.papel, antes.papel)) throw new ErroNegocio("Só o Dono/Gestão mexe em um Dono/Gestão.");
       if (antes.ativo === ativo) return;
 
       if (!ativo) {
@@ -166,6 +169,9 @@ export async function alternarAtivoUsuario(idBruto: string, ativo: boolean): Pro
 export async function alterarPermissoesUsuario(entrada: unknown): Promise<ResultadoAcao> {
   const sessao = await exigirSessao();
   if (!can(sessao, "editar", "usuario")) return falha("Sem permissão.");
+
+  // Só o Dono/Gestão mexe em perfil e ajustes (quem tem Configurações por ajuste não se promove nem promove ninguém).
+  if (!podeMudarPerfilEPermissoes(sessao.papel)) return falha("Só o Dono/Gestão muda perfil e permissões.");
 
   const dados = alterarPermissoesSchema.safeParse(entrada);
   if (!dados.success) return falhaDeValidacao(dados.error);
@@ -226,8 +232,9 @@ export async function redefinirSenhaUsuario(idBruto: string): Promise<ResultadoA
     const ip = extrairIp(await headers());
 
     const login = await prisma.$transaction(async (tx) => {
-      const alvo = await tx.usuario.findFirst({ where: { id: id.data, deletadoEm: null }, select: { id: true, login: true } });
+      const alvo = await tx.usuario.findFirst({ where: { id: id.data, deletadoEm: null }, select: { id: true, login: true, papel: true } });
       if (!alvo) throw new ErroNegocio("Usuário não encontrado.");
+      if (!podeMexerNoUsuario(sessao.papel, alvo.papel)) throw new ErroNegocio("Só o Dono/Gestão mexe em um Dono/Gestão.");
 
       await tx.usuario.update({
         where: { id: alvo.id },
