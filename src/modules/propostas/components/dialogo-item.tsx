@@ -471,7 +471,7 @@ function FormItem({ aoFechar, propostaId, opcaoId, grupoId, grupos, opcoesDaProp
             {errosCampo.valorManual ? <span role="alert" className="text-destructive text-xs">{errosCampo.valorManual}</span> : <span className="text-muted-foreground text-xs">Preço total do item (todas as medidas).</span>}
           </label>
         ) : null}
-        {modo === "COMPOSICAO" ? (
+        {modo === "COMPOSICAO" && opcoes.config.verCusto ? (
           <label className="grid gap-1 text-sm">
             Markup deste item (%) — opcional
             <Input inputMode="decimal" value={markup} maxLength={8} placeholder="vazio = o da proposta ou da categoria" aria-label="Markup do item" onChange={(e) => setMarkup(e.target.value)} />
@@ -482,8 +482,8 @@ function FormItem({ aoFechar, propostaId, opcaoId, grupoId, grupos, opcoesDaProp
             previaVisivel.ok ? (
               <p className="text-sm">
                 Preço: <strong>{formatarMoeda(previaVisivel.preco)}</strong>
-                {previaVisivel.custo !== null ? <span className="text-muted-foreground"> · custo estimado {formatarMoeda(previaVisivel.custo)}</span> : null}
-                {previaVisivel.markupPb !== null ? <span className="text-muted-foreground"> · markup {pontosBaseParaPercentual(previaVisivel.markupPb)}%</span> : null}
+                {opcoes.config.verCusto && previaVisivel.custo !== null ? <span className="text-muted-foreground"> · custo estimado {formatarMoeda(previaVisivel.custo)}</span> : null}
+                {opcoes.config.verCusto && previaVisivel.markupPb !== null ? <span className="text-muted-foreground"> · markup {pontosBaseParaPercentual(previaVisivel.markupPb)}%</span> : null}
                 {previaVisivel.aviso ? <span className="block text-xs text-amber-700 dark:text-amber-400">{previaVisivel.aviso}</span> : null}
               </p>
             ) : (

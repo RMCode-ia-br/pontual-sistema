@@ -232,7 +232,8 @@ export async function salvarProposta(entrada: EntradaProposta): Promise<Resultad
         if (a.condicaoId && !(await tx.condicaoPagamento.count({ where: { id: a.condicaoId, deletadoEm: null } }))) throw new ErroNegocio(`A condição de pagamento da forma "${a.nome}" não foi encontrada.`);
       }
       const antes = await tx.proposta.findUniqueOrThrow({ where: { id: v.id }, select: camposAuditados });
-      const novoMarkup = v.markup;
+      // Sem "ver custo e margem" o campo de markup da proposta nem existe na tela: o guardado é PRESERVADO.
+      const novoMarkup = can(sessao, "ver", "custo") ? v.markup : antes.markupPb;
       const depois = await tx.proposta.update({
         where: { id: v.id },
         data: {

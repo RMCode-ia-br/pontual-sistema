@@ -136,7 +136,7 @@ export async function urlsDosDesenhosDoEditor(p: PropostaDoEditor): Promise<Reco
 }
 
 /** Catálogos e padrões que o editor precisa (tipologias ativas com template, condições, markups de Configurações). */
-export async function listarOpcoesDoEditor() {
+export async function listarOpcoesDoEditor(verCusto: boolean) {
   const [tipologias, linhas, acabamentos, tiposVidro, espessuras, condicoes, config] = await Promise.all([
     prisma.tipologia.findMany({
       where: { deletadoEm: null, ativo: true },
@@ -166,10 +166,11 @@ export async function listarOpcoesDoEditor() {
     espessuras: espessuras.map((e) => e.mm),
     condicoes,
     config: {
-      markupPadraoPb: config?.markupPadraoPb ?? 8000,
-      markupVidroTemperadoPb: config?.markupVidroTemperadoPb ?? 10000,
+      markupPadraoPb: verCusto ? (config?.markupPadraoPb ?? 8000) : 0,
+      markupVidroTemperadoPb: verCusto ? (config?.markupVidroTemperadoPb ?? 10000) : 0,
       acrescimoNotaPb: config?.acrescimoNotaPb ?? 500,
-      margemMinimaAlerta: config?.margemMinimaAlertaPercentual === null || config?.margemMinimaAlertaPercentual === undefined ? null : Number(config.margemMinimaAlertaPercentual),
+      margemMinimaAlerta: !verCusto || config?.margemMinimaAlertaPercentual === null || config?.margemMinimaAlertaPercentual === undefined ? null : Number(config.margemMinimaAlertaPercentual),
+      verCusto,
     },
   };
 }

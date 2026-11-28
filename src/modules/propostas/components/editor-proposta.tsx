@@ -383,12 +383,14 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
             <p className="text-muted-foreground text-xs">A maioria das vendas é sem nota (principalmente pessoa física). Com nota, soma-se o acréscimo sobre o total, em linha separada.</p>
           </div>
           {campo("Acréscimo da nota fiscal (%)", f.acrescimoNota, (v) => set("acrescimoNota", v), { max: 6, modo: "decimal", erro: errosCampo.acrescimoNota })}
-          {campo("Markup desta proposta (%) — só composição", f.markup, (v) => set("markup", v), { max: 8, modo: "decimal", erro: errosCampo.markup })}
+          {opcoes.config.verCusto ? campo("Markup desta proposta (%) — só composição", f.markup, (v) => set("markup", v), { max: 8, modo: "decimal", erro: errosCampo.markup }) : null}
           {campo("Comissão do arquiteto (%)", f.comissaoArquiteto, (v) => set("comissaoArquiteto", v), { max: 6, modo: "decimal", erro: errosCampo.comissaoArquiteto })}
           {campo("Comissão de indicação (%)", f.comissaoIndicacao, (v) => set("comissaoIndicacao", v), { max: 6, modo: "decimal", erro: errosCampo.comissaoIndicacao })}
-          <p className="text-muted-foreground text-xs sm:col-span-2">
+          {opcoes.config.verCusto ? (
+            <p className="text-muted-foreground text-xs sm:col-span-2">
             Markup vazio = o da categoria da tipologia (padrão {pct(opcoes.config.markupPadraoPb)}%; vidro temperado e guarda-corpo {pct(opcoes.config.markupVidroTemperadoPb)}%, em Configurações). Manual e tabela não usam markup. Comissões começam em zero e são só informativas.
           </p>
+          ) : null}
         </section>
 
         {/* ---------- Prazos e validade ---------- */}
@@ -510,7 +512,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
       </div>
 
       <div className="lg:sticky lg:top-4 lg:self-start">
-        <PainelTotais
+        <PainelTotais interno={opcoes.config.verCusto}
           propostaId={proposta.id}
           opcoes={proposta.opcoes}
           itens={totaisItens}

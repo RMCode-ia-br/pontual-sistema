@@ -58,6 +58,12 @@ function paraCalculo(v: { modoPreco: "MANUAL" | "TABELA" | "COMPOSICAO"; tipolog
 
 // ----- Itens -----
 
+/** Markup já guardado de um item existente (null para item novo): vale quando a pessoa não vê custo e margem. */
+async function markupGuardadoDoItem(db: { itemProposta: { findFirst: (args: { where: { id: string; propostaId: string; deletadoEm: null }; select: { markupPb: true } }) => Promise<{ markupPb: number | null } | null> } }, itemId: string | null | undefined, propostaId: string): Promise<number | null> {
+  if (!itemId) return null;
+  return (await db.itemProposta.findFirst({ where: { id: itemId, propostaId, deletadoEm: null }, select: { markupPb: true } }))?.markupPb ?? null;
+}
+
 /** Prévia do preço (não grava): alimenta o painel do item enquanto a pessoa preenche. */
 export async function calcularPreviaDoItem(entrada: EntradaItem): Promise<ResultadoAcao<Extract<SaidaCalculoItem, { ok: true }> | { semTabela: boolean }>> {
   const sessao = await exigirSessao();
@@ -68,9 +74,12 @@ export async function calcularPreviaDoItem(entrada: EntradaItem): Promise<Result
   return executar("propostas.previa", async () => {
     const proposta = await prisma.proposta.findFirst({ where: { id: v.propostaId, deletadoEm: null }, select: { markupPb: true } });
     if (!proposta) throw new ErroNegocio("Proposta não encontrada.");
-    const calc = await calcularPrecoDoItem(prisma, paraCalculo(v, proposta.markupPb));
+    // Sem "ver custo e margem" o markup do item guardado vale (o campo nem aparece) e a prévia não devolve custo nem markup.
+    const verCusto = can(sessao, "ver", "custo");
+    const markupDoItem = verCusto ? v.markup : await markupGuardadoDoItem(prisma, v.id, v.propostaId);
+    const calc = await calcularPrecoDoItem(prisma, paraCalculo({ ...v, markup: markupDoItem }, proposta.markupPb));
     if (!calc.ok) return { ok: false, erro: calc.erro, campos: calc.semTabela ? { valorManual: calc.erro } : undefined } as ResultadoAcao<never>;
-    return sucesso(calc);
+    return sucesso(verCusto ? calc : { ...calc, custoEstimadoCentavos: null, markupPb: null });
   });
 }
 
@@ -87,7 +96,9 @@ export async function salvarItem(entrada: EntradaItem): Promise<ResultadoAcao<{ 
       const proposta = await exigirRascunho(tx, v.propostaId);
       await conferirOpcaoEGrupo(tx, v.propostaId, v.opcaoId, v.grupoId);
       await conferirCatalogos(tx, v);
-      const calc = await calcularPrecoDoItem(tx, paraCalculo(v, proposta.markupPb));
+      // Sem "ver custo e margem" o campo de markup nem existe na tela: o markup guardado do item é PRESERVADO (ausente não é "apagar").
+      const markupDoItem = can(sessao, "ver", "custo") ? v.markup : await markupGuardadoDoItem(tx, v.id, v.propostaId);
+      const calc = await calcularPrecoDoItem(tx, paraCalculo({ ...v, markup: markupDoItem }, proposta.markupPb));
       if (!calc.ok) throw new ErroNegocio(calc.erro, calc.semTabela ? { valorManual: calc.erro } : undefined);
 
       const dados = {
@@ -110,7 +121,7 @@ export async function salvarItem(entrada: EntradaItem): Promise<ResultadoAcao<{ 
         valorManualCentavos: v.valorManual,
         precoTotalCentavos: calc.precoTotalCentavos,
         custoEstimadoCentavos: calc.custoEstimadoCentavos,
-        markupPb: v.modoPreco === "COMPOSICAO" ? v.markup : null,
+        markupPb: v.modoPreco === "COMPOSICAO" ? markupDoItem : null,
         calculadoEm: new Date(),
         avisoPreco: calc.aviso,
       };

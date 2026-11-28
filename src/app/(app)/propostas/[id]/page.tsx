@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { CabecalhoPagina } from "@/components/layout/cabecalho-pagina";
 import { Badge } from "@/components/ui/badge";
 import { exigirModulo } from "@/lib/auth/modulo";
+import { can } from "@/lib/permissoes";
 import { prisma } from "@/lib/db";
 import { formatarRevisao } from "@/lib/dominio/numeracao-proposta";
 import { linkWhatsApp, preencherModelo, primeiroNome } from "@/lib/dominio/modelos-texto";
@@ -23,22 +24,24 @@ import type { ConteudoProposta } from "@/modules/propostas/conteudo";
 import { construirConteudo } from "@/modules/propostas/servico-ciclo";
 import { itensComCustoDesatualizado, listarMotivosDeRecusa, listarOpcoesDoEditor, listarRevisoes, obterMensagemDeEnvio, obterPropostaParaEditor, urlsDosDesenhosDoEditor } from "@/modules/propostas/queries";
 import { ROTULO_STATUS_PROPOSTA } from "@/modules/propostas/schemas";
-import { serializarProposta } from "@/modules/propostas/tipos";
+import { semCustoNaProposta, serializarProposta } from "@/modules/propostas/tipos";
 import type { StatusProposta } from "@/lib/dominio/ciclo-proposta";
 
 export const metadata: Metadata = { title: "Proposta" };
 
 export default async function PaginaProposta({ params }: { params: Promise<{ id: string }> }) {
-  await exigirModulo("COMERCIAL", { exige: ["valores"] });
+  const sessao = await exigirModulo("COMERCIAL", { exige: ["valores"] });
+  // Fase 7C: sem "ver custo e margem" o editor não recebe custo, markup nem margem (nem o aviso de custo desatualizado).
+  const verCusto = can(sessao, "ver", "custo");
   const { id } = await params;
   const proposta = await obterPropostaParaEditor(id);
   if (!proposta) notFound();
   const [opcoes, medidasDaVisita, motivos, revisoes, desatualizados, modeloEnvio, anexos, empresa] = await Promise.all([
-    listarOpcoesDoEditor(),
+    listarOpcoesDoEditor(verCusto),
     prisma.medidaRascunho.count({ where: { projetoId: proposta.projetoId, deletadoEm: null, larguraMm: { not: null }, alturaMm: { not: null } } }),
     listarMotivosDeRecusa(),
     listarRevisoes(proposta.numero),
-    proposta.status === "RASCUNHO" || proposta.status === "ENVIADA" ? itensComCustoDesatualizado(proposta.id) : Promise.resolve(0),
+    verCusto && (proposta.status === "RASCUNHO" || proposta.status === "ENVIADA") ? itensComCustoDesatualizado(proposta.id) : Promise.resolve(0),
     obterMensagemDeEnvio(),
     listarAnexos("Proposta", proposta.id),
     prisma.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { nomeFantasia: true, emailPropostas: true } }),
@@ -167,7 +170,7 @@ export default async function PaginaProposta({ params }: { params: Promise<{ id:
         ) : null}
       </div>
 
-      <EditorProposta proposta={serializarProposta(proposta, await urlsDosDesenhosDoEditor(proposta))} opcoes={opcoes} somenteLeitura={!rascunho} temMedidasDaVisita={medidasDaVisita > 0} />
+      <EditorProposta proposta={verCusto ? serializarProposta(proposta, await urlsDosDesenhosDoEditor(proposta)) : semCustoNaProposta(serializarProposta(proposta, await urlsDosDesenhosDoEditor(proposta)))} opcoes={opcoes} somenteLeitura={!rascunho} temMedidasDaVisita={medidasDaVisita > 0} />
 
       <div className="mt-6 max-w-3xl">
         <Anexos entidadeTipo="Proposta" entidadeId={proposta.id} anexos={anexos} titulo="Arquivos da proposta (aceite, comprovantes)" />

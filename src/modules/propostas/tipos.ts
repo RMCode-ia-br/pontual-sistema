@@ -231,5 +231,18 @@ export type OpcoesEditor = {
   tiposVidro: { id: string; nome: string }[];
   espessuras: number[];
   condicoes: { id: string; nome: string; textoLivre: string | null; parcelas: { descricao: string; percentualPb: number; gatilho: string; forma: string | null; diasApos: number | null; parcelasCartao: number | null }[] }[];
-  config: { markupPadraoPb: number; markupVidroTemperadoPb: number; acrescimoNotaPb: number; margemMinimaAlerta: number | null };
+  config: { markupPadraoPb: number; markupVidroTemperadoPb: number; acrescimoNotaPb: number; margemMinimaAlerta: number | null; /** Quem não tem "ver custo e margem" não recebe custo, markup nem margem (Fase 7C). */ verCusto: boolean };
 };
+
+/**
+ * Sem "ver custo e margem" (Fase 7C), a proposta que vai ao editor não leva custo estimado, custo de material informado nem
+ * markup (da proposta e dos itens): o dado sai do servidor, não é só escondido na tela.
+ */
+export function semCustoNaProposta(p: PropostaSer): PropostaSer {
+  return {
+    ...p,
+    markupPb: null,
+    opcoes: p.opcoes.map((o) => ({ ...o, custoMaterialInformadoCentavos: null })),
+    itens: p.itens.map((i) => ({ ...i, markupPb: null, custoEstimadoCentavos: null, custoMaterialInformadoCentavos: null })),
+  };
+}
