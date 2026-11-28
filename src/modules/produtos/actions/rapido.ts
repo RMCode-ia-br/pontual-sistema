@@ -42,7 +42,9 @@ export async function buscarProdutosParaCampo(termo: string): Promise<ResultadoA
   const ids = await idsDeProdutosPorBusca(t);
   if (ids.length === 0) return sucesso([]);
   const produtos = await prisma.produto.findMany({ where: { id: { in: ids }, ativo: true, deletadoEm: null }, orderBy: [{ descricao: "asc" }], take: 8, select: selecao });
-  return sucesso(produtos.map(paraEscolha));
+  // Sem "ver custo e margem" o custo unitário não sai do servidor (revisão sênior, achado 5).
+  const verCusto = can(sessao, "ver", "custo");
+  return sucesso(produtos.map((p) => (verCusto ? paraEscolha(p) : { ...paraEscolha(p), custoUnitarioCentavos: null })));
 }
 
 /** Listas do formulário de cadastro rápido (categorias, linhas e acabamentos ativos). */

@@ -33,7 +33,7 @@ function revalidar() {
 /** Momento, uso no portfólio e descrição de uma foto da obra. */
 export async function atualizarFoto(entrada: unknown): Promise<ResultadoAcao> {
   const sessao = await exigirSessao();
-  if (!can(sessao, "editar", "anexo")) return falha("Sem permissão.");
+  if (!can(sessao, "editar", "obra")) return falha("Sem permissão.");
   const lido = fotoSchema.safeParse(entrada);
   if (!lido.success) return falhaDeValidacao(lido.error);
   return executar("obras.atualizar_foto", async () => {
