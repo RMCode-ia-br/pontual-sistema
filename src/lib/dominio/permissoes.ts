@@ -320,7 +320,8 @@ export const RECURSO: Readonly<Record<string, RegraDoRecurso>> = {
   // Relatórios (cada relatório exige TAMBÉM o módulo de origem e os transversais)
   relatorio: m("RELATORIOS"),
   // Configurações
-  auditoria: m("CONFIGURACOES"),
+  // O histórico guarda antes e depois dos registros (valores, custo, salário): só quem vê valores e custo lê (revisão sênior, achado 3).
+  auditoria: m("CONFIGURACOES", { exige: ["valores", "custo"] }),
   configuracao: m("CONFIGURACOES"), // legado: mão de obra tem recurso próprio
   "mao-de-obra": m("CONFIGURACOES", { exige: ["custo"] }),
   usuario: m("CONFIGURACOES"),

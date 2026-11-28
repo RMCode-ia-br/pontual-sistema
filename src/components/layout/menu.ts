@@ -123,7 +123,7 @@ export const MENU: GrupoMenu[] = [
       { titulo: "Modelo de etapas", href: "/configuracoes/modelo-etapas", modulo: "CONFIGURACOES" },
       { titulo: "Integrações/API", fase: 8, modulo: "CONFIGURACOES" },
       { titulo: "Importação", href: "/configuracoes/importacao", modulo: "CONFIGURACOES" },
-      { titulo: "Auditoria", href: "/configuracoes/auditoria", modulo: "CONFIGURACOES" },
+      { titulo: "Auditoria", href: "/configuracoes/auditoria", modulo: "CONFIGURACOES", exige: "custo" },
       { titulo: "Backup e saúde", href: "/configuracoes/backup", modulo: "CONFIGURACOES" },
     ],
   },

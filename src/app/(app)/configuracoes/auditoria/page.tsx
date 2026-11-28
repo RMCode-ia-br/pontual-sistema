@@ -42,7 +42,7 @@ function consulta(f: FiltrosAuditoria, pagina?: number): string {
 }
 
 export default async function PaginaAuditoria({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await exigirModulo("CONFIGURACOES");
+  await exigirModulo("CONFIGURACOES", { exige: ["valores", "custo"] });
   const filtros = lerFiltrosAuditoria(await searchParams);
   const [{ linhas, total }, opcoes] = await Promise.all([buscarAuditoria(filtros), opcoesDeFiltro()]);
   const totalPaginas = Math.max(1, Math.ceil(total / POR_PAGINA));
