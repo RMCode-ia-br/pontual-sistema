@@ -84,6 +84,8 @@ export async function receberCompraAcao(entrada: unknown): Promise<ResultadoAcao
   if (!dados.success) return falhaDeValidacao(dados.error);
   const lida = lerRecebimento(dados.data);
   if (!lida.ok) return falha(lida.erro, lida.campos);
+  // Gerar a conta a pagar cria dinheiro no Financeiro: exige poder criar contas a pagar (revisão sênior, achado 7).
+  if (lida.entrada.contaPagar && !can(sessao, "criar", "contaPagar")) return falha("Sem permissão para gerar a conta a pagar. Registre o recebimento sem a conta e peça ao financeiro.");
   return rodar("compras.receber", async (tx, ip) => {
     const r = await receberCompra(tx, lida.entrada, { usuario: sessao, ip });
     return { dados: { contaPagarId: r.contaPagarId }, mensagem: r.status === "RECEBIDO" ? "Recebimento registrado: compra recebida por inteiro." : "Recebimento parcial registrado." };

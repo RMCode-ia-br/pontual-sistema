@@ -51,6 +51,8 @@ export async function venderSucataAcao(_anterior: ResultadoAcao | null, formData
   const dados = vendaDeSucataSchema.safeParse(formDataParaObjeto(formData));
   if (!dados.success) return falhaDeValidacao(dados.error);
   const d = dados.data;
+  // Lançar a venda no financeiro cria dinheiro numa conta: exige poder criar lançamentos (revisão sênior, achado 7).
+  if (d.contaFinanceiraId && !can(sessao, "criar", "lancamento")) return falha("Sem permissão para lançar no financeiro. Registre a venda sem escolher a conta.");
   return rodarEstoque("estoque.sucata.vender", async (tx, ip) => {
     const r = await venderSucata(tx, { data: d.data, pesoMilesimosKg: d.peso, valorCentavos: d.valor, contaFinanceiraId: d.contaFinanceiraId, categoriaId: d.categoriaId, observacao: d.observacao }, { usuario: sessao, ip });
     return { mensagem: r.lancamentoId ? "Venda registrada e lançada no financeiro." : "Venda registrada (sem lançamento no financeiro)." };
