@@ -41,7 +41,7 @@ test("a lista de funcionários e a de equipes abrem sem rolagem horizontal", asy
 
 test("o cadastro exige função e valida CPF, datas e valores", async ({ page }) => {
   await page.goto("/funcionarios/novo");
-  await expect(page.getByText(/todos os usuários do sistema enxergam estes valores/)).toBeVisible(); // aviso de sensibilidade
+  await expect(page.getByText(/só quem tem a permissão de ver custo e margem enxerga e altera estes valores/)).toBeVisible(); // aviso de sensibilidade
   await page.getByLabel("Nome completo").fill(JOSE);
   await page.getByLabel("CPF (opcional)").fill("111.111.111-11");
   await page.getByLabel("Admissão (opcional)").fill("2024-05-10");

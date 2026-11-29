@@ -15,7 +15,8 @@ Plano aprovado pelo Régis em 2026-11-27 (arquivo de plano da sessão; decisões
 | 6 Valores para o Campo, custo, painel, relatórios | concluído, CI verde (retomado depois do limite da sessão: o que estava no disco foi conferido, completado com testes e commitado) | `160fb3e` |
 | 7 Telas de usuários | concluído, CI verde | `8793132` |
 | 8 Cancelar obra aprovada | concluído, CI verde | `7827c85` |
-| 9 E2E por perfil | concluído (commit deste bloco); **PARADA OBRIGATÓRIA (c): aguardando o Régis antes da revisão sênior; a suíte completa só depois do aviso dele** | (commit do Bloco 9) |
+| 9 E2E por perfil | concluído | (commit do Bloco 9) |
+| Revisão sênior, decisões 185–186, suíte completa | concluídos: suíte verde (2.172 / 599 / 775 + 19 ignorados); **Fase 7C concluída** | `26145d0` + commit do fechamento |
 
 Paradas obrigatórias: OK da migração; fim do Bloco 4; fim do Bloco 9; suíte só depois do aviso do Régis. Esforço High nos Blocos 1, 4 e 6 e na revisão sênior.
 
@@ -258,3 +259,23 @@ O subagente tentou quebrar seis cenários (escalonamento, último administrador 
 **Inventário (todo lugar que conta venda, aprovação ou receita prevista):** `vendas.ts` (painel, relatório e lista de vendas), `faturamento-mensal.ts`, `vendas-por-dimensao.ts` (origem, porte, responsável, cidade), `clientes-e-produtos.ts` (reativação, mix de tipologia, curva, produtos e preços), `tempos-e-faixas.ts` (tempos de decisão e faixas de ticket), `propostas/resumo.ts` (aprovadas do mês no painel de propostas), `relatorios/funil.ts` (aprovados, conversão, ticket e origem) e todos os CSV, que chamam as mesmas funções. **Já excluíam obra cancelada por filtrar a fase do projeto** (nada a mudar): fechamento (`fechamento.ts`), margem por obra, lista e quadro de obras, produção × capacidade, obras em andamento. **Fora da regra de propósito:** dinheiro recebido (caixa, DRE, recebimentos) e a lista "obras canceladas no período" (`cancelamentos.ts`).
 
 **Feito:** função única `src/modules/indicadores/venda-valida.ts`; 12 filtros de SQL cru e 2 de Prisma trocados por ela; funil sem o ramo "cancelado depois de aprovado"; aba "Canceladas" em /obras com selo "Cancelada em dd/mm/aaaa"; prévia com "Os R$ X saem das vendas de <mês>" (`vendasQueSaem` no plano, na linha do tempo e na auditoria com a data); textos do relatório de vendas e do CSV corrigidos; decisões 132, 140 (parte) e 183 marcadas como substituídas; testes (unitário de varredura contra filtro à mão, integração de aprovar no mês A e cancelar no mês B, painel×relatório com SQL independente atualizado, E2E do Escritório).
+
+## Suíte completa e fechamento (2026-11-29, sobre `26145d0` mais dois testes E2E ajustados)
+
+| Camada | Resultado | Base (3.6b-3) |
+|---|---|---|
+| Unitários | **2.172 de 2.172** (103 arquivos) | 1.614 (90 arquivos) |
+| Integração | **599 de 599** (46 arquivos, ~21,6 min) | 588 |
+| E2E (desktop e celular) | **775 aprovados, 19 ignorados, 0 falhas, 0 não rodados** (794 no total) | 757 aprovados, 19 ignorados |
+
+**Primeira rodada de E2E:** 747 aprovados, 4 falhas, 19 ignorados, 24 não rodados (soma 794). As 4 falhas eram 2 testes × 2 projetos; os 24 não rodados eram os testes seriais DEPOIS da falha, no mesmo arquivo (`funcionarios.spec`: 10 por projeto; `obras-lista.spec`: 2 por projeto). Nenhum arquivo além desses dois tem bloco serial com falha.
+
+**Causa e correção (só testes, nenhum código de produção):**
+1. `funcionarios.spec:42` esperava o aviso antigo ("todos os usuários do sistema enxergam estes valores"), trocado na 7C (commit `ec73bde`) por "só quem tem a permissão de ver custo e margem enxerga e altera estes valores". Texto esperado atualizado.
+2. `obras-lista.spec:81` (agendar a etapa): o teste usava `isVisible({ timeout })`, que NÃO espera, para decidir se clicava em "Agendar assim mesmo". Reproduzido isolado num domingo: o aviso "Horário fora do expediente" aparecia depois da checagem e o formulário ficava parado em `/agenda/novo`. Agora o teste repete até a agenda abrir: se o botão aparece, clica; se não aparece (dia útil dentro do expediente), basta a URL final. Nenhum erro é engolido.
+
+**Conciliação:** 794 = 775 + 19. Base 757 + 19 + 1 falha do logo (corrigida na 3.6b-3) = 777; mais 16 testes novos (`perfis.spec`, 8 × 2 projetos) = 793; a diferença de 1 teste não foi rastreada (a base não guarda a lista).
+
+**Limite conhecido:** o ramo "sem aviso" do teste de agendar (dia útil dentro do expediente) não pôde ser exercitado num domingo; ele é só o `return` na URL final.
+
+**Fase 7C concluída.**

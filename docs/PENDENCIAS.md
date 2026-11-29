@@ -374,6 +374,7 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 - [ ] **Clientes e parceiros para quem só VÊ Clientes** (Campo): a lista ainda traz documento (CPF/CNPJ), origem e e-mail e a busca aceita documento e e-mail; tirar as colunas e a busca por esses campos sem "editar cliente". Idem o detalhe de e-mail na busca global.
 - [ ] **Estoque:** grade da contagem inicial mostra custo a quem não vê custo; esconder a coluna e preservar o valor.
 - [ ] **Repasses de nota fiscal e de cartão** (painel, vendas, faturamento mensal) aparecem a quem vê valores mas não vê custo; esses números revelam a margem. Esconder sem "ver custo e margem".
-- [ ] **Decisão do Régis/Marcelo:** o módulo Compras deve exigir "ver custo e margem"? Hoje exige só estoque/compras, e o valor da compra é custo.
+- [x] Módulo Compras e "ver custo e margem": **decidido pelo Régis (decisão 186): não exige**; quem compra vê o valor pago.
 - [ ] **Formulário da empresa** (Configurações): markup, mão de obra e margem mínima aparecem a quem altera Configurações sem ver custo; esconder e preservar.
 - [ ] Itens menores do achado 9 da revisão (ações que checam um recurso mais largo que o necessário): revisar na 7C-2 ou na Fase 8.
+- [ ] **Desfazer o cancelamento de obra:** não existe ação. Hoje uma obra cancelada só volta por correção direta no banco. Se o Marcelo precisar, criar a ação (destrutiva, motivo obrigatório, volta o projeto a uma fase de obra, reabre o que o cancelamento fechou e registra no `LogAuditoria`); a venda volta a contar sozinha, porque o Vendido é derivado do status do projeto (decisão 185). Parcelas já canceladas pelo cancelamento precisam de decisão própria (reabrir ou gerar de novo).

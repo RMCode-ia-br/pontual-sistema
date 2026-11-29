@@ -98,10 +98,14 @@ test("calendário de instalação: etapas previstas sem agendamento; agendar lig
   await expect(page.getByLabel("Tipo")).toHaveValue("INSTALACAO");
   await expect(page.getByLabel("Equipe (opcional)")).not.toHaveValue(""); // veio da etapa
   await page.getByRole("button", { name: "Agendar", exact: true }).click();
-  // Avisos (conflito, fim de semana, feriado) pedem confirmação, como sempre.
+  // Avisos (conflito, fim de semana, feriado, fora do expediente) pedem confirmação e só aparecem quando a data pede.
+  // Espera algo positivo: o botão do aviso (e então clica) ou a agenda; nunca isVisible com timeout, que não espera.
   const assimMesmo = page.getByRole("button", { name: "Agendar assim mesmo" });
-  if (await assimMesmo.isVisible({ timeout: 3000 }).catch(() => false)) await assimMesmo.click();
-  await expect(page).toHaveURL(/\/agenda\?vista=semana/);
+  await expect(async () => {
+    if (/\/agenda\?vista=semana/.test(page.url())) return;
+    if (await assimMesmo.isVisible()) await assimMesmo.click();
+    expect(page.url()).toMatch(/\/agenda\?vista=semana/);
+  }).toPass({ timeout: 20_000 });
 
   // A etapa deixou de estar "sem agendamento", e o compromisso aparece no calendário de instalação.
   await page.goto("/obras/calendario?vista=lista");
