@@ -148,7 +148,7 @@ export async function confirmarEnvio(tx: Tx, ator: Ator, projetoId: string, envi
       },
       select: { id: true },
     });
-    await tx.envioAnexoApi.update({ where: { id: envio.id }, data: { confirmadoEm: ctx.agora, anexoId: anexo.id, removidoEm: objetoNovo ? ctx.agora : null } });
+    await tx.envioAnexoApi.update({ where: { id: envio.id }, data: { confirmadoEm: ctx.agora, anexoId: anexo.id } });
     await registrarAuditoria(tx, {
       usuario: null,
       ator,
@@ -158,8 +158,9 @@ export async function confirmarEnvio(tx: Tx, ator: Ator, projetoId: string, envi
       depois: { projetoId, categoria: CATEGORIA_ANEXO_DO_AGENTE, mime: mimeReal, tamanhoBytes: tamanhoFinal },
       ip: ctx.ip,
     });
-    // O original (com EXIF e GPS) não fica guardado depois de processado.
-    if (objetoNovo) await removerObjeto(envio.caminho);
+    // O original (com EXIF e GPS) NÃO é apagado aqui: se o commit (ou a gravação da idempotência) falhar depois deste ponto, o anexo
+    // é desfeito e o agente reconfirma o mesmo envio, que precisa do original. A limpeza diária do cron (`removerEnviosVencidosDeAnexo`)
+    // remove o original de todo envio confirmado cujo anexo aponta para outro objeto, e só marca `removidoEm` se a remoção der certo.
     return { anexoId: anexo.id };
   } catch (erro) {
     // Nada foi confirmado (a transação desfaz): o objeto novo não pode ficar órfão no Storage.

@@ -199,7 +199,9 @@ Aceitos e documentados: telefone na URL do GET (logs da plataforma), primeiro no
 
 ## 8-A3: anexos e linha do tempo
 
-### M3 `20261130120000_api_anexos` e bucket do Storage (PREPARADAS, NÃO aplicadas; aguardam o OK do Régis)
+### M3 `20261130120000_api_anexos` e bucket do Storage (APLICADAS em 30/11/2026 com o OK do Régis; commits `2e82d57` e `23930ad`)
+
+> Antes de aplicar o bucket foi impressa a configuração (privado, 10 MB, 9 tipos, 13 arquivos); depois do `storage:setup` a ÚNICA diferença foi `image/vnd.dwg` a mais (10 tipos, privado, 10 MB), os 13 arquivos continuaram listados e as 13 URLs assinadas abriram. O texto abaixo é o da preparação.
 
 **M3, aditiva:** a tabela nova `EnvioAnexoApi` (o pedido de envio em dois passos: chave de API, projeto, caminho único no Storage, nome, tipo e tamanho declarados, prazo de 15 minutos, confirmação, anexo criado, remoção do objeto) e `Anexo.chaveApiId` (a chave que anexou o arquivo). Quatro chaves estrangeiras `RESTRICT` (uma chave, um projeto ou um anexo com vínculos nunca é apagado), dois índices únicos (`caminho`: uma URL de envio, um arquivo; `anexoId`: um envio, um anexo) e dois comuns (`projetoId + confirmadoEm` para a cota por projeto, `expiraEm` para a limpeza do cron). Nenhum dado existente muda; RLS e privilégios pelo bloco padrão.
 
@@ -235,6 +237,14 @@ Bucket `anexos` (o único do projeto), criado em 11/11/2026, **privado**, limite
 
 **Efeito em arquivos existentes e em outros usos:** nenhum. A lista de tipos só vale para o envio de arquivos NOVOS: os 13 arquivos que já estão no bucket (PNG, JPEG e PDF) não são tocados nem revalidados, e as fotos de obra, os desenhos da proposta (item e tipologia), as medidas da visita e os anexos dos cadastros usam só JPEG, PNG, WEBP e PDF, que continuam permitidos. A única abertura nova é de superfície: uma URL de envio assinada passaria a aceitar um arquivo declarado como `image/vnd.dwg`. Isso não vira brecha: toda ação do app que cria URL de envio valida o tipo declarado antes (`validarArquivo`, que recusa DWG) e, ao concluir, confere o tipo e o tamanho que o Storage registrou e a assinatura dos primeiros bytes, e apaga o objeto se não bater; no fluxo do agente a confirmação confere a assinatura real (JPEG, PNG, WEBP, PDF e `AC10xx` do DWG).
 
+### O que foi entregue (commit `8796c28`)
+
+- `POST /projetos/{id}/anexos/envios` (`iniciarEnvioAnexo`): confere projeto vivo, tipo (JPEG, PNG, WEBP, PDF, DWG; HEIC é 422), tamanho de 1 byte a 10 MB e a **cota de 30 anexos do agente por projeto** (anexos vivos de categoria `agente-whatsapp` + envios pendentes não vencidos, contados sob trava do projeto). Devolve URL assinada de envio direto ao Storage (`PUT`, cabeçalhos prontos, 15 minutos).
+- `POST /projetos/{id}/anexos` (`anexarArquivo`, corpo `{envioId}`): confere o tamanho real e o **tipo real pelos bytes** (`src/lib/storage/tipo-real.ts`; DWG só vale com `AC10xx` seguido de cinco bytes zero ou `CR LF 1A`, então texto que começa com "AC1032" é recusado), reduz foto a 1600 px e a regrava sem metadados (EXIF/GPS), guarda PDF e DWG como chegaram, cria o `Anexo` com a chave, apaga o original e é idempotente (reconfirmar devolve o mesmo `anexoId`). Recusa apaga o objeto do Storage.
+- `POST /projetos/{id}/timeline` (`registrarNaLinhaDoTempo`): interação WhatsApp ligada à chave, atualiza `resumoAtendimento`, notifica os responsáveis do agente; texto de 1 a 4.000 (acima, 422), guardado como dado. A tela do projeto mostra o autor "Agente de atendimento".
+- Cron diário: remove do Storage o envio que subiu e nunca foi confirmado (isolado e idempotente).
+- Testes: `tests/unit/anexos-agente.test.ts` (13: DWG AC1032 e AC1015, falsos positivos, HEIC, cota, foto) e `tests/integration/api-anexos.test.ts` (26, no Storage real: tipo falso, HEIC, tamanho, repetição, confirmações simultâneas, prazo vencido, 404, cota de 30 inclusive pedidos simultâneos, cron, resumo, log sem dado do cliente). Suíte unitária inteira 2.295 verde; testes de integração da área 34 verdes.
+
 ### Estado atual
 
-M3 e bucket PREPARADOS e validados (BEGIN/ROLLBACK e `migrate diff`), **não aplicados**; a migração, o `schema.prisma` e a mudança do código do bucket estão só na máquina do Claude (fora do Git). **Parado aqui, aguardando o OK do Régis** para: aplicar a M3 (`npm run db:deploy`), aplicar o bucket (`npm run storage:setup`) e seguir com o código da 8-A3 (envio em dois passos, linha do tempo, limpeza do cron).
+Código da 8-A3 commitado e enviado. **A suíte completa (8-A2 + 8-A3 juntas) NÃO foi rodada**: aguarda o aviso do Régis. A 8-A4 (agenda e visitas, migração M4b) não foi iniciada e precisa do OK do dono.

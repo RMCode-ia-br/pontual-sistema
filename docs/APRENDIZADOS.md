@@ -209,3 +209,7 @@ O que funcionou, o que deu errado e o que evitar. Atualizar ao fim de cada fase.
 - **Seletor de teste por texto de nome é frágil quando há usuários parecidos:** use o login (`getByRole("checkbox", { name: /e2e-usuario/ })`). O Playwright acusa "strict mode violation" quando casa dois elementos.
 - **Teste que supõe "só existe o meu registro" quebra quando o dono cria o dele:** a tela de Integrações passou a ter a chave `teste` do Régis; filtre pelo item do próprio teste.
 - **Variável de ambiente para o caminho de um arquivo de apoio:** sem ela o teste unitário "passa" tocando no arquivo real (ou, pior, vazio). Escreva o teste de modo que falhe se o caminho não for o isolado.
+- **Remoção no Storage que ignora o erro engana a própria marcação:** `remove()` do Supabase devolve `error` sem lançar. Quem marca "removido" no banco depois dela precisa de uma variante que lança (`removerObjetoOuFalhar`), senão o objeto fica órfão com a linha dizendo que saiu.
+- **Não apague o insumo dentro da transação que ainda pode desfazer:** o original da foto era apagado antes do commit da idempotência; se o commit falhasse, a repetição não tinha mais o arquivo. Apague depois (limpeza diária), nunca antes do commit.
+- **`animated: false` do sharp esconde a animação:** o `metadata().pages` vira 1. Para recusar WEBP animado, leia o número de quadros numa leitura com `animated: true`; teste com um WEBP animado de verdade.
+- **Teste de cota por projeto precisa de projeto próprio:** envios pendentes de outros testes contam na cota e quebram a conta.

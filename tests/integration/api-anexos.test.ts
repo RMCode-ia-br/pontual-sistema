@@ -162,10 +162,14 @@ describe("envio em dois passos: foto, PDF e DWG", () => {
     expect(final.length).toBe(anexo.tamanhoBytes);
     expect((await sharp(final).metadata()).exif).toBeUndefined();
     expect(Buffer.from(final).includes(Buffer.from("SEGREDO-GPS-DO-CLIENTE"))).toBe(false);
-    // O original (com EXIF/GPS) NÃO fica guardado.
-    expect(await infoDoObjeto(caminhoOriginal)).toBeNull();
+    // O original (com EXIF/GPS) fica até a limpeza diária (assim uma confirmação desfeita pode ser repetida) e a limpeza o remove.
+    expect(await infoDoObjeto(caminhoOriginal)).not.toBeNull();
     const registro = await prisma.envioAnexoApi.findUniqueOrThrow({ where: { id: envio.envioId } });
-    expect([registro.anexoId, registro.confirmadoEm !== null, registro.removidoEm !== null]).toEqual([anexo.id, true, true]);
+    expect([registro.anexoId, registro.confirmadoEm !== null, registro.removidoEm]).toEqual([anexo.id, true, null]);
+    await removerEnviosVencidosDeAnexo(prisma, new Date());
+    expect(await infoDoObjeto(caminhoOriginal)).toBeNull();
+    expect((await prisma.envioAnexoApi.findUniqueOrThrow({ where: { id: envio.envioId } })).removidoEm).not.toBeNull();
+    expect(await infoDoObjeto(anexo.caminho)).not.toBeNull(); // o anexo final nunca é tocado
     // Auditoria com a chave.
     expect(await prisma.logAuditoria.count({ where: { entidade: "Anexo", entidadeId: anexo.id, acao: "CRIAR", chaveApiId: chaveId, usuarioId: null } })).toBe(1);
     expect(await prisma.logAuditoria.count({ where: { entidade: "EnvioAnexoApi", entidadeId: envio.envioId, acao: "CRIAR", chaveApiId: chaveId } })).toBe(1);

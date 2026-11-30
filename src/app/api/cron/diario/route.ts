@@ -54,7 +54,7 @@ export async function GET(requisicao: NextRequest) {
 
   // Anexos da API (Fase 8-A3): o objeto que subiu ao Storage e nunca foi confirmado, depois dos 15 minutos, sai do bucket. Idempotente e
   // isolado: se o Storage estiver fora do ar, as recorrências do financeiro AINDA são estendidas hoje.
-  let anexosApi: { enviosRemovidos: number } | { erro: string };
+  let anexosApi: { enviosRemovidos: number; falhas: number } | { erro: string };
   try {
     anexosApi = await removerEnviosVencidosDeAnexo(prisma);
   } catch (erro) {

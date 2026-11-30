@@ -33,7 +33,9 @@ export async function processarFotoDoAgente(original: Uint8Array, esperado: Form
     const entrada = sharp(original, { limitInputPixels: LIMITE_PIXELS, failOn: "error", animated: false });
     const meta = await entrada.metadata();
     if (meta.format !== esperado) throw new ErroNegocio("O conteúdo da imagem não corresponde ao tipo do arquivo.");
-    if ((meta.pages ?? 1) > 1) throw new ErroNegocio("Imagem animada não é aceita.");
+    // Com `animated: false` o sharp enxerga uma página só; o número real de quadros vem de uma leitura que aceita animação.
+    const quadros = (await sharp(original, { limitInputPixels: LIMITE_PIXELS, failOn: "error", animated: true }).metadata()).pages ?? 1;
+    if (quadros > 1) throw new ErroNegocio("Imagem animada não é aceita.");
     const largura = meta.width ?? 0;
     const altura = meta.height ?? 0;
     if (largura < 1 || altura < 1 || largura > LIMITE_LADO_PX || altura > LIMITE_LADO_PX) throw new ErroNegocio("As dimensões da imagem não são aceitas.");

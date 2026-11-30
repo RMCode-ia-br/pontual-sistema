@@ -127,4 +127,14 @@ describe("processarFotoDoAgente", () => {
     await expect(processarFotoDoAgente(Buffer.from("isto não é uma imagem"), "png")).rejects.toBeInstanceOf(ErroNegocio);
     await expect(processarFotoDoAgente(new Uint8Array(), "webp")).rejects.toBeInstanceOf(ErroNegocio);
   });
+
+  it("WEBP animado é recusado (nunca achatado em silêncio no primeiro quadro)", async () => {
+    // Três quadros de 40x40 empilhados e gravados como WEBP animado.
+    const quadro = (r: number) => Buffer.alloc(40 * 40 * 3, r);
+    const animado = await sharp(Buffer.concat([quadro(0), quadro(120), quadro(240)]), { raw: { width: 40, height: 120, channels: 3, pageHeight: 40 } })
+      .webp({ loop: 0, delay: [100, 100, 100] })
+      .toBuffer();
+    expect((await sharp(animado, { animated: true }).metadata()).pages).toBe(3);
+    await expect(processarFotoDoAgente(animado, "webp")).rejects.toBeInstanceOf(ErroNegocio);
+  });
 });

@@ -84,6 +84,12 @@ export async function removerObjeto(caminho: string): Promise<void> {
   await supabase().storage.from(nomeDoBucket()).remove([caminho]);
 }
 
+/** Como `removerObjeto`, mas LANÇA se o Storage recusar (quem precisa ter certeza de que o arquivo saiu usa esta). */
+export async function removerObjetoOuFalhar(caminho: string): Promise<void> {
+  const { error } = await supabase().storage.from(nomeDoBucket()).remove([caminho]);
+  if (error) throw new Error("Não foi possível remover o arquivo do Storage.");
+}
+
 export async function garantirBucketPrivado(): Promise<"criado" | "ja-existia"> {
   const sb = supabase();
   const { data } = await sb.storage.listBuckets();
