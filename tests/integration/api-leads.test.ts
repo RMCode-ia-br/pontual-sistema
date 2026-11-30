@@ -142,6 +142,7 @@ describe("POST /leads: cliente novo", () => {
     expect(r.status).toBe(200);
     const corpo = await r.json();
     expect(conferirContrato("registrarLead", 200, corpo)).toEqual([]);
+    expect(achadosDeDadoSensivel(corpo)).toEqual([]); // dado mínimo: POST /leads
     expect(Object.keys(corpo).sort()).toEqual(["clienteId", "projetoId", "url"]);
     expect(corpo.url).toContain(`/projetos/${corpo.projetoId}`);
 
@@ -423,6 +424,7 @@ describe("GET /clientes", () => {
       expect(r.status, formato).toBe(200);
       const corpo = await r.json();
       expect(conferirContrato("buscarClientes", 200, corpo)).toEqual([]);
+      expect(achadosDeDadoSensivel(corpo)).toEqual([]); // dado mínimo: GET /clientes (todos os status e formatos do telefone)
       expect(corpo.clientes).toHaveLength(1);
       expect(corpo.clientes[0].id).toBe(clienteId);
       expect(corpo.clientes[0].nome).toBe("Carlos");

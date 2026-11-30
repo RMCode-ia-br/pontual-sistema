@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { NextRequest } from "next/server";
@@ -133,12 +133,25 @@ describe("varredura de dado mínimo (esqueleto; cresce a cada subfase)", () => {
     expect(achadosDeDadoSensivel({ a: { cpf: "x" } })).toEqual(["$.a.cpf: campo proibido"]);
     expect(achadosDeDadoSensivel({ obs: "CPF 123.456.789-09" })).toHaveLength(1);
     expect(achadosDeDadoSensivel({ obs: "CNPJ 12.345.678/0001-95" })).toHaveLength(1);
+    expect(achadosDeDadoSensivel({ obs: "fale com maria.silva@exemplo.com.br" })).toEqual(["$.obs: texto com cara de e-mail"]);
+    expect(achadosDeDadoSensivel({ titulo: "Janelas - R$ 12.000" })).toEqual(["$.titulo: texto com valor em dinheiro"]);
+    expect(achadosDeDadoSensivel({ titulo: "Box 1.234,56 reais" })).toHaveLength(1);
+    expect(achadosDeDadoSensivel({ titulo: "Janelas", status: "LEAD" })).toEqual([]);
     expect(achadosDeDadoSensivel({ id: "x", nome: "Maria", telefone: "5522999990000", titulo: "Guarda-corpo", status: "LEAD" })).toEqual([]);
   });
 
   it("GET /ping e os erros não trazem dado proibido", async () => {
     const respostas = [await ping(pedido({ chave })), await ping(pedido()), await escrever(pedido({ chave }))];
     for (const r of respostas) expect(achadosDeDadoSensivel(await r.json())).toEqual([]);
+  });
+
+  it("cada operação declarada em COBERTAS chama a varredura DE VERDADE em algum teste de integração (a lista não é só declaração)", () => {
+    const pasta = join(process.cwd(), "tests/integration");
+    const fontes = readdirSync(pasta).filter((n) => n.endsWith(".test.ts")).map((n) => readFileSync(join(pasta, n), "utf8"));
+    for (const operacao of COBERTAS) {
+      const usa = fontes.some((f) => f.includes(`conferirContrato("${operacao}"`) && f.includes("achadosDeDadoSensivel("));
+      expect(usa, `${operacao}: nenhum teste chama conferirContrato e a varredura de dado mínimo`).toBe(true);
+    }
   });
 
   it("toda operação com rota real consta da varredura (rota nova sem cobertura falha aqui)", () => {
