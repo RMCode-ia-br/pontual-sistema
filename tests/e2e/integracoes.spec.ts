@@ -84,8 +84,18 @@ test("o Dono cria a chave (mostrada uma vez), ela abre /api/v1 e a lista guarda 
   await page.reload();
   await expect(page.getByText(NOME)).toBeVisible();
   await expect(page.getByText(chave)).toHaveCount(0);
+  // getByText não enxerga o valor de um campo: confere também o HTML inteiro e reabrir o diálogo (nada de chave pronta nele).
+  expect(await page.content()).not.toContain(chave);
+  expect(await page.content()).not.toContain(chave.slice(chave.indexOf("_", 4) + 1));
+  const novaDeNovo = page.getByRole("button", { name: "Nova chave" });
+  await aguardarHidratado(novaDeNovo);
+  await novaDeNovo.click();
+  await expect(page.getByRole("dialog").getByLabel("Nome da chave")).toBeVisible();
+  await expect(page.getByRole("dialog").getByLabel("Chave de API")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(page.getByText(chave.slice(0, 12) + "…")).toBeVisible();
-  await expect(page.getByText(/último uso/)).toBeVisible();
+  // Só o item desta chave (a tela pode ter outras chaves, inclusive as reais do dono).
+  await expect(page.getByRole("listitem").filter({ hasText: NOME }).getByText(/último uso/)).toBeVisible();
 });
 
 test("desligar a chave vale na hora e a lista mostra a chave como desligada", async ({ page }) => {
@@ -97,7 +107,7 @@ test("desligar a chave vale na hora e a lista mostra a chave como desligada", as
   await desligar.click();
   await expect(toast(page, /Chave desligada/)).toBeVisible();
   await expect(page.getByRole("button", { name: `Desligar a chave ${NOME}` })).toHaveCount(0);
-  await expect(page.getByText("Desligada", { exact: true })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: NOME }).getByText("Desligada", { exact: true })).toBeVisible();
 
   const negada = await page.request.get("/api/v1/ping", { headers: { authorization: `Bearer ${chave}` } });
   expect(negada.status()).toBe(401);

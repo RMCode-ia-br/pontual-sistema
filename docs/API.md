@@ -77,4 +77,4 @@ Um teste (`tests/unit/api-v1-contrato.test.ts`) mantém o YAML, as rotas reais e
 
 ## Antes de ligar a API ao agente
 
-Ver `docs/PENDENCIAS.md` (seção "Fase 8-A"): cadastrar as férias coletivas da Pontual e a antecedência mínima da visita, e ajustar o agente ao contrato.
+Ver `docs/PENDENCIAS.md` (seção "Fase 8-A"): ajustar o agente ao contrato e criar a chave de produção. A antecedência mínima da visita, o limite de anexos por pedido e o Carnaval são perguntas abertas ao Marcelo (a API funciona sem a resposta, com um padrão seguro). Férias coletivas NÃO bloqueiam visita: só a equipe de instalação para; o Marcelo e o Luan seguem visitando.

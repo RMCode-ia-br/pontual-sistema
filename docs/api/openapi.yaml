@@ -52,7 +52,7 @@ info:
     | 422 | `DADOS_INVALIDOS` | Campo desconhecido, tipo errado ou valor fora da regra. |
     | 422 | `CHAVE_IDEMPOTENCIA_REUTILIZADA` | Mesma `Idempotency-Key` com corpo diferente. |
     | 422 | `TELEFONE_INVALIDO` | Telefone que não é brasileiro (lead). |
-    | 422 | `DIA_SEM_VISITA` | Visita em sábado, domingo, feriado ou férias coletivas da Pontual. |
+    | 422 | `DIA_SEM_VISITA` | Visita em sábado, domingo ou feriado. |
     | 422 | `TIPO_NAO_ACEITO` | Arquivo de tipo não aceito (HEIC, por exemplo) ou conteúdo diferente do tipo declarado. |
     | 422 | `LIMITE_DE_ANEXOS` | O projeto já tem o máximo de anexos do agente (30). |
     | 422 | `ENVIO_NAO_CONCLUIDO` | A confirmação veio antes de o arquivo chegar ao Storage, ou o prazo do envio acabou. |
@@ -229,7 +229,7 @@ paths:
       summary: Horários livres para visita, segundo o horário comercial configurado no Pontual.
       description: |
         Janelas de 60 minutos de segunda a sexta (08:00, 09:00, 10:00, 13:30, 14:30, 15:30 e 16:30 na configuração atual), sem
-        feriado, sem férias coletivas da Pontual e sem horário ocupado. Cidade diferente da cidade da empresa (Macaé) devolve
+        feriado cadastrado e sem horário ocupado. As férias coletivas da equipe de instalação não bloqueiam visita (decisão do Marcelo). Cidade diferente da cidade da empresa (Macaé) devolve
         lista vazia: o agente trata como consulta. `de` a `ate` com no máximo 31 dias.
       parameters:
         - { name: de, in: query, required: true, schema: { type: string, format: date }, example: '2026-12-02' }
@@ -298,7 +298,7 @@ paths:
       summary: Agenda a visita técnica (idempotente pela chave).
       description: |
         Revalida o conflito na hora de gravar, com bloqueio: duas chamadas para o mesmo horário geram uma visita e um 409.
-        Sábado, domingo, feriado e férias coletivas da Pontual recebem 422 `DIA_SEM_VISITA`.
+        Sábado, domingo e feriado cadastrado recebem 422 `DIA_SEM_VISITA`.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
