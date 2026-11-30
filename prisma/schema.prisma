@@ -243,6 +243,10 @@ model ConfiguracaoEmpresa {
   /// Fase 8-A: por quantas horas a API v1 guarda a resposta de uma Idempotency-Key.
   apiIdempotenciaHoras Int @default(48)
 
+  /// Fase 8-A2: quem recebe as tarefas e as notificações dos pedidos do agente de atendimento (ids de `Usuario`; o PRIMEIRO é o
+  /// responsável do projeto). Vazio = todos os administradores ativos. Hoje só o Marcelo; o Luan entra depois, pela tela.
+  agenteResponsaveisIds String[] @default([])
+
   // Parâmetros de negócio. Alíquota e margens ficam VAZIAS até o gestor definir.
   aliquotaImpostoPercentual     Decimal? @db.Decimal(5, 2)
   margemPadraoPercentual        Decimal? @db.Decimal(5, 2)
@@ -378,6 +382,9 @@ model Interacao {
   cliente   Cliente?      @relation(fields: [clienteId], references: [id], onDelete: Restrict)
   projetoId String?
   projeto   Projeto?      @relation(fields: [projetoId], references: [id], onDelete: Restrict)
+  /// Fase 8-A2: chave de API que registrou a interação (o resumo do agente). Vazio = pessoa ou sistema.
+  chaveApiId String?
+  chaveApi   ChaveApi?    @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
 
   criadoEm        DateTime  @default(now())
   atualizadoEm    DateTime  @updatedAt
@@ -618,6 +625,9 @@ model Cliente {
   contasReceber   ContaReceber[]
   chamados        Chamado[]
   lancamentos     Lancamento[]
+  /// Fase 8-A2: chave de API que criou o cliente (lead do agente de atendimento). Vazio = criado por pessoa.
+  chaveApiId      String?
+  chaveApi        ChaveApi?      @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
   criadoEm        DateTime       @default(now())
   atualizadoEm    DateTime       @updatedAt
   criadoPorId     String?
@@ -1091,6 +1101,9 @@ model Projeto {
   retalhosConsumidos Retalho[]          @relation("RetalhoConsumo")
   movimentosSucata   MovimentoSucata[]
   compras            Compra[]
+  /// Fase 8-A2: chave de API que criou o projeto (lead do agente de atendimento). Vazio = criado por pessoa.
+  chaveApiId         String?
+  chaveApi           ChaveApi?          @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
   criadoEm           DateTime           @default(now())
   atualizadoEm       DateTime           @updatedAt
   criadoPorId        String?
@@ -1239,6 +1252,10 @@ model ChaveApi {
   ultimoIp        String?
 
   requisicoes RequisicaoIdempotente[]
+  /// Fase 8-A2: o que esta chave criou (nunca se apaga uma chave com vínculos: ela só é desligada).
+  clientesCriados   Cliente[]
+  projetosCriados   Projeto[]
+  interacoesCriadas Interacao[]
 
   criadoEm        DateTime  @default(now())
   atualizadoEm    DateTime  @updatedAt
