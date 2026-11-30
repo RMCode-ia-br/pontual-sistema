@@ -94,10 +94,18 @@ Aceitos e documentados (sem mudança): leitura e incremento do contador de IP n�
 - Integração (banco compartilhado, só registros "Int Api"): `api-chaves`, `api-v1-nucleo`, `api-v1-conformidade`.
 - E2E (servidor de produção): `api-chave-escopo` (com a chave certa nenhuma rota fora de `/api/v1` devolve dado, GET e POST; chave desligada = 401 na hora) e `integracoes` (criar, mostrar uma vez, usar, desligar; Escritório com Configurações em "Pode excluir e desfazer" não vê a aba nem abre a página).
 
+### Suíte completa (autorizada pelo Régis, noite de 29 para 30/11/2026)
+
+Sobre o commit `0068d04` (CI e Vercel verdes), com o banco conectado antes de cada rodada e a árvore limpa:
+
+| Rodada | Resultado | Início |
+|---|---|---|
+| Unitários | 2.251 verdes (111 arquivos) | 23:24 |
+| Integração | 634 verdes (49 arquivos, 22 min) | 23:24 a 23:46 |
+| E2E (desktop e celular) | 787 verdes, 19 ignorados de propósito, nenhuma falha (1h18) | 23:48 |
+
+Antes: 2.172 unitários, 599 de integração e 775 E2E (fechamento da 7C). A diferença é a 8-A1: +79 unitários, +35 de integração e +12 E2E. Nenhuma sobra no banco depois da suíte (chaves, idempotência, limites e usuários de teste: zero). Nenhuma falha para classificar.
+
 ### Estado atual
 
-Suíte completa da 8-A1 INICIADA em 29/11/2026 às 23:25, sobre o commit `0068d04` (CI e Vercel verdes; banco conectado antes de começar), autorizada pelo Régis com as travas combinadas (começar antes das 03:30; falha = classificar e parar, sem corrigir; limite da sessão = registrar aqui o ponto exato). Ordem: unitários, integração, E2E. Andamento:
-
-- Unitários: 2.251 verdes (111 arquivos), 23:24.
-- Integração: 634 verdes (49 arquivos, 22 min), 23:46.
-- E2E: rodando (início 23:48).
+**8-A1 CONCLUÍDA**: código, revisão sênior (três passadas), correções, suíte completa verde, relatório, decisões 187 a 192 e pendências. Tudo commitado e enviado. **Parada aqui, como combinado.** A 8-A2 (clientes e leads) tem migração M2 e só começa com o OK do Régis; o plano aprovado continua valendo (tolerâncias do `POST /leads`, regra "mesmo telefone, outra pessoa", `OBRA_CANCELADA`).
