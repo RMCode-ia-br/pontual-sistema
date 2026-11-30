@@ -13,7 +13,8 @@ import { criarClientePrisma } from "@/lib/db/criar-cliente";
 import { emitirChaveApi } from "@/modules/integracoes/servico";
 
 import { conferirContrato, operacoesDoContrato } from "../contrato/conferir";
-import { comConexao } from "./banco-teste";
+import { achadosDeDadoSensivel } from "../contrato/dado-minimo";
+import { comConexao, configurarResponsaveisDoAgente } from "./banco-teste";
 
 /**
  * Fase 8-A1: (1) as respostas REAIS da API seguem o OpenAPI; (2) esqueleto da varredura de dado mínimo: nenhuma resposta traz
@@ -26,8 +27,8 @@ const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE
 const dono = atorDeUsuario({ id: `int-api-${randomUUID()}`, nome: "Int Api Dono" });
 let chave = "";
 
-/** Operações com rota real já cobertas pela varredura de dado mínimo (cada subfase acrescenta as suas). */
-const COBERTAS = new Set(["verificarConexao"]);
+/** Operações com rota real já cobertas pela varredura de dado mínimo (cada subfase acrescenta as suas; buscarClientes e registrarLead: api-leads.test.ts). */
+const COBERTAS = new Set(["verificarConexao", "buscarClientes", "registrarLead"]);
 
 async function limpar() {
   await comConexao(async (c) => {
@@ -40,13 +41,16 @@ async function limpar() {
   });
 }
 
+let restaurarResponsaveis: () => Promise<void>;
 beforeAll(async () => {
   await limpar();
+  restaurarResponsaveis = (await configurarResponsaveisDoAgente()).restaurar;
   // Nunca revoga chave real: só cria a sua (há espaço enquanto o dono não tiver 5 chaves ativas).
   chave = (await prisma.$transaction((tx) => emitirChaveApi(tx, dono, { nome: `${PREFIXO}principal` }, null))).chave;
 });
 afterAll(async () => {
   await limpar();
+  await restaurarResponsaveis();
   await prisma.$disconnect();
 });
 
@@ -122,20 +126,6 @@ describe("as respostas reais seguem o OpenAPI", () => {
     expect(conferirContrato("verificarConexao", 503, await o.json())).toEqual([]);
   });
 });
-
-/** Nomes de campo e textos que nunca podem aparecer numa resposta da API do agente. */
-const CAMPO_PROIBIDO = /valor|preco|preço|custo|margem|centavos|total|cpf|cnpj|documento|endereco|endereço|logradouro|cep|bairro|e-?mail|senha|hash|token/i;
-const CPF_OU_CNPJ_FORMATADO = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/;
-
-function achadosDeDadoSensivel(corpo: unknown, trilha = "$"): string[] {
-  if (corpo === null || corpo === undefined) return [];
-  if (typeof corpo === "string") return CPF_OU_CNPJ_FORMATADO.test(corpo) ? [`${trilha}: texto com cara de CPF/CNPJ`] : [];
-  if (Array.isArray(corpo)) return corpo.flatMap((v, i) => achadosDeDadoSensivel(v, `${trilha}[${i}]`));
-  if (typeof corpo === "object") {
-    return Object.entries(corpo).flatMap(([k, v]) => [...(CAMPO_PROIBIDO.test(k) ? [`${trilha}.${k}: campo proibido`] : []), ...achadosDeDadoSensivel(v, `${trilha}.${k}`)]);
-  }
-  return [];
-}
 
 describe("varredura de dado mínimo (esqueleto; cresce a cada subfase)", () => {
   it("o detector pega o que deve pegar (e só isso)", () => {

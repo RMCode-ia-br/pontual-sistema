@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { chavesDeDuplicidade } from "@/lib/dominio/duplicidade";
 import { preencherModelo } from "@/lib/dominio/modelos-texto";
+import { telefoneBrasileiroParaAgente } from "@/lib/dominio/telefone-agente";
 import { calcularPaginacao, lerParametrosLista, padraoLike, type ParametrosBrutos, type ParametrosLista } from "@/lib/listas/parametros";
 import { somenteDigitos } from "@/lib/validadores";
 
@@ -364,5 +365,27 @@ export async function listarMensagensProntas(valores: Record<string, string | un
   return modelos.flatMap((m) => {
     const { texto, faltando } = preencherModelo(m.conteudo, valores);
     return faltando.length === 0 ? [{ titulo: m.titulo.replace(/^WhatsApp:\s*/i, ""), texto }] : [];
+  });
+}
+
+/**
+ * Outros clientes que usam o MESMO telefone (aviso "telefone compartilhado" na ficha, Fase 8-A2). É DERIVADO na consulta, sem coluna:
+ * vale para o pedido "para a minha irmã" feito pelo agente (cliente separado ligado ao mesmo número) e para qualquer cadastro feito
+ * à mão. Procura as formas com e sem o 9 do celular. Só id e nome (a lista de clientes já os mostra a quem vê Clientes).
+ */
+export async function clientesComOMesmoTelefone(clienteId: string, telefones: readonly (string | null | undefined)[]): Promise<{ id: string; nome: string }[]> {
+  const numeros = new Set<string>();
+  for (const t of telefones) {
+    if (!t) continue;
+    const brasileiro = telefoneBrasileiroParaAgente(t);
+    if (brasileiro) for (const v of brasileiro.variantes) numeros.add(v);
+    else numeros.add(t);
+  }
+  if (numeros.size === 0) return [];
+  return prisma.cliente.findMany({
+    where: { deletadoEm: null, id: { not: clienteId }, OR: [{ telefone: { in: [...numeros] } }, { whatsapp: { in: [...numeros] } }] },
+    select: { id: true, nome: true },
+    orderBy: { criadoEm: "asc" },
+    take: 5,
   });
 }

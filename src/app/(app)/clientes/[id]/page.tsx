@@ -24,7 +24,7 @@ import { FormCliente } from "@/modules/clientes/components/form-cliente";
 import { LinhaDoTempo } from "@/modules/clientes/components/linha-do-tempo";
 import { SecaoContatos } from "@/modules/clientes/components/secao-contatos";
 import { SecaoEnderecos } from "@/modules/clientes/components/secao-enderecos";
-import { listarContatos, listarEnderecos, listarInteracoes, listarMensagensProntas, obterCliente, ROTULO_MARCACAO } from "@/modules/clientes/queries";
+import { clientesComOMesmoTelefone, listarContatos, listarEnderecos, listarInteracoes, listarMensagensProntas, obterCliente, ROTULO_MARCACAO } from "@/modules/clientes/queries";
 import { ROTULO_ORIGEM } from "@/modules/clientes/schemas";
 import { obterConfiguracao } from "@/modules/configuracoes/queries";
 import { FinanceiroDoClienteSecao } from "@/modules/financeiro/components/financeiro-do-cliente";
@@ -69,6 +69,7 @@ export default async function PaginaCliente({ params, searchParams }: { params: 
   });
   const aba = abasVisiveis.find((a) => a.valor === abaBruta)?.valor ?? "dados";
 
+  const compartilham = await clientesComOMesmoTelefone(cliente.id, [cliente.telefone, cliente.whatsapp]);
   const empresa = await obterConfiguracao();
   const mensagens = await listarMensagensProntas({
     cliente: primeiroNome(cliente.nome),
@@ -120,6 +121,21 @@ export default async function PaginaCliente({ params, searchParams }: { params: 
           ) : undefined
         }
       />
+
+      {compartilham.length > 0 ? (
+        <p role="status" className="mb-4 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+          <strong>Telefone compartilhado.</strong> Este número também está no cadastro de{" "}
+          {compartilham.map((c, i) => (
+            <span key={c.id}>
+              {i > 0 ? ", " : ""}
+              <Link href={`/clientes/${c.id}`} className="underline">
+                {c.nome}
+              </Link>
+            </span>
+          ))}
+          . São pessoas diferentes usando o mesmo telefone (por exemplo, um pedido feito para outra pessoa pelo WhatsApp de quem escreveu).
+        </p>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {cliente.ativo ? null : <Badge variant="destructive">Inativo</Badge>}

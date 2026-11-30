@@ -13,6 +13,8 @@ export type EntradaInteracao = {
   projetoId?: string | null;
   /** Quem registrou; vazio para eventos do sistema. */
   usuarioId?: string | null;
+  /** Fase 8-A: chave de API que registrou (o agente de atendimento). Vazio = pessoa ou sistema. */
+  chaveApiId?: string | null;
 };
 
 /**
@@ -34,6 +36,7 @@ export async function registrarInteracao(db: Db, entrada: EntradaInteracao): Pro
       projetoId: entrada.projetoId ?? null,
       criadoPorId: entrada.usuarioId ?? null,
       atualizadoPorId: entrada.usuarioId ?? null,
+      chaveApiId: entrada.chaveApiId ?? null,
     },
     select: { id: true },
   });
