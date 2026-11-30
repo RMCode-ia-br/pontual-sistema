@@ -5,6 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { dataLocalDoInstante } from "@/lib/formatadores";
 import { estenderRecorrencias } from "@/modules/financeiro/servico-pagar";
+import { removerEnviosVencidosDeAnexo } from "@/modules/agente/limpeza";
 import { limparDadosVencidosDaApi } from "@/modules/integracoes/manutencao";
 
 export const dynamic = "force-dynamic";
@@ -51,10 +52,20 @@ export async function GET(requisicao: NextRequest) {
     console.error(JSON.stringify({ evento: "cron.diario.limpeza-api", tipo: api.erro }));
   }
 
+  // Anexos da API (Fase 8-A3): o objeto que subiu ao Storage e nunca foi confirmado, depois dos 15 minutos, sai do bucket. Idempotente e
+  // isolado: se o Storage estiver fora do ar, as recorrências do financeiro AINDA são estendidas hoje.
+  let anexosApi: { enviosRemovidos: number } | { erro: string };
+  try {
+    anexosApi = await removerEnviosVencidosDeAnexo(prisma);
+  } catch (erro) {
+    anexosApi = { erro: erro instanceof Error ? erro.name : "Erro" };
+    console.error(JSON.stringify({ evento: "cron.diario.limpeza-anexos-api", tipo: anexosApi.erro }));
+  }
+
   // Recorrências do financeiro (aluguel, energia, DAS, salários): estende até o horizonte configurado. Idempotente:
   // a chave única (recorrência + competência) impede duplicar mesmo que a rotina rode atrasada ou duas vezes.
   const recorrencias = await prisma.$transaction((tx) => estenderRecorrencias(tx, dataLocalDoInstante(new Date())), { timeout: 60_000 });
 
-  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, api, ...recorrencias }));
-  return NextResponse.json({ ok: true, tentativasRemovidas, api, recorrencias }, { headers: { "Cache-Control": "no-store" } });
+  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, api, anexosApi, ...recorrencias }));
+  return NextResponse.json({ ok: true, tentativasRemovidas, api, anexosApi, recorrencias }, { headers: { "Cache-Control": "no-store" } });
 }

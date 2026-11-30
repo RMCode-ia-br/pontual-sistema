@@ -27,8 +27,8 @@ const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE
 const dono = atorDeUsuario({ id: `int-api-${randomUUID()}`, nome: "Int Api Dono" });
 let chave = "";
 
-/** Operações com rota real já cobertas pela varredura de dado mínimo (cada subfase acrescenta as suas; buscarClientes e registrarLead: api-leads.test.ts). */
-const COBERTAS = new Set(["verificarConexao", "buscarClientes", "registrarLead"]);
+/** Operações com rota real já cobertas pela varredura de dado mínimo (cada subfase acrescenta as suas; buscarClientes e registrarLead: api-leads.test.ts; iniciarEnvioAnexo, anexarArquivo e registrarNaLinhaDoTempo: api-anexos.test.ts). */
+const COBERTAS = new Set(["verificarConexao", "buscarClientes", "registrarLead", "iniciarEnvioAnexo", "anexarArquivo", "registrarNaLinhaDoTempo"]);
 
 async function limpar() {
   await comConexao(async (c) => {

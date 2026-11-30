@@ -291,7 +291,8 @@ export async function listarInteracoesDoVinculo(vinculo: { clienteId: string } |
     tipo: i.tipo,
     texto: i.texto,
     criadoEm: i.criadoEm.toISOString(),
-    autor: i.criadoPorId ? (nomes.get(i.criadoPorId) ?? null) : null,
+    // Fase 8-A: o que o agente de atendimento registrou (lead, resumo) não tem usuário: mostra a origem.
+    autor: i.criadoPorId ? (nomes.get(i.criadoPorId) ?? null) : i.chaveApiId ? "Agente de atendimento" : null,
   }));
 }
 

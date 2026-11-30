@@ -17,9 +17,6 @@ const operacoes = operacoesDoContrato();
 
 /** Operações do contrato cuja rota real ainda não foi escrita (cada subfase tira as suas daqui; o teste confere a lista). */
 const AINDA_NAO_IMPLEMENTADAS = new Set([
-  "iniciarEnvioAnexo",
-  "anexarArquivo",
-  "registrarNaLinhaDoTempo",
   "consultarDisponibilidade",
   "agendarVisita",
   "listarVisitas",
