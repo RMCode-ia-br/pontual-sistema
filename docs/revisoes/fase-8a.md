@@ -43,3 +43,57 @@ COMMIT;
   índices idênticos aos de antes.
 - `prisma migrate diff` somente leitura: banco × schema antigo = migração vazia (sem desvio prévio); banco × schema novo =
   exatamente o SQL da migração, sem nenhum `DROP` e sem desvio nos índices parciais e `CHECK` que existem só no SQL.
+
+### O que foi entregue (blocos e commits)
+
+| Bloco | Commit | Conteúdo |
+|---|---|---|
+| M1 | `4791eb9` | Migração aditiva (aplicada no banco de São Paulo com OK do dono): `ChaveApi`, `RequisicaoIdempotente`, `LimiteRequisicao`, `LogAuditoria.chaveApiId`, `ConfiguracaoEmpresa.apiIdempotenciaHoras` |
+| 2 | `0a7d6dd` | Ator (pessoa ou chave), auditoria com a chave, gerador de chave (`pnt_<8>_<43>`, só o hash), serviço de emitir e revogar, recurso `chave_api` só do Dono, tela Configurações > Integrações, limpeza do cron |
+| 3 | `27860c8` | Núcleo `rotaV1`: Bearer, escopo, limite, corpo, Zod estrito, idempotência, erros e log limpo; `GET /ping` |
+| 4 | `f72683b` | `docs/api/openapi.yaml`, `docs/API.md`, `npm run api:simulada`, teste de contrato |
+| 5 | `7ff1424` | Guardas da 7C para `/api/v1`, isolamento da chave, E2E de escopo e da tela de Integrações |
+| Correções | `b0adb05`, `b204532` | Achados das três passadas da revisão sênior (abaixo) |
+
+Decisões 187 a 192 em `docs/DECISOES.md`. Pendências em `docs/PENDENCIAS.md` (seção "Fase 8-A").
+
+### Diferenças em relação ao plano aprovado
+
+1. **Só respostas 2xx ficam guardadas na idempotência** (o plano dizia 2xx e 409/422): guardar erro exigiria gravar dentro da transação que falhou. O erro refaz a regra na nova tentativa.
+2. **Operação nova `GET /ping`** (`verificarConexao`), opcional para o agente; permitiu testar o núcleo de ponta a ponta já na 8-A1.
+3. **Catch-all `[[...resto]]` e métodos extras** respondem 404 `NAO_ENCONTRADO` no formato do contrato (a revisão achou o 404/405 em HTML do Next).
+4. **Limite por IP:** a chave é conferida primeiro e o IP só limita tentativas com chave INVÁLIDA (20 por minuto, depois 429 sem gravar mais); nunca barra chave válida e, sem IP confiável, nada é contado (o plano previa bloquear o IP antes de olhar a chave).
+5. **`CHAVE_IDEMPOTENCIA_AUSENTE` virou `CHAVE_IDEMPOTENCIA_INVALIDA`** (cobre ausente e mal formada) e o contrato ganhou os códigos `VISITA_DE_OUTRA_ORIGEM`, `VISITA_ENCERRADA`, `TELEFONE_INVALIDO`, `DIA_SEM_VISITA`, `TIPO_NAO_ACEITO`, `LIMITE_DE_ANEXOS` e `ENVIO_NAO_CONCLUIDO` (já documentados; os handlers chegam nas próximas subfases).
+6. **Os guardas da 7C** tratam `/api/v1/**` por regra (todo método exportado é `rotaV1(...)` ou `naoEncontrada`), e não por lista de rotas.
+
+### Deslize de processo (registrado)
+
+Os commits `27860c8` (bloco 3) e `f72683b` (bloco 4) foram enviados com o CI vermelho: eu não rodei a suíte unitária **inteira** antes de comitar, e as guardas `sessao-obrigatoria` e `rotas-matriz` da 7C reagiam à rota nova `/api/v1/ping`. A correção entrou no bloco 5 (`7ff1424`, CI verde). Lição: toda mudança que adiciona rota, ação ou página roda a suíte unitária completa antes do commit (a regra já está no CLAUDE.md).
+
+### Revisão sênior (cópia congelada `7ff1424`)
+
+Três passadas independentes, todas somente leitura: às cegas (só o requisito), com pistas (áreas de risco) e final sobre as correções. Nenhuma achou defeito crítico ou alto.
+
+| Achado | Gravidade | Resolução |
+|---|---|---|
+| Limite por IP barrava até chave válida; IP forjável; balde comum "desconhecido"; escrita por requisição inválida | médio (duas passadas) | Corrigido (item 4 acima); teste de integração prova que a chave válida passa no IP estourado, que a tabela não cresce depois do limite e que sem IP nada é contado |
+| Manipulador devolvendo status de erro sem lançar confirmava a escrita sem guardar a chave; corpo `null` quebrava a idempotência | médio, latente | `respostaGuardavel`: só 200 ou 201 com objeto, senão lança (a transação desfaz); teste de integração (status 409, `null`, `undefined`, lista) |
+| Falha da limpeza do cron impedia as recorrências do financeiro | médio / baixo (duas passadas) | Limpeza isolada em try/catch |
+| Prova de "dado mínimo" fraca: schemas de resposta abertos | médio | Schemas fechados (`additionalProperties: false`); teste proíbe `allOf/oneOf/anyOf` e CPF/CNPJ nos exemplos |
+| Rota ou método inexistente fora do formato do contrato | baixo | Catch-all opcional e métodos extras |
+| Simulador sem JSON canônico (ordem dos campos dava 422) | baixo | Usa `resumoDoCorpo` do código real; teste de ordem |
+| Timeout de transação (P2028) virava 500 | baixo | 503 com `Retry-After` |
+| Guardas por substring (um POST cru passaria) | baixo (duas passadas) | Cada método exportado precisa ser `rotaV1(...)` ou `naoEncontrada`; sem `export { }` nem `export default` |
+| Código de erro impreciso para chave de idempotência mal formada | baixo | Renomeado |
+
+Aceitos e documentados (sem mudança): leitura e incremento do contador de IP não são atômicos (só um freio; a chave tem 256 bits); rota inexistente responde 404 sem chave (o contrato é público); janela fixa de 1 minuto permite rajada de até o dobro na virada; conexões do pool seguradas por repetições simultâneas (virá com o I/O externo da 8-A3, em PENDENCIAS); guarda de rota é textual (os pontos cegos restantes, como reexport por `const X; export { X }`, são barrados pela proibição de `export { }`).
+
+### Como a prova é feita
+
+- Unitários: `chave-api`, `ator-auditoria`, `chave-api-permissao` (Escritório e Campo, mesmo com ajuste, nunca emitem nem revogam), `limpeza-api-cron`, `api-v1-nucleo`, `api-v1-correcoes`, `api-v1-contrato` (YAML, rotas, exemplos, compatibilidade com o provisório e simulador), `api-v1-isolamento`.
+- Integração (banco compartilhado, só registros "Int Api"): `api-chaves`, `api-v1-nucleo`, `api-v1-conformidade`.
+- E2E (servidor de produção): `api-chave-escopo` (com a chave certa nenhuma rota fora de `/api/v1` devolve dado, GET e POST; chave desligada = 401 na hora) e `integracoes` (criar, mostrar uma vez, usar, desligar; Escritório com Configurações em "Pode excluir e desfazer" não vê a aba nem abre a página).
+
+### Estado atual
+
+Código da 8-A1 pronto, revisado e enviado até `b204532`. A suíte completa (unitários, integração e E2E), autorizada pelo Régis para a noite com as travas combinadas, ainda NÃO começou. Este campo é atualizado quando ela começar, terminar ou parar.
