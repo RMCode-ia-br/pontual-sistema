@@ -84,9 +84,16 @@ const PERFIS: { nome: string; papel: string; permissoes: PermissoesEfetivas }[] 
   { nome: "Dono sem valores", papel: "ADMIN", permissoes: permissoesEfetivas("ADMIN", { verValores: false }) },
 ];
 
+/**
+ * Fase 8-A: as rotas de `/api/v1` não têm sessão nem perfil: a identidade é a chave de API (escopo "agente-atendimento"),
+ * conferida em `rotaV1`. Ficam fora da matriz perfil × rota; `sessao-obrigatoria.test.ts` exige que todas usem `rotaV1` e `api-v1-*.test.ts`
+ * prova que a chave não abre nenhuma rota de fora de `/api/v1`.
+ */
+const ehRotaV1 = (c: string) => c.startsWith("/src/app/api/v1/");
+
 const itens = Object.keys(ROTAS)
   .sort()
-  .filter((c) => !(c in ROTAS_FORA_DA_MATRIZ))
+  .filter((c) => !(c in ROTAS_FORA_DA_MATRIZ) && !ehRotaV1(c))
   .map((caminho) => ({ caminho, texto: fs.readFileSync(path.join(RAIZ, caminho), "utf8") }))
   .map((i) => ({ ...i, exigencias: exigenciaDe(i.texto) }));
 

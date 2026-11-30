@@ -35,6 +35,13 @@ const ROTAS_PUBLICAS: Record<string, string> = {
   "app/api/public/agenda/[token]/route.ts": "feed .ics assinável: token de 256 bits só com hash no banco, revogável, 404 uniforme, sem dados financeiros",
 };
 
+/**
+ * Fase 8-A: toda rota de `app/api/v1/` é autenticada por CHAVE DE API dentro de `rotaV1` (Bearer lido do banco a cada requisição,
+ * escopo, limite, Zod estrito, idempotência). A chave é uma identidade própria: não é usuário nem perfil e não passa por `can()`
+ * de sessão (exceção explicada da 7C). Em vez de listar cada rota, exige-se que TODAS usem `rotaV1(` com a operação do escopo.
+ */
+const PREFIXO_ROTAS_V1 = "app/api/v1/";
+
 function funcoesExportadas(texto: string): { nome: string; corpo: string }[] {
   const marcador = /^export async function (\w+)\(/gm;
   const achados = [...texto.matchAll(marcador)];
@@ -148,8 +155,15 @@ describe("Route Handlers exigem sessão ou são públicos por desenho", () => {
 
   for (const rota of rotas) {
     const nome = relativo(rota);
-    it(`${nome}: ${ROTAS_PUBLICAS[nome] ? "pública por desenho (" + ROTAS_PUBLICAS[nome] + ")" : "exige sessão"}`, () => {
+    const ehV1 = nome.startsWith(PREFIXO_ROTAS_V1);
+    it(`${nome}: ${ehV1 ? "autenticada por chave de API (rotaV1)" : ROTAS_PUBLICAS[nome] ? "pública por desenho (" + ROTAS_PUBLICAS[nome] + ")" : "exige sessão"}`, () => {
       const texto = fs.readFileSync(rota, "utf8");
+      if (ehV1) {
+        expect(texto, `${nome} precisa usar rotaV1 (chave de API, escopo, limite, idempotência)`).toContain("rotaV1(");
+        expect(texto, `${nome} precisa declarar a operação do escopo`).toContain("operacao:");
+        expect(texto, `${nome} não pode aceitar sessão: a identidade da API é a chave`).not.toMatch(/exigirSessao\(|sessaoParaApi\(|obterUsuarioAtual\(/);
+        return;
+      }
       if (ROTAS_PUBLICAS[nome]) {
         // A lista de rotas públicas precisa bater com a do proxy, senão a rota nem seria alcançável sem login.
         return;
