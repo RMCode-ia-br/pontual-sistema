@@ -109,3 +109,36 @@ Antes: 2.172 unitários, 599 de integração e 775 E2E (fechamento da 7C). A dif
 ### Estado atual
 
 **8-A1 CONCLUÍDA**: código, revisão sênior (três passadas), correções, suíte completa verde, relatório, decisões 187 a 192 e pendências. Tudo commitado e enviado. **Parada aqui, como combinado.** A 8-A2 (clientes e leads) tem migração M2 e só começa com o OK do Régis; o plano aprovado continua valendo (tolerâncias do `POST /leads`, regra "mesmo telefone, outra pessoa", `OBRA_CANCELADA`).
+
+## 8-A2: clientes e leads
+
+### M2 `20261130000000_api_leads` (PREPARADA, NÃO aplicada; aguarda o OK do Régis)
+
+Aditiva, sem tabela nova: `Cliente.chaveApiId`, `Projeto.chaveApiId` e `Interacao.chaveApiId` (origem do registro: a chave de API que o criou, com chave estrangeira `RESTRICT` para `ChaveApi`: uma chave com vínculos nunca é apagada, só desligada) e `ConfiguracaoEmpresa.agenteResponsaveisIds` (lista de quem recebe as tarefas e as notificações dos pedidos do agente; vazia = todos os administradores ativos; o primeiro é o responsável do projeto). Nenhum índice novo e nenhuma restrição única nova (o telefone continua sem restrição de unicidade: a regra "mesmo telefone, outra pessoa" é do serviço, sob lock).
+
+#### SQL de volta
+
+```sql
+BEGIN;
+ALTER TABLE "Projeto" DROP CONSTRAINT "Projeto_chaveApiId_fkey";
+ALTER TABLE "Cliente" DROP CONSTRAINT "Cliente_chaveApiId_fkey";
+ALTER TABLE "Interacao" DROP CONSTRAINT "Interacao_chaveApiId_fkey";
+ALTER TABLE "Projeto" DROP COLUMN "chaveApiId";
+ALTER TABLE "Cliente" DROP COLUMN "chaveApiId";
+ALTER TABLE "Interacao" DROP COLUMN "chaveApiId";
+ALTER TABLE "ConfiguracaoEmpresa" DROP COLUMN "agenteResponsaveisIds";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261130000000_api_leads';
+COMMIT;
+```
+
+O `DELETE` final só vale se a migração tiver sido aplicada por `db:deploy`.
+
+#### Validação BEGIN/ROLLBACK no banco compartilhado (30/11/2026)
+
+- Aplicou sem erro (157 a 199 ms). RLS ligado em TODAS as tabelas do schema public (zero com RLS desligado) e `anon`/`authenticated` sem nenhum privilégio em nenhuma tabela (`has_table_privilege`, sete privilégios).
+- Colunas: `chaveApiId` `text` anulável sem padrão nas três tabelas; `agenteResponsaveisIds` `text[]` com padrão `ARRAY[]::text[]`; as três chaves estrangeiras são `ON DELETE RESTRICT`.
+- Dados existentes (Cliente 9, Projeto 6, Interacao 102, ConfiguracaoEmpresa 1, ChaveApi 1, Tarefa 17, Notificacao 0): contagens iguais antes e depois; nenhuma linha existente com `chaveApiId` preenchido; a configuração existente ficou com a lista vazia.
+- Integridade: cliente, projeto e interação com chave inexistente são recusados (23503); apagar chave com cliente, projeto e interação ligados é recusado (23503); gravar sem chave (pessoa) e dois clientes com o mesmo telefone continuam aceitos.
+- Unicidade que o `POST /leads` usa continua valendo (23505): `Projeto.codigo`, `Tarefa.chaveUnica` e `Notificacao.chaveUnica`. A M2 não cria índice nem restrição única nova (listas vazias, comparadas antes e depois de aplicar).
+- Depois do ROLLBACK: colunas e chaves estrangeiras não existem, contagens iguais às de antes e nenhuma sobra de teste. Aplicar e desfazer com o SQL de volta deixa colunas, índices e restrições idênticos aos de antes.
+- `prisma migrate diff` somente leitura: banco × schema antigo = migração vazia; banco × schema novo = exatamente as 7 instruções da migração (só a ordem muda), sem `DROP` e sem `CHECK`.
