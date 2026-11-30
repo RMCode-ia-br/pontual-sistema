@@ -196,3 +196,45 @@ Aceitos e documentados: telefone na URL do GET (logs da plataforma), primeiro no
 ### Estado atual
 
 **8-A2 CONCLUÍDA e revisada.** Código, M2 aplicada, revisão em três passadas, correções, documentação, tudo commitado e enviado. **A suíte completa NÃO foi rodada** (o Marcelo e o Luan estão no sistema; aguarda o aviso do Régis). **Parada aqui**, como combinado: a 8-A3 (anexos em dois passos e linha do tempo) tem migração (M3, e DWG no bucket do Storage) e só começa com o OK do Régis.
+
+## 8-A3: anexos e linha do tempo
+
+### M3 `20261130120000_api_anexos` e bucket do Storage (PREPARADAS, NÃO aplicadas; aguardam o OK do Régis)
+
+**M3, aditiva:** a tabela nova `EnvioAnexoApi` (o pedido de envio em dois passos: chave de API, projeto, caminho único no Storage, nome, tipo e tamanho declarados, prazo de 15 minutos, confirmação, anexo criado, remoção do objeto) e `Anexo.chaveApiId` (a chave que anexou o arquivo). Quatro chaves estrangeiras `RESTRICT` (uma chave, um projeto ou um anexo com vínculos nunca é apagado), dois índices únicos (`caminho`: uma URL de envio, um arquivo; `anexoId`: um envio, um anexo) e dois comuns (`projetoId + confirmadoEm` para a cota por projeto, `expiraEm` para a limpeza do cron). Nenhum dado existente muda; RLS e privilégios pelo bloco padrão.
+
+#### SQL de volta
+
+```sql
+BEGIN;
+DROP TABLE "EnvioAnexoApi";
+ALTER TABLE "Anexo" DROP CONSTRAINT "Anexo_chaveApiId_fkey";
+ALTER TABLE "Anexo" DROP COLUMN "chaveApiId";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261130120000_api_anexos';
+COMMIT;
+```
+
+O `DELETE` final só vale se a migração tiver sido aplicada por `db:deploy`.
+
+#### Validação BEGIN/ROLLBACK no banco compartilhado (30/11/2026)
+
+- Aplicou sem erro (270 ms). RLS ligado em TODAS as tabelas do schema public (zero com RLS desligado); `anon` e `authenticated` sem nenhum privilégio em nenhuma tabela (sete privilégios) e, em particular, na tabela nova e em `Anexo`.
+- `EnvioAnexoApi`: 12 colunas (as obrigatórias sem padrão, `criadoEm` com `CURRENT_TIMESTAMP`; `confirmadoEm`, `anexoId` e `removidoEm` anuláveis); `Anexo.chaveApiId` `text` anulável sem padrão. As quatro chaves estrangeiras são `ON DELETE RESTRICT`. A M3 cria exatamente cinco índices: a chave primária, dois únicos e dois comuns.
+- Dados existentes (Anexo 11, 7 vivos; Projeto 6; Cliente 9; ChaveApi 1): contagens iguais antes e depois; nenhum anexo existente com `chaveApiId`; `EnvioAnexoApi` nasce vazia.
+- Unicidade e integridade, testadas dentro da transação: caminho repetido e dois envios para o mesmo anexo são recusados (23505); envio com chave, projeto ou anexo inexistente e anexo com chave inexistente são recusados (23503); apagar chave, projeto ou anexo com envio ligado é recusado (23503); envio sem confirmação, segundo envio no mesmo projeto, anexo com e sem chave e envio confirmado ligado a um anexo são aceitos.
+- Depois do ROLLBACK: tabela, coluna e chaves não existem, contagens iguais às de antes e nenhuma sobra de teste. Aplicar e desfazer com o SQL de volta deixa colunas, índices e restrições idênticos aos de antes.
+- `prisma migrate diff` somente leitura: banco × schema antigo = migração vazia; banco × schema novo = exatamente as instruções da migração, sem `DROP` e sem `CHECK`.
+
+#### Bucket do Storage: configuração ATUAL e a mudança
+
+Bucket `anexos` (o único do projeto), criado em 11/11/2026, **privado**, limite de **10 MB (10.485.760 bytes)**, tipos permitidos (9): `image/jpeg`, `image/png`, `image/webp`, `application/pdf`, `text/plain`, `text/csv`, `application/vnd.ms-excel`, `application/xml`, `text/xml`. Hoje guarda 13 arquivos: 7 PNG, 4 JPEG e 2 PDF (ItemProposta 4, Projeto 3, MedidaRascunho 2, EventoAgenda 2, ConfiguracaoEmpresa 1, Proposta 1).
+
+**Mudança exata:** acrescentar UM tipo, `image/vnd.dwg` (o tipo que o contrato da API aceita para DWG), ficando 10 tipos; privado e 10 MB não mudam. No código (ainda não aplicada, só na máquina): `TIPOS_EXTRAS_DO_BUCKET = ["image/vnd.dwg"]` em `src/lib/storage/regras.ts` (fora de `TIPOS_PERMITIDOS`, então o app, os formulários e `validarArquivo` continuam NÃO aceitando DWG) e `allowedMimeTypes: [...Object.keys(TIPOS_PERMITIDOS), ...TIPOS_EXTRAS_DO_BUCKET]` em `scripts/storage-setup.ts`. Aplicar = `npm run storage:setup` (idempotente; reaplica privado, 10 MB e os 10 tipos).
+
+**Como desfazer:** tirar a constante (`TIPOS_EXTRAS_DO_BUCKET = []`) e rodar `npm run storage:setup` de novo, que reaplica os 9 tipos originais; ou direto, `updateBucket("anexos", { public: false, fileSizeLimit: 10485760, allowedMimeTypes: [os 9 tipos acima] })`.
+
+**Efeito em arquivos existentes e em outros usos:** nenhum. A lista de tipos só vale para o envio de arquivos NOVOS: os 13 arquivos que já estão no bucket (PNG, JPEG e PDF) não são tocados nem revalidados, e as fotos de obra, os desenhos da proposta (item e tipologia), as medidas da visita e os anexos dos cadastros usam só JPEG, PNG, WEBP e PDF, que continuam permitidos. A única abertura nova é de superfície: uma URL de envio assinada passaria a aceitar um arquivo declarado como `image/vnd.dwg`. Isso não vira brecha: toda ação do app que cria URL de envio valida o tipo declarado antes (`validarArquivo`, que recusa DWG) e, ao concluir, confere o tipo e o tamanho que o Storage registrou e a assinatura dos primeiros bytes, e apaga o objeto se não bater; no fluxo do agente a confirmação confere a assinatura real (JPEG, PNG, WEBP, PDF e `AC10xx` do DWG).
+
+### Estado atual
+
+M3 e bucket PREPARADOS e validados (BEGIN/ROLLBACK e `migrate diff`), **não aplicados**; a migração, o `schema.prisma` e a mudança do código do bucket estão só na máquina do Claude (fora do Git). **Parado aqui, aguardando o OK do Régis** para: aplicar a M3 (`npm run db:deploy`), aplicar o bucket (`npm run storage:setup`) e seguir com o código da 8-A3 (envio em dois passos, linha do tempo, limpeza do cron).
