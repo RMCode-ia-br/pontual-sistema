@@ -84,6 +84,7 @@ describe("o contrato e o código andam juntos", () => {
       const semComentarios = readFileSync(arquivo, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
       const exportados = [...semComentarios.matchAll(/export\s+(?:const|async function|function)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b([^;]*)/g)];
       expect(exportados.length, relative(RAIZ, arquivo)).toBeGreaterThan(0);
+      expect(semComentarios, `${relative(RAIZ, arquivo)} não pode usar export { ... } nem export default`).not.toMatch(/export\s*\{|export\s+default/);
       for (const m of exportados) {
         expect(`${m[2]}`, `${relative(RAIZ, arquivo)} ${m[1]}`).toMatch(/^\s*=\s*(rotaV1\b|naoEncontrada\s*$)/);
       }

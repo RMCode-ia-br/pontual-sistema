@@ -164,6 +164,8 @@ describe("Route Handlers exigem sessão ou são públicos por desenho", () => {
         const semComentarios = texto.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
         const exportados = [...semComentarios.matchAll(/export\s+(?:const|async function|function)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b([^;]*)/g)];
         expect(exportados.length, `${nome} precisa exportar ao menos um método`).toBeGreaterThan(0);
+        // Sem reexportar de outro lugar nem export default: o que sai da rota é só o que esta checagem leu.
+        expect(semComentarios, `${nome} não pode usar export { ... } nem export default`).not.toMatch(/export\s*\{|export\s+default/);
         for (const m of exportados) {
           expect(m[2], `${nome} ${m[1]} precisa ser rotaV1(...) ou naoEncontrada`).toMatch(/^\s*=\s*(rotaV1\b[\s\S]*\boperacao:|naoEncontrada\s*$)/);
         }

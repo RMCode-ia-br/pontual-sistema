@@ -133,7 +133,7 @@ export function rotaV1<C = undefined, Q = undefined>(opcoes: OpcoesRotaV1<C, Q>,
 
       const veredito = avaliarLimite(await contarRequisicao(prisma, `chave:${chave.id}`, agora), chave.limitePorMinuto, agora);
       if (!veredito.permitido) throw limiteExcedido(veredito.retryAfterSegundos);
-      await registrarUso(prisma, chave.id, ip, agora);
+      await registrarUso(prisma, chave.id, ipOuNulo, agora);
 
       const chaveDeIdempotencia = opcoes.idempotente ? lerChaveDeIdempotencia(requisicao.headers.get("idempotency-key")) : null;
 
