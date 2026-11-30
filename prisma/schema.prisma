@@ -240,6 +240,9 @@ model ConfiguracaoEmpresa {
   horarioSabadoFim    String? @default("12:00")
   visitaDuracaoMin    Int     @default(60)
 
+  /// Fase 8-A: por quantas horas a API v1 guarda a resposta de uma Idempotency-Key.
+  apiIdempotenciaHoras Int @default(48)
+
   // Parâmetros de negócio. Alíquota e margens ficam VAZIAS até o gestor definir.
   aliquotaImpostoPercentual     Decimal? @db.Decimal(5, 2)
   margemPadraoPercentual        Decimal? @db.Decimal(5, 2)
@@ -328,10 +331,13 @@ model LogAuditoria {
   antes       Json?
   depois      Json?
   ip          String?
+  /// Fase 8-A: chave de API que fez a ação (sem chave estrangeira, para preservar o histórico).
+  chaveApiId  String?
 
   @@index([entidade, entidadeId])
   @@index([usuarioId, criadoEm])
   @@index([criadoEm])
+  @@index([chaveApiId, criadoEm])
 }
 
 model Anexo {
@@ -1208,6 +1214,66 @@ model FeedAgenda {
   deletadoEm      DateTime?
 
   @@index([usuarioId, revogadoEm])
+}
+
+/// Escopo de uma chave de API: define quais operações de /api/v1 ela abre.
+enum EscopoChaveApi {
+  AGENTE_ATENDIMENTO
+}
+
+/// Fase 8-A: chave de API da integração (hoje só o agente de atendimento). Identidade própria: não é usuário nem perfil.
+/// Só o hash é guardado; a chave em claro é mostrada uma única vez, na criação.
+model ChaveApi {
+  id              String         @id @default(cuid())
+  nome            String
+  /// Parte visível da chave (ex.: "pnt_ab12cd34"), para o dono reconhecer qual é qual.
+  prefixo         String         @unique
+  /// SHA-256 (hex) da chave inteira.
+  hash            String         @unique
+  escopo          EscopoChaveApi
+  limitePorMinuto Int            @default(60)
+  expiraEm        DateTime?
+  revogadaEm      DateTime?
+  revogadaPorId   String?
+  ultimoUsoEm     DateTime?
+  ultimoIp        String?
+
+  requisicoes RequisicaoIdempotente[]
+
+  criadoEm        DateTime  @default(now())
+  atualizadoEm    DateTime  @updatedAt
+  criadoPorId     String?
+  atualizadoPorId String?
+  deletadoEm      DateTime?
+}
+
+/// Fase 8-A: resposta guardada de uma escrita da API v1, por Idempotency-Key.
+/// A mesma chave com o mesmo corpo devolve a mesma resposta; com corpo diferente, 422.
+model RequisicaoIdempotente {
+  id         String   @id @default(cuid())
+  chaveApiId String
+  chaveApi   ChaveApi @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
+  operacao   String
+  chave      String
+  /// SHA-256 (hex) do corpo em JSON canônico.
+  hashCorpo  String
+  status     Int
+  corpo      Json
+  criadoEm   DateTime @default(now())
+  expiraEm   DateTime
+
+  @@unique([chaveApiId, operacao, chave])
+  @@index([expiraEm])
+}
+
+/// Fase 8-A: contador de requisições por janela de 1 minuto (alvo = "chave:<id>" ou "ip:<ip>").
+model LimiteRequisicao {
+  alvo   String
+  janela DateTime
+  total  Int      @default(0)
+
+  @@id([alvo, janela])
+  @@index([janela])
 }
 
 /// Contadores sequenciais transacionais (ex.: "projeto:2026"). Reaproveitável pelas propostas (Fase 3).
