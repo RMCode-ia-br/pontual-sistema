@@ -18,19 +18,45 @@ import type { NovoLead } from "./schemas";
 
 type Tx = Prisma.TransactionClient;
 
-export type LeadRegistrado = { clienteId: string; projetoId: string; url: string };
+export type LeadRegistrado = {
+  clienteId: string;
+  projetoId: string;
+  url: string;
+};
 
-const FASE_DA_OBRA = { PLANTA: "PLANTA", CONSTRUCAO: "EM_CONSTRUCAO", PRONTA: "PRONTA", NAO_INFORMADA: null } as const;
-/** Limite do texto da linha do tempo (`registrarInteracao`); o pedido sempre cabe, mas o corte, se existir, é explícito. */
+const FASE_DA_OBRA = {
+  PLANTA: "PLANTA",
+  CONSTRUCAO: "EM_CONSTRUCAO",
+  PRONTA: "PRONTA",
+  NAO_INFORMADA: null,
+} as const;
+/**
+ * Limite do texto da linha do tempo (`registrarInteracao`, 4.000). O pedido inteiro fica SEMPRE nas observações do projeto (limite 8.000,
+ * acima do pior caso que o schema aceita); na linha do tempo, se passar, o corte é explícito.
+ */
 const LIMITE_DA_INTERACAO = 3900;
 
 /** Quem recebe os pedidos do agente: a lista de Configurações, ou a rede de segurança (administradores) se estiver incompleta. */
 export async function responsaveisDoAgente(tx: Tx) {
-  const config = await tx.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { agenteResponsaveisIds: true } });
+  const config = await tx.configuracaoEmpresa.findUnique({
+    where: { id: "singleton" },
+    select: { agenteResponsaveisIds: true },
+  });
   const configurados = config?.agenteResponsaveisIds ?? [];
-  const ativos = await tx.usuario.findMany({ where: { id: { in: configurados }, ativo: true, deletadoEm: null }, select: { id: true } });
-  const administradores = await tx.usuario.findMany({ where: { papel: "ADMIN", ativo: true, deletadoEm: null }, select: { id: true }, orderBy: { criadoEm: "asc" } });
-  return resolverResponsaveisDoAgente(configurados, new Set(ativos.map((u) => u.id)), administradores.map((u) => u.id));
+  const ativos = await tx.usuario.findMany({
+    where: { id: { in: configurados }, ativo: true, deletadoEm: null },
+    select: { id: true },
+  });
+  const administradores = await tx.usuario.findMany({
+    where: { papel: "ADMIN", ativo: true, deletadoEm: null },
+    select: { id: true },
+    orderBy: { criadoEm: "asc" },
+  });
+  return resolverResponsaveisDoAgente(
+    configurados,
+    new Set(ativos.map((u) => u.id)),
+    administradores.map((u) => u.id),
+  );
 }
 
 /**
@@ -54,18 +80,44 @@ export async function registrarLead(tx: Tx, ator: Ator, lead: NovoLead, ctx: { i
 
   // 1. Cliente: o mesmo (telefone + primeiro nome equivalente) ou um novo.
   const candidatos = await tx.cliente.findMany({
-    where: { deletadoEm: null, OR: [{ telefone: { in: telefone.variantes } }, { whatsapp: { in: telefone.variantes } }] },
-    orderBy: { criadoEm: "asc" },
+    where: {
+      deletadoEm: null,
+      OR: [{ telefone: { in: telefone.variantes } }, { whatsapp: { in: telefone.variantes } }],
+    },
+    // Cliente ATIVO primeiro, depois o mais antigo; o id desempata (a escolha é sempre a mesma para o mesmo estado).
+    orderBy: [{ ativo: "desc" }, { criadoEm: "asc" }, { id: "asc" }],
     select: { id: true, nome: true },
   });
   let clienteId = candidatos.find((c) => nomesEquivalentes(c.nome, lead.nome))?.id;
   if (!clienteId) {
     const novo = await tx.cliente.create({
-      data: { tipoPessoa: "PF", nome: lead.nome, telefone: telefone.e164, whatsapp: telefone.e164, origem: "WHATSAPP", origemDetalhe: "Agente de atendimento", chaveApiId },
-      select: { id: true, nome: true, telefone: true, whatsapp: true, origem: true },
+      data: {
+        tipoPessoa: "PF",
+        nome: lead.nome,
+        telefone: telefone.e164,
+        whatsapp: telefone.e164,
+        origem: "WHATSAPP",
+        origemDetalhe: "Agente de atendimento",
+        chaveApiId,
+      },
+      select: {
+        id: true,
+        nome: true,
+        telefone: true,
+        whatsapp: true,
+        origem: true,
+      },
     });
     clienteId = novo.id;
-    await registrarAuditoria(tx, { usuario: null, ator, entidade: "Cliente", entidadeId: novo.id, acao: "CRIAR", depois: novo, ip: ctx.ip });
+    await registrarAuditoria(tx, {
+      usuario: null,
+      ator,
+      entidade: "Cliente",
+      entidadeId: novo.id,
+      acao: "CRIAR",
+      depois: novo,
+      ip: ctx.ip,
+    });
   }
 
   // 2. Endereço da obra (texto livre do cliente; a cidade sempre vem). Não repete o mesmo endereço do mesmo cliente.
@@ -73,35 +125,57 @@ export async function registrarLead(tx: Tx, ator: Ator, lead: NovoLead, ctx: { i
     where: {
       clienteId,
       deletadoEm: null,
+      // Só endereço de OBRA (um endereço de cobrança só com a cidade não vira o local do pedido).
+      tipo: "OBRA",
       cidade: { equals: lead.cidade, mode: "insensitive" },
       logradouro: lead.endereco ? { equals: lead.endereco, mode: "insensitive" } : null,
     },
     select: { id: true },
   });
-  const enderecoObraId =
-    enderecoExistente?.id ??
-    (
-      await tx.enderecoCliente.create({
-        data: {
-          clienteId,
-          tipo: "OBRA",
-          logradouro: lead.endereco || null,
-          cidade: lead.cidade,
-          condominio: Boolean(lead.condominio),
-          fachadaAprovada: lead.condominio?.aprovouFachada === "SIM",
-          horariosPermitidos: lead.condominio?.horariosPermitidos || null,
-          criadoPorId: usuarioId,
-          atualizadoPorId: usuarioId,
-        },
-        select: { id: true },
-      })
-    ).id;
+  let enderecoObraId = enderecoExistente?.id;
+  if (!enderecoObraId) {
+    const novoEndereco = await tx.enderecoCliente.create({
+      data: {
+        clienteId,
+        tipo: "OBRA",
+        logradouro: lead.endereco || null,
+        cidade: lead.cidade,
+        condominio: Boolean(lead.condominio),
+        fachadaAprovada: lead.condominio?.aprovouFachada === "SIM",
+        horariosPermitidos: lead.condominio?.horariosPermitidos || null,
+        criadoPorId: usuarioId,
+        atualizadoPorId: usuarioId,
+      },
+      select: {
+        id: true,
+        tipo: true,
+        logradouro: true,
+        cidade: true,
+        condominio: true,
+      },
+    });
+    enderecoObraId = novoEndereco.id;
+    await registrarAuditoria(tx, {
+      usuario: null,
+      ator,
+      entidade: "EnderecoCliente",
+      entidadeId: novoEndereco.id,
+      acao: "CRIAR",
+      depois: novoEndereco,
+      ip: ctx.ip,
+    });
+  }
 
   // 3. Quem recebe (lista de Configurações, ou a rede de segurança) e o projeto.
   const responsaveis = await responsaveisDoAgente(tx);
   if (!responsaveis.configurado) {
     // Dado do cliente nunca vai ao log: só o fato e quantos destinatários.
-    console.warn(JSON.stringify({ evento: "api.v1.leads.responsaveis-incompletos", destinatarios: responsaveis.destinatarios.length }));
+    console.warn(
+      JSON.stringify({
+        evento: "api.v1.leads.responsaveis-incompletos",
+        destinatarios: responsaveis.destinatarios.length,
+      }),
+    );
   }
 
   const texto = montarTextoDoPedido({
@@ -115,7 +189,12 @@ export async function registrarLead(tx: Tx, ator: Ator, lead: NovoLead, ctx: { i
     faseObra: lead.faseObra,
     prazoDesejadoCliente: lead.prazoDesejadoCliente || undefined,
     arquitetoEnvolvido: lead.arquitetoEnvolvido,
-    condominio: lead.condominio ? { aprovouFachada: lead.condominio.aprovouFachada, horariosPermitidos: lead.condominio.horariosPermitidos || undefined } : undefined,
+    condominio: lead.condominio
+      ? {
+          aprovouFachada: lead.condominio.aprovouFachada,
+          horariosPermitidos: lead.condominio.horariosPermitidos || undefined,
+        }
+      : undefined,
     sinais: lead.sinais,
     observacoes: lead.observacoes || undefined,
     pedidoEspecial: lead.pedidoEspecial,
@@ -139,15 +218,40 @@ export async function registrarLead(tx: Tx, ator: Ator, lead: NovoLead, ctx: { i
       criadoPorId: usuarioId,
       atualizadoPorId: usuarioId,
     },
-    select: { id: true, codigo: true, titulo: true, clienteId: true, status: true, origem: true, canal: true, responsavelId: true },
+    select: {
+      id: true,
+      codigo: true,
+      titulo: true,
+      clienteId: true,
+      status: true,
+      origem: true,
+      canal: true,
+      responsavelId: true,
+    },
   });
-  await tx.historicoFaseProjeto.create({ data: { projetoId: projeto.id, de: null, para: "NOVO_LEAD", criadoPorId: usuarioId } });
-  await registrarAuditoria(tx, { usuario: null, ator, entidade: "Projeto", entidadeId: projeto.id, acao: "CRIAR", depois: projeto, ip: ctx.ip });
+  await tx.historicoFaseProjeto.create({
+    data: {
+      projetoId: projeto.id,
+      de: null,
+      para: "NOVO_LEAD",
+      criadoPorId: usuarioId,
+    },
+  });
+  await registrarAuditoria(tx, {
+    usuario: null,
+    ator,
+    entidade: "Projeto",
+    entidadeId: projeto.id,
+    acao: "CRIAR",
+    depois: projeto,
+    ip: ctx.ip,
+  });
 
   // 4. Linha do tempo: o resumo do pedido (texto puro).
   await registrarInteracao(tx, {
     tipo: "WHATSAPP",
-    texto: texto.length > LIMITE_DA_INTERACAO ? `${texto.slice(0, LIMITE_DA_INTERACAO)}\n[texto cortado; o pedido inteiro está nas observações do projeto]` : texto,
+    texto:
+      texto.length > LIMITE_DA_INTERACAO ? `${texto.slice(0, LIMITE_DA_INTERACAO)}\n[texto cortado; o pedido inteiro está nas observações do projeto]` : texto,
     clienteId,
     projetoId: projeto.id,
     chaveApiId,
@@ -158,12 +262,22 @@ export async function registrarLead(tx: Tx, ator: Ator, lead: NovoLead, ctx: { i
   const motivo = lead.motivoPedidoEspecial?.trim() || MOTIVO_NAO_INFORMADO;
   const tarefas: { tipo: string; titulo: string; descricao?: string }[] = [];
   if (atendimento === "ORCAMENTO_SEM_VISITA") {
-    tarefas.push({ tipo: "AGENTE_ORCAMENTO_SEM_VISITA", titulo: "Montar proposta com as medidas e o material informados (conferir as medidas se fechar)" });
+    tarefas.push({
+      tipo: "AGENTE_ORCAMENTO_SEM_VISITA",
+      titulo: "Montar proposta com as medidas e o material informados (conferir as medidas se fechar)",
+    });
   } else if (lead.medidas) {
-    tarefas.push({ tipo: "AGENTE_VALOR_ESTIMADO", titulo: "Contatar com valor estimado antes da visita" });
+    tarefas.push({
+      tipo: "AGENTE_VALOR_ESTIMADO",
+      titulo: "Contatar com valor estimado antes da visita",
+    });
   }
   if (lead.pedidoEspecial) {
-    tarefas.push({ tipo: "AGENTE_PEDIDO_ESPECIAL", titulo: "Pedido especial pelo agente: avaliar e retornar ao cliente", descricao: `Motivo: ${motivo}. Nada foi agendado.` });
+    tarefas.push({
+      tipo: "AGENTE_PEDIDO_ESPECIAL",
+      titulo: "Pedido especial pelo agente: avaliar e retornar ao cliente",
+      descricao: `Motivo: ${motivo}. Nada foi agendado.`,
+    });
   }
   if (tarefas.length > 0) {
     await tx.tarefa.createMany({

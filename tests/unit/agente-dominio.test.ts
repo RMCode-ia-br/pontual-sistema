@@ -24,6 +24,12 @@ describe("telefoneBrasileiroParaAgente", () => {
       expect(telefoneBrasileiroParaAgente(ruim), ruim).toBeNull();
     }
   });
+  it("zero de tronco e prefixo internacional 00 não fazem parte do número", () => {
+    for (const entrada of ["022999583288", "0 (22) 99958-3288", "0022999583288", "00 55 22 99958 3288", "0 22 9958-3288"]) {
+      expect(telefoneBrasileiroParaAgente(entrada)?.e164, entrada).toBe("+5522999583288");
+    }
+    expect(telefoneBrasileiroParaAgente("000")).toBeNull();
+  });
   it("11 dígitos com DDD 55 (RS) é nacional, não código de país", () => {
     expect(telefoneBrasileiroParaAgente("55999583288")?.e164).toBe("+5555999583288");
   });
@@ -43,6 +49,19 @@ describe("nome equivalente (primeiro nome, sem acento nem maiúsculas)", () => {
     expect(nomesEquivalentes("Zé", "José")).toBe(false);
     expect(nomesEquivalentes("Ana", "Anna")).toBe(false);
     expect(nomesEquivalentes("", "")).toBe(false);
+  });
+  it("qualquer alfabeto; nome sem letra compara o texto inteiro; 'Sobrenome, Nome' usa o nome", () => {
+    expect(nomesEquivalentes("Иван Петров", "иван")).toBe(true);
+    expect(nomesEquivalentes("???", "???")).toBe(true);
+    expect(nomesEquivalentes("🙂", "🙂")).toBe(true);
+    expect(nomesEquivalentes("???", "!!!")).toBe(false);
+    expect(nomesEquivalentes("???", "Maria")).toBe(false);
+    expect(primeiroNomeNormalizado("Pereira, Carlos")).toBe("carlos");
+    expect(nomesEquivalentes("Pereira, Carlos", "Carlos Pereira")).toBe(true);
+    expect(primeiroNomeParaExibir("Pereira, Carlos")).toBe("Carlos");
+    expect(primeiroNomeParaExibir("- Maria")).toBe("Maria");
+    expect(primeiroNomeParaExibir("🙂")).toBe("Cliente");
+    expect(primeiroNomeParaExibir("Silva,")).toBe("Silva");
   });
   it("só o primeiro nome vai à API", () => {
     expect(primeiroNomeParaExibir("  Maria José Souza ")).toBe("Maria");

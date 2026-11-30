@@ -55,7 +55,9 @@ describe("formulário de projeto", () => {
 
   it("limita o tamanho dos textos livres", () => {
     expect(erros({ ...base, titulo: "x".repeat(161) }).titulo).toBeTruthy();
-    expect(erros({ ...base, observacoes: "x".repeat(4001) }).observacoes).toBeTruthy();
+    // 8.000: cabe o pedido mais longo que a API do agente aceita (Fase 8-A2), que fica inteiro nas observações do projeto.
+    expect(erros({ ...base, observacoes: "x".repeat(8001) }).observacoes).toBeTruthy();
+    expect(erros({ ...base, observacoes: "x".repeat(8000) }).observacoes).toBeFalsy();
     expect(erros({ ...base, prazoDesejado: "x".repeat(121) }).prazoDesejado).toBeTruthy();
   });
 

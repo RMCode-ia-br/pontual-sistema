@@ -251,7 +251,7 @@ export function FormProjeto({ projeto, usuarios, usuarioAtualId, clienteInicial 
           <Input id="prazoDesejado" name="prazoDesejado" maxLength={120} defaultValue={projeto?.prazoDesejado ?? ""} autoComplete="off" placeholder="Ex.: até março, antes da mudança" {...ariaDoCampo("prazoDesejado", erros.prazoDesejado)} />
         </Campo>
         <Campo id="observacoes" rotulo="Observações (opcional)" erro={erros.observacoes} className="sm:col-span-2">
-          <AreaTexto id="observacoes" name="observacoes" maxLength={4000} rows={4} defaultValue={projeto?.observacoes ?? ""} {...ariaDoCampo("observacoes", erros.observacoes)} />
+          <AreaTexto id="observacoes" name="observacoes" maxLength={8000} rows={4} defaultValue={projeto?.observacoes ?? ""} {...ariaDoCampo("observacoes", erros.observacoes)} />
         </Campo>
       </section>
 

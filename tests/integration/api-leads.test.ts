@@ -21,7 +21,8 @@ import { comConexao, configurarResponsaveisDoAgente, criarUsuarioDeTeste } from 
  * (+5522 98001 00NN), projetos "Int Lead ..." e a chave "Int Api Lead ...". Os destinatários são um usuário de teste
  * ("int-lead-dest"); a lista REAL de responsáveis do agente é guardada e devolvida ao fim.
  */
-const FAIXAS_TELEFONE = ["+5522980010%", "+55228001%"];
+/** Marca os clientes criados à mão pelos testes (o nome fica natural: o primeiro nome importa para a regra de equivalência). */
+const MARCADOR = "Int Lead teste";
 const PREFIXO_CHAVE = "Int Api Lead ";
 const LOGIN_DESTINO = "int-lead-dest";
 const LOGIN_INATIVO = "int-lead-inativo";
@@ -40,8 +41,9 @@ const hoje = () => dataLocalDoInstante(new Date());
 
 async function limpar() {
   await comConexao(async (c) => {
-    const clientes = `SELECT id FROM "Cliente" WHERE telefone LIKE ANY ($1::text[]) OR whatsapp LIKE ANY ($1::text[]) OR "chaveApiId" IN (SELECT id FROM "ChaveApi" WHERE nome LIKE $2)`;
-    const params = [FAIXAS_TELEFONE, `${PREFIXO_CHAVE}%`];
+    // SÓ o que é de teste: clientes criados pela chave "Int Api Lead ..." ou marcados com origemDetalhe = MARCADOR. Nunca por faixa de telefone.
+    const clientes = `SELECT id FROM "Cliente" WHERE "origemDetalhe" = '${MARCADOR}' OR "chaveApiId" IN (SELECT id FROM "ChaveApi" WHERE nome LIKE $1)`;
+    const params = [`${PREFIXO_CHAVE}%`];
     const projetos = `SELECT id FROM "Projeto" WHERE "clienteId" IN (${clientes})`;
     const ids = (await c.query<{ id: string }>(projetos, params)).rows.map((r) => r.id);
     for (const id of ids) {
@@ -50,13 +52,13 @@ async function limpar() {
     await c.query(`DELETE FROM "Tarefa" WHERE "projetoId" IN (${projetos})`, params);
     await c.query(`DELETE FROM "LogAuditoria" WHERE entidade = 'Projeto' AND "entidadeId" IN (${projetos})`, params);
     await c.query(`DELETE FROM "LogAuditoria" WHERE entidade = 'Cliente' AND "entidadeId" IN (${clientes})`, params);
-    await c.query(`DELETE FROM "LogAuditoria" WHERE entidade = 'ConfiguracaoEmpresa' AND "chaveApiId" IS NULL AND "usuarioId" LIKE 'int-lead-%'`);
+    await c.query(`DELETE FROM "LogAuditoria" WHERE entidade = 'EnderecoCliente' AND "entidadeId" IN (SELECT id FROM "EnderecoCliente" WHERE "clienteId" IN (${clientes}))`, params);
     await c.query(`DELETE FROM "Interacao" WHERE "clienteId" IN (${clientes})`, params);
     await c.query(`DELETE FROM "HistoricoFaseProjeto" WHERE "projetoId" IN (${projetos})`, params);
     await c.query(`DELETE FROM "EtapaProjeto" WHERE "projetoId" IN (${projetos})`, params);
     await c.query(`DELETE FROM "Projeto" WHERE "clienteId" IN (${clientes})`, params);
     await c.query(`DELETE FROM "EnderecoCliente" WHERE "clienteId" IN (${clientes})`, params);
-    await c.query(`DELETE FROM "Cliente" WHERE telefone LIKE ANY ($1::text[]) OR whatsapp LIKE ANY ($1::text[]) OR "chaveApiId" IN (SELECT id FROM "ChaveApi" WHERE nome LIKE $2)`, params);
+    await c.query(`DELETE FROM "Cliente" WHERE "origemDetalhe" = '${MARCADOR}' OR "chaveApiId" IN (SELECT id FROM "ChaveApi" WHERE nome LIKE $1)`, params);
     const minhas = `SELECT id FROM "ChaveApi" WHERE nome LIKE $1`;
     await c.query(`DELETE FROM "LogAuditoria" WHERE entidade = 'ChaveApi' AND "entidadeId" IN (${minhas})`, [`${PREFIXO_CHAVE}%`]);
     await c.query(`DELETE FROM "RequisicaoIdempotente" WHERE "chaveApiId" IN (${minhas})`, [`${PREFIXO_CHAVE}%`]);
@@ -64,8 +66,8 @@ async function limpar() {
     await c.query(`DELETE FROM "LimiteRequisicao" WHERE alvo LIKE $1`, [`ip:${IP}%`]);
     await c.query(`DELETE FROM "ChaveApi" WHERE nome LIKE $1`, [`${PREFIXO_CHAVE}%`]);
     await c.query(`DELETE FROM "Usuario" WHERE login IN ($1, $2)`, [LOGIN_DESTINO, LOGIN_INATIVO]);
-    // O contador de códigos não pode "gastar" números dos testes: volta ao maior código real do ano (e some o de 2027, se o teste criou).
-    await c.query(`UPDATE "ContadorSequencia" SET valor = coalesce((SELECT max(substring("codigo" from 8)::int) FROM "Projeto" WHERE "codigo" LIKE 'P-' || extract(year from now())::text || '-%'), 0) WHERE chave = 'projeto:' || extract(year from now())::text`);
+    // O contador de códigos não pode "gastar" números dos testes: volta ao maior código real do ano de SÃO PAULO (e some o de 2027, se o teste criou).
+    await c.query(`UPDATE "ContadorSequencia" SET valor = coalesce((SELECT max(substring("codigo" from 8)::int) FROM "Projeto" WHERE "codigo" LIKE 'P-' || extract(year from (now() AT TIME ZONE 'America/Sao_Paulo'))::text || '-%'), 0) WHERE chave = 'projeto:' || extract(year from (now() AT TIME ZONE 'America/Sao_Paulo'))::text`);
     if (!existiaContador2027) await c.query(`DELETE FROM "ContadorSequencia" WHERE chave = 'projeto:2027' AND NOT EXISTS (SELECT 1 FROM "Projeto" WHERE codigo LIKE 'P-2027-%')`);
   });
 }
@@ -171,6 +173,8 @@ describe("POST /leads: cliente novo", () => {
     expect(auditorias).toHaveLength(2);
     for (const a of auditorias) expect([a.chaveApiId, a.usuarioId, a.usuarioNome]).toEqual([chaveId, null, `Chave de API: ${PREFIXO_CHAVE}agente`]);
     expect(await prisma.eventoAgenda.count({ where: { projetoId: projeto.id } })).toBe(0);
+    // O endereço novo também é auditado (com a chave).
+    expect(await prisma.logAuditoria.count({ where: { entidade: "EnderecoCliente", entidadeId: projeto.enderecoObraId!, acao: "CRIAR", chaveApiId: chaveId } })).toBe(1);
   });
 
   it("orçamento sem visita cria a tarefa de proposta (e não a de valor estimado); sem medidas e com visita, nenhuma", async () => {
@@ -186,7 +190,8 @@ describe("POST /leads: cliente novo", () => {
     const r = await (await enviar(lead("22980010004", { medidas: "2 x 2", pedidoEspecial: true }))).json();
     const tarefas = await prisma.tarefa.findMany({ where: { projetoId: r.projetoId } });
     expect(tarefas.length).toBeGreaterThan(0);
-    for (const t of tarefas) expect(`${t.titulo} ${t.descricao}`).not.toMatch(/R\$|reais|orçamento de/i);
+    // Nenhum valor em dinheiro, nenhuma estimativa em número, nenhuma promessa de preço ao cliente.
+    for (const t of tarefas) expect(`${t.titulo} ${t.descricao}`).not.toMatch(/R\$|reais|\d[.,]\d{2}\b|estimativa de|orçamento de|custa/i);
   });
 });
 
@@ -204,7 +209,7 @@ describe("POST /leads: mesmo telefone", () => {
   });
 
   it("celular antigo, já cadastrado SEM o 9, é achado e reaproveitado (a busca procura as duas formas)", async () => {
-    const antigo = await prisma.cliente.create({ data: { nome: "Antônio Velho", telefone: "+552280010006", whatsapp: "+552280010006" }, select: { id: true } });
+    const antigo = await prisma.cliente.create({ data: { nome: "Antônio Velho", telefone: "+552280010006", whatsapp: "+552280010006", origemDetalhe: MARCADOR }, select: { id: true } });
     const r = await (await enviar(lead("22980010006", { nome: "antonio" }))).json();
     expect(r.clienteId).toBe(antigo.id);
     const achado = await (await buscar("22980010006")).json();
@@ -346,7 +351,7 @@ describe("responsáveis do agente: configuração incompleta não perde o lead",
 
 describe("fuso America/Sao_Paulo", () => {
   const ator = () => atorDeChaveApi({ id: chaveId, nome: `${PREFIXO_CHAVE}agente` });
-  const registrarEm = (telefone: string, agora: string) => prisma.$transaction((tx) => registrarLead(tx, ator(), lead(telefone, { medidas: "1 x 1", produto: "Int Lead fuso" }) as never, { ip: null, agora: new Date(agora) }));
+  const registrarEm = (telefone: string, agora: string) => prisma.$transaction((tx) => registrarLead(tx, ator(), lead(telefone, { medidas: "1 x 1", produto: "Int Lead fuso" }) as never, { ip: null, agora: new Date(agora) }), { timeout: 30_000, maxWait: 10_000 });
 
   it("22h30 e 23h59 do último dia do ano em São Paulo ainda são 31/12 e o código é do ano de São Paulo", async () => {
     for (const [telefone, agora] of [["22980010017", "2027-01-01T01:30:00Z"], ["22980010018", "2027-01-01T02:59:00Z"]] as const) {
@@ -383,13 +388,13 @@ describe("GET /clientes", () => {
 
   beforeAll(async () => {
     const c = await prisma.cliente.create({
-      data: { nome: "Carlos Eduardo Pereira", telefone: "+5522980010020", whatsapp: "+5522980010020", cpfCnpj: "12345678909", email: "carlos.sigiloso@exemplo.com" },
+      data: { nome: "Carlos Eduardo Pereira", telefone: "+5522980010020", whatsapp: "+5522980010020", cpfCnpj: "12345678909", email: "carlos.sigiloso@exemplo.com", origemDetalhe: MARCADOR },
       select: { id: true },
     });
     clienteId = c.id;
     await prisma.enderecoCliente.create({ data: { clienteId, logradouro: "Rua Sigilosa dos Fundos, 999", cidade: "Macaé", cep: "27900000", bairro: "Bairro Sigiloso" } });
     const novoProjeto = (titulo: string, status: string) =>
-      prisma.projeto.create({ data: { codigo: `P-9999-${Math.floor(Math.random() * 9000 + 1000)}`, titulo, clienteId, status: status as never }, select: { id: true } });
+      prisma.projeto.create({ data: { codigo: `P-9999-${Math.floor(Math.random() * 9000 + 1000)}`, titulo, clienteId, status: status as never, chaveApiId: chaveId }, select: { id: true } });
     for (const [status] of STATUS) await novoProjeto(`Int Lead status ${status}`, status);
     const marco = async (titulo: string, status: string, dias: number) => {
       const p = await novoProjeto(titulo, status);
@@ -441,12 +446,116 @@ describe("GET /clientes", () => {
   });
 
   it("o cliente deixa de aparecer quando é excluído (exclusão lógica), e o projeto excluído também", async () => {
-    const c = await prisma.cliente.create({ data: { nome: "Excluída Silva", telefone: "+5522980010021", whatsapp: "+5522980010021" }, select: { id: true } });
+    const c = await prisma.cliente.create({ data: { nome: "Excluída Silva", telefone: "+5522980010021", whatsapp: "+5522980010021", origemDetalhe: MARCADOR }, select: { id: true } });
     const p = await prisma.projeto.create({ data: { codigo: `P-9999-${Math.floor(Math.random() * 9000 + 1000)}`, titulo: "Int Lead excluído", clienteId: c.id }, select: { id: true } });
     expect((await (await buscar("22980010021")).json()).clientes[0].projetos).toHaveLength(1);
     await prisma.projeto.update({ where: { id: p.id }, data: { deletadoEm: new Date() } });
     expect((await (await buscar("22980010021")).json()).clientes[0].projetos).toHaveLength(0);
     await prisma.cliente.update({ where: { id: c.id }, data: { deletadoEm: new Date() } });
     expect(await (await buscar("22980010021")).json()).toEqual({ clientes: [] });
+  });
+});
+
+describe("achados da revisão sênior (8-A2)", () => {
+  const codigo = () => `P-9999-${Math.floor(Math.random() * 9000 + 1000)}`;
+  const novoCliente = (nome: string, telefone: string, extra: Record<string, unknown> = {}) =>
+    prisma.cliente.create({ data: { nome, telefone, whatsapp: telefone, origemDetalhe: MARCADOR, ...extra }, select: { id: true } });
+
+  it("o título digitado pela equipe (pode ter endereço e valor) NUNCA vai ao agente: só o tipo de serviço; o do agente aparece", async () => {
+    const c = await novoCliente("Equipe Souza", "+5522980010023");
+    await prisma.projeto.create({ data: { codigo: codigo(), titulo: "Janelas Rua Sigilosa 120 ap 301 - R$ 12.000", clienteId: c.id, tiposServico: ["JANELA", "BOX"] } });
+    await prisma.projeto.create({ data: { codigo: codigo(), titulo: "Qualquer coisa na Rua Sigilosa", clienteId: c.id } });
+    await prisma.projeto.create({ data: { codigo: codigo(), titulo: "Int Lead produto do agente", clienteId: c.id, chaveApiId: chaveId } });
+    const corpo = await (await buscar("22980010023")).json();
+    expect(corpo.clientes[0].projetos.map((p: { titulo: string }) => p.titulo).sort()).toEqual(["Int Lead produto do agente", "Janelas, Box de banheiro", "Projeto"]);
+    const texto = JSON.stringify(corpo);
+    for (const proibido of ["Sigilosa", "R$", "12.000", "ap 301"]) expect(texto, proibido).not.toContain(proibido);
+  });
+
+  it("projetos que fazem o agente transferir ficam na frente do corte (obra antiga não some atrás de 24 leads recentes)", async () => {
+    const c = await novoCliente("Muitos Projetos", "+5522980010031");
+    await prisma.projeto.create({ data: { codigo: codigo(), titulo: "obra antiga", clienteId: c.id, status: "EM_EXECUCAO", chaveApiId: chaveId } });
+    for (let i = 0; i < 24; i++) await prisma.projeto.create({ data: { codigo: codigo(), titulo: `Int Lead recente ${i}`, clienteId: c.id, chaveApiId: chaveId } });
+    const projetos = (await (await buscar("22980010031")).json()).clientes[0].projetos as { titulo: string; status: string }[];
+    expect(projetos).toHaveLength(20);
+    expect(projetos[0]).toMatchObject({ titulo: "obra antiga", status: "EM_ANDAMENTO" });
+    expect(projetos.slice(1).every((p) => p.status === "LEAD")).toBe(true);
+  });
+
+  it("com mais de 20 clientes no mesmo telefone, aparecem os 20 MAIS NOVOS (o que o POST acabou de criar nunca some)", async () => {
+    const base = Date.now() - 100_000;
+    const dados = Array.from({ length: 21 }, (_, i) => ({ id: randomUUID(), nome: `Pessoa${String.fromCharCode(65 + i)} Teste`, telefone: "+5522980010030", whatsapp: "+5522980010030", origemDetalhe: MARCADOR, criadoEm: new Date(base + i * 1000) }));
+    await prisma.cliente.createMany({ data: dados });
+    const nomes = (await (await buscar("22980010030")).json()).clientes.map((c: { nome: string }) => c.nome);
+    expect(nomes).toHaveLength(20);
+    expect(nomes).toContain("PessoaU"); // o mais novo
+    expect(nomes).not.toContain("PessoaA"); // o mais antigo ficou de fora
+  });
+
+  it("entre dois clientes equivalentes no mesmo telefone, o lead vai para o ATIVO (mesmo sendo mais novo)", async () => {
+    const inativo = await novoCliente("Paulo Antigo", "+5522980010024", { ativo: false, criadoEm: new Date(Date.now() - 86_400_000) });
+    const ativo = await novoCliente("Paulo Novo", "+5522980010024");
+    const r = await (await enviar(lead("22980010024", { nome: "paulo", produto: "Int Lead ativo" }))).json();
+    expect(r.clienteId).toBe(ativo.id);
+    expect(r.clienteId).not.toBe(inativo.id);
+  });
+
+  it("o mesmo número em quatro formatos ao mesmo tempo cai no mesmo lock: um cliente só", async () => {
+    const formatos = ["22980010025", "5522980010025", "2280010025", "552280010025"];
+    const respostas = await Promise.all(formatos.map((t, i) => enviar(lead(t, { produto: `Int Lead formatos ${i}` })).then((r) => r.json())));
+    expect(new Set(respostas.map((r) => r.clienteId)).size).toBe(1);
+    expect(await prisma.cliente.count({ where: { telefone: "+5522980010025" } })).toBe(1);
+  });
+
+  it("zero de tronco no telefone é aceito (022 98001-0026 = +55 22 98001-0026)", async () => {
+    const r = await enviar(lead("022980010026", { produto: "Int Lead zero de tronco" }));
+    expect(r.status).toBe(200);
+    expect((await prisma.cliente.findUniqueOrThrow({ where: { id: (await r.json()).clienteId } })).telefone).toBe("+5522980010026");
+    expect((await (await buscar("022980010026")).json()).clientes).toHaveLength(1);
+  });
+
+  it("nome sem letras ('???') repetido é o MESMO cliente; 'Sobrenome, Nome' não vaza o sobrenome", async () => {
+    const a = await (await enviar(lead("22980010027", { nome: "???", produto: "Int Lead sem letras A" }))).json();
+    const b = await (await enviar(lead("22980010027", { nome: "???", produto: "Int Lead sem letras B" }))).json();
+    expect(b.clienteId).toBe(a.clienteId);
+    await enviar(lead("22980010028", { nome: "Pereira, Carlos", produto: "Int Lead invertido" }));
+    const corpo = await (await buscar("22980010028")).json();
+    expect(corpo.clientes[0].nome).toBe("Carlos");
+    expect(JSON.stringify(corpo)).not.toContain("Pereira");
+  });
+
+  it("um endereço de COBRANÇA só com a cidade não vira o local da obra", async () => {
+    const c = await novoCliente("Com Cobranca", "+5522980010029");
+    const cobranca = await prisma.enderecoCliente.create({ data: { clienteId: c.id, tipo: "COBRANCA", cidade: "Macaé" }, select: { id: true } });
+    const r = await (await enviar(lead("22980010029", { nome: "Com", produto: "Int Lead cobrança" }))).json();
+    const projeto = await prisma.projeto.findUniqueOrThrow({ where: { id: r.projetoId } });
+    expect(projeto.clienteId).toBe(c.id);
+    expect(projeto.enderecoObraId).not.toBe(cobranca.id);
+    expect(await prisma.logAuditoria.count({ where: { entidade: "EnderecoCliente", entidadeId: projeto.enderecoObraId!, acao: "CRIAR", chaveApiId: chaveId } })).toBe(1);
+  });
+
+  it("o pior pedido que o contrato aceita CABE no formulário de edição do projeto (observações até 8.000)", async () => {
+    const r = await enviar(
+      lead("22980010032", {
+        produto: "P".repeat(160),
+        endereco: "E".repeat(300),
+        medidas: "M".repeat(1000),
+        material: "T".repeat(500),
+        prazoDesejadoCliente: "D".repeat(120),
+        condominio: { aprovouFachada: "SIM", horariosPermitidos: "H".repeat(300) },
+        sinais: Array.from({ length: 20 }, () => "S".repeat(60)),
+        observacoes: "O".repeat(2000),
+        pedidoEspecial: true,
+        motivoPedidoEspecial: "X".repeat(500),
+      }),
+    );
+    expect(r.status).toBe(200);
+    const projeto = await prisma.projeto.findUniqueOrThrow({ where: { id: (await r.json()).projetoId } });
+    expect(projeto.observacoes!.length).toBeLessThanOrEqual(8000);
+    expect(projeto.titulo.length).toBeLessThanOrEqual(160);
+    expect(projeto.prazoDesejado!.length).toBeLessThanOrEqual(120);
+    // A linha do tempo corta de forma EXPLÍCITA (o pedido inteiro está nas observações do projeto).
+    const interacao = await prisma.interacao.findFirstOrThrow({ where: { projetoId: projeto.id } });
+    expect(interacao.texto.length).toBeLessThanOrEqual(4000);
   });
 });

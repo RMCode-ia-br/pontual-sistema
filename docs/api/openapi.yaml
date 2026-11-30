@@ -120,8 +120,11 @@ paths:
       operationId: buscarClientes
       summary: Procura clientes pelo telefone, com os projetos e seus status.
       description: |
-        `telefone` só com dígitos (10 a 15; com ou sem 55, com ou sem o 9). `nome` é só o primeiro nome e `titulo` é o nome do
-        projeto sem endereço. Telefone que não é brasileiro devolve lista vazia.
+        `telefone` só com dígitos (10 a 15; com ou sem 55, com ou sem o 9; zero de tronco é ignorado). `nome` é só o primeiro nome.
+        `titulo` é o produto dos pedidos registrados pelo agente; nos projetos cadastrados pela equipe (texto livre, que pode ter
+        endereço ou valor) é só o tipo de serviço ("Janelas", "Box de banheiro"...), nunca o título digitado. Telefone que não é
+        brasileiro devolve lista vazia. Até 20 clientes (os mais recentes) e 20 projetos por cliente, com os que fazem o agente
+        transferir (obra, garantia, proposta) sempre na frente.
       parameters:
         - { name: telefone, in: query, required: true, schema: { type: string, pattern: '^[0-9]{10,15}$' }, example: '5522999990000' }
       responses:
@@ -732,7 +735,7 @@ components:
       properties:
         nome: { type: string, minLength: 1, maxLength: 120 }
         telefone: { type: string, pattern: '^[0-9]{10,15}$' }
-        produto: { type: string, minLength: 1, maxLength: 200 }
+        produto: { type: string, minLength: 1, maxLength: 160 }
         cidade: { type: string, minLength: 1, maxLength: 80 }
         endereco: { type: string, maxLength: 300 }
         medidas: { type: string, maxLength: 1000 }
@@ -743,7 +746,7 @@ components:
           description: 'Ausente = VISITA. ORCAMENTO_SEM_VISITA: a equipe orça com as medidas e o material do cliente (medidas conferidas se fechar).'
         preferenciaVisita: { $ref: '#/components/schemas/PreferenciaVisita' }
         faseObra: { type: string, enum: [PLANTA, CONSTRUCAO, PRONTA, NAO_INFORMADA] }
-        prazoDesejadoCliente: { type: string, maxLength: 200, description: 'Apenas anotado; o agente nunca promete prazo.' }
+        prazoDesejadoCliente: { type: string, maxLength: 120, description: 'Apenas anotado; o agente nunca promete prazo.' }
         arquitetoEnvolvido: { type: boolean }
         condominio: { $ref: '#/components/schemas/Condominio' }
         sinais:

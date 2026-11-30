@@ -133,7 +133,7 @@ export default async function PaginaCliente({ params, searchParams }: { params: 
               </Link>
             </span>
           ))}
-          . São pessoas diferentes usando o mesmo telefone (por exemplo, um pedido feito para outra pessoa pelo WhatsApp de quem escreveu).
+          . Podem ser pessoas diferentes usando o mesmo telefone (por exemplo, um pedido feito para outra pessoa pelo WhatsApp de quem escreveu).
         </p>
       ) : null}
 

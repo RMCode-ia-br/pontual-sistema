@@ -64,7 +64,7 @@ const projetoBase = z.object({
   investimentoPrevistoCentavos: campoMoedaOpcional("Investimento previsto"),
   valorEstimadoCentavos: campoMoedaOpcional("Valor estimado"),
   prazoDesejado: campoTextoOpcional(120),
-  observacoes: campoTextoOpcional(4000),
+  observacoes: campoTextoOpcional(8000),
 });
 
 /** Os tipos de serviço chegam como caixas de marcação `servico_JANELA=on`, `servico_BOX=on`... */

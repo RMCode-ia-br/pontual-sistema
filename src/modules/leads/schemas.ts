@@ -12,17 +12,27 @@ const DIAS = ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "doming
 export const novoLeadSchema = z.strictObject({
   nome: z.string().trim().min(1).max(120),
   telefone: z.string().regex(/^[0-9]{10,15}$/, "só dígitos, de 10 a 15"),
-  produto: z.string().trim().min(1).max(200),
+  produto: z.string().trim().min(1).max(160),
   cidade: z.string().trim().min(1).max(80),
   endereco: texto(300),
   medidas: texto(1000),
   material: texto(500),
   atendimento: z.enum(["VISITA", "ORCAMENTO_SEM_VISITA"]).optional(),
-  preferenciaVisita: z.strictObject({ dias: z.array(z.enum(DIAS)).max(7), turno: z.enum(["MANHA", "TARDE", "INDIFERENTE"]) }).optional(),
+  preferenciaVisita: z
+    .strictObject({
+      dias: z.array(z.enum(DIAS)).max(7),
+      turno: z.enum(["MANHA", "TARDE", "INDIFERENTE"]),
+    })
+    .optional(),
   faseObra: z.enum(["PLANTA", "CONSTRUCAO", "PRONTA", "NAO_INFORMADA"]).optional(),
-  prazoDesejadoCliente: texto(200),
+  prazoDesejadoCliente: texto(120),
   arquitetoEnvolvido: z.boolean().optional(),
-  condominio: z.strictObject({ aprovouFachada: z.enum(["SIM", "NAO", "NAO_SABE"]), horariosPermitidos: texto(300) }).optional(),
+  condominio: z
+    .strictObject({
+      aprovouFachada: z.enum(["SIM", "NAO", "NAO_SABE"]),
+      horariosPermitidos: texto(300),
+    })
+    .optional(),
   sinais: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   observacoes: texto(2000),
   pedidoEspecial: z.boolean().optional(),

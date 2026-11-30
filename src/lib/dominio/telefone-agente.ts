@@ -13,7 +13,8 @@ export type TelefoneDoAgente = {
 };
 
 export function telefoneBrasileiroParaAgente(entrada: string): TelefoneDoAgente | null {
-  const digitos = entrada.replace(/\D/g, "");
+  // Zero de tronco ("022 99958-3288", "0 22 ...") e prefixo internacional "00 55" não fazem parte do número.
+  const digitos = entrada.replace(/\D/g, "").replace(/^0+/, "");
   let nacional: string;
   if ((digitos.length === 12 || digitos.length === 13) && digitos.startsWith("55")) nacional = digitos.slice(2);
   else if (digitos.length === 10 || digitos.length === 11) nacional = digitos;
