@@ -1,0 +1,320 @@
+# CONTRATO PROVISÓRIO da API v1 do Pontual.
+#
+# Escrito pelo agente a partir do PROMPT_INICIAL.md porque docs/api/openapi.yaml ainda NÃO existe.
+# Quando o openapi.yaml oficial chegar: copie-o para docs/api/openapi.yaml, rode `npm run gerar:pontual`
+# (o script prefere o oficial) e ajuste src/pontual/ até `npm run check` ficar verde.
+# Nada aqui foi validado contra o sistema real.
+openapi: 3.0.3
+info:
+  title: Pontual API v1 (PROVISÓRIO)
+  version: 0.0.1-provisorio
+servers:
+  - url: https://pontual.invalid/api/v1
+    description: Endereço fictício; o real vem de PONTUAL_API_BASE_URL.
+security:
+  - chaveApi: []
+paths:
+  /clientes:
+    get:
+      operationId: buscarClientes
+      summary: Procura clientes pelo telefone, com os projetos e seus status.
+      parameters:
+        - { name: telefone, in: query, required: true, schema: { type: string, pattern: '^[0-9]{10,15}$' } }
+      responses:
+        '200':
+          description: Lista (vazia se não houver cliente).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [clientes]
+                properties:
+                  clientes: { type: array, items: { $ref: '#/components/schemas/Cliente' } }
+        default: { $ref: '#/components/responses/Erro' }
+  /leads:
+    post:
+      operationId: registrarLead
+      summary: Cria cliente e projeto (idempotente pela chave).
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovoLead' }
+      responses:
+        '200':
+          description: Lead registrado (ou repetição da mesma chave).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadRegistrado' }
+        default: { $ref: '#/components/responses/Erro' }
+  /agenda/disponibilidade:
+    get:
+      operationId: consultarDisponibilidade
+      summary: Horários livres para visita, segundo o horário comercial configurado no Pontual.
+      parameters:
+        - { name: de, in: query, required: true, schema: { type: string, format: date } }
+        - { name: ate, in: query, required: true, schema: { type: string, format: date } }
+        - { name: cidade, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Janelas livres.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [janelas]
+                properties:
+                  janelas: { type: array, items: { $ref: '#/components/schemas/Janela' } }
+        default: { $ref: '#/components/responses/Erro' }
+  /visitas:
+    get:
+      operationId: listarVisitas
+      summary: Visitas de um dia, opcionalmente só as criadas pelo agente (usado nos lembretes).
+      parameters:
+        - { name: data, in: query, required: true, schema: { type: string, format: date } }
+        - { name: origem, in: query, required: false, schema: { type: string, enum: [AGENTE_WHATSAPP] } }
+      responses:
+        '200':
+          description: Visitas do dia.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [visitas]
+                properties:
+                  visitas: { type: array, items: { $ref: '#/components/schemas/Visita' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      operationId: agendarVisita
+      summary: Agenda a visita técnica (idempotente pela chave).
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovaVisita' }
+      responses:
+        '200':
+          description: Visita agendada (ou repetição da mesma chave).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Visita' }
+        '409':
+          description: Horário não está mais livre.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErroApi' }
+        default: { $ref: '#/components/responses/Erro' }
+  /visitas/{visitaId}:
+    patch:
+      operationId: alterarVisita
+      summary: Remarca ou cancela uma visita.
+      parameters:
+        - { name: visitaId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlteracaoVisita' }
+      responses:
+        '200':
+          description: Visita alterada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Visita' }
+        default: { $ref: '#/components/responses/Erro' }
+  /projetos/{projetoId}/anexos:
+    post:
+      operationId: anexarArquivo
+      summary: Anexa foto ou documento ao projeto (lead).
+      parameters:
+        - { name: projetoId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovoAnexo' }
+      responses:
+        '200':
+          description: Anexo registrado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [anexoId]
+                properties:
+                  anexoId: { type: string }
+        default: { $ref: '#/components/responses/Erro' }
+  /projetos/{projetoId}/timeline:
+    post:
+      operationId: registrarNaLinhaDoTempo
+      summary: Registra o resumo do agente na linha do tempo do projeto.
+      parameters:
+        - { name: projetoId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovoRegistroTimeline' }
+      responses:
+        '200':
+          description: Registro criado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registroId]
+                properties:
+                  registroId: { type: string }
+        default: { $ref: '#/components/responses/Erro' }
+components:
+  securitySchemes:
+    chaveApi:
+      type: http
+      scheme: bearer
+      description: Chave de escopo próprio do agente (PONTUAL_API_KEY).
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+  responses:
+    Erro:
+      description: Erro.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+  schemas:
+    ErroApi:
+      type: object
+      required: [codigo, mensagem]
+      properties:
+        codigo: { type: string }
+        mensagem: { type: string }
+    StatusProjeto:
+      type: string
+      description: >
+        Situação do projeto no Pontual. EM_ANDAMENTO, INSTALADO e GARANTIA indicam cliente com obra
+        (o agente transfere a uma pessoa e não informa andamento).
+      enum: [LEAD, VISITA_AGENDADA, PROPOSTA_ENVIADA, EM_ANDAMENTO, INSTALADO, GARANTIA, CONCLUIDO, CANCELADO]
+    ProjetoResumo:
+      type: object
+      required: [id, titulo, status]
+      properties:
+        id: { type: string }
+        titulo: { type: string }
+        status: { $ref: '#/components/schemas/StatusProjeto' }
+    Cliente:
+      type: object
+      required: [id, nome, projetos]
+      properties:
+        id: { type: string }
+        nome: { type: string }
+        projetos: { type: array, items: { $ref: '#/components/schemas/ProjetoResumo' } }
+    Condominio:
+      type: object
+      required: [aprovouFachada]
+      properties:
+        aprovouFachada: { type: string, enum: [SIM, NAO, NAO_SABE] }
+        horariosPermitidos: { type: string }
+    NovoLead:
+      type: object
+      required: [nome, telefone, produto, cidade, origem]
+      properties:
+        nome: { type: string }
+        telefone: { type: string, pattern: '^[0-9]{10,15}$' }
+        produto: { type: string }
+        cidade: { type: string }
+        endereco: { type: string }
+        medidas: { type: string }
+        material: { type: string, description: 'Material, vidro ou acabamento que o cliente quer, nas palavras dele.' }
+        atendimento:
+          type: string
+          enum: [VISITA, ORCAMENTO_SEM_VISITA]
+          description: 'Ausente = VISITA. VISITA (fluxo com visita técnica) ou ORCAMENTO_SEM_VISITA (a equipe orça com as medidas e o material do cliente; medidas conferidas se fechar).'
+        preferenciaVisita:
+          type: object
+          description: 'Modo sem agenda (5g-1): o dia da semana e o turno que o cliente prefere para a visita; a equipe combina o horário. Dias vazios = qualquer dia útil.'
+          required: [dias, turno]
+          properties:
+            dias:
+              type: array
+              items: { type: string, enum: [segunda, terca, quarta, quinta, sexta, sabado, domingo] }
+            turno: { type: string, enum: [MANHA, TARDE, INDIFERENTE] }
+        faseObra: { type: string, enum: [PLANTA, CONSTRUCAO, PRONTA, NAO_INFORMADA] }
+        prazoDesejadoCliente: { type: string, description: 'Apenas anotado; o agente nunca promete prazo.' }
+        arquitetoEnvolvido: { type: boolean }
+        condominio: { $ref: '#/components/schemas/Condominio' }
+        sinais:
+          type: array
+          description: 'Sinais úteis ao Marcelo, sem classificação de tamanho (ex.: CASA_INTEIRA, ARQUITETO, PREDIO).'
+          items: { type: string }
+        observacoes: { type: string }
+        pedidoEspecial: { type: boolean, description: 'Pedido fora do padrão: registrar e avisar o Marcelo, sem agendar.' }
+        motivoPedidoEspecial: { type: string }
+        origem: { type: string, enum: [AGENTE_WHATSAPP] }
+    LeadRegistrado:
+      type: object
+      required: [clienteId, projetoId, url]
+      properties:
+        clienteId: { type: string }
+        projetoId: { type: string }
+        url: { type: string, description: 'Link do projeto no Pontual.' }
+    Janela:
+      type: object
+      required: [inicio, fim]
+      properties:
+        inicio: { type: string, format: date-time }
+        fim: { type: string, format: date-time }
+    NovaVisita:
+      type: object
+      required: [projetoId, inicio, fim]
+      properties:
+        projetoId: { type: string }
+        inicio: { type: string, format: date-time }
+        fim: { type: string, format: date-time }
+        endereco: { type: string }
+        observacoes: { type: string }
+        origem: { type: string, enum: [AGENTE_WHATSAPP] }
+    StatusVisita:
+      type: string
+      enum: [AGENDADA, CONFIRMADA, CANCELADA, REALIZADA]
+    Visita:
+      type: object
+      required: [id, projetoId, inicio, fim, status, origem]
+      properties:
+        id: { type: string }
+        projetoId: { type: string }
+        clienteId: { type: string }
+        telefone: { type: string, description: 'Usado pelos lembretes; só vai a quem já conversou.' }
+        inicio: { type: string, format: date-time }
+        fim: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/StatusVisita' }
+        origem: { type: string, enum: [AGENTE_WHATSAPP, MANUAL] }
+    AlteracaoVisita:
+      type: object
+      required: [acao]
+      properties:
+        acao: { type: string, enum: [REMARCAR, CANCELAR, CONFIRMAR] }
+        novoInicio: { type: string, format: date-time }
+        novoFim: { type: string, format: date-time }
+    NovoAnexo:
+      type: object
+      required: [nomeArquivo, mimeType, conteudoBase64]
+      properties:
+        nomeArquivo: { type: string }
+        mimeType: { type: string }
+        conteudoBase64: { type: string }
+    NovoRegistroTimeline:
+      type: object
+      required: [tipo, texto]
+      properties:
+        tipo: { type: string, enum: [RESUMO_AGENTE] }
+        texto: { type: string }

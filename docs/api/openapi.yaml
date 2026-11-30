@@ -1,0 +1,848 @@
+openapi: 3.0.3
+info:
+  title: Pontual API v1 (agente de atendimento)
+  version: 1.0.0
+  description: |
+    API oficial do Pontual Gestão para o agente de atendimento no WhatsApp ("Tequinho"). Parte do contrato provisório
+    (`docs/api/referencia/openapi.provisorio.yaml`) e mantém caminhos, métodos, nomes de campo e enums sempre que possível.
+
+    ## Regras gerais
+    - **Autenticação:** `Authorization: Bearer <chave>`. A chave (`pnt_<prefixo>_<segredo>`) é criada pelo Dono/Gestão em
+      Configurações > Integrações e mostrada uma única vez. Chave desligada recebe 401 na próxima requisição.
+    - **Escritas** (`POST`, `PATCH`) exigem o cabeçalho `Idempotency-Key` (8 a 128 caracteres visíveis, sem espaço). A mesma chave
+      com o mesmo corpo devolve **a mesma resposta** (cabeçalho `Idempotent-Replayed: true`) sem repetir nada; a mesma chave com
+      corpo diferente recebe 422 `CHAVE_IDEMPOTENCIA_REUTILIZADA`. Só respostas 2xx ficam guardadas (por 48 h, configurável): um
+      erro pode ser repetido com a mesma chave. **Cada pedido novo usa uma chave nova** (até 3 pedidos por conversa = 3 chaves).
+    - **Corpo JSON de até 64 KB.** Campo desconhecido é recusado (422). Arquivos nunca vão no corpo: sobem direto ao Storage
+      (ver `iniciarEnvioAnexo`).
+    - **Limite de requisições:** 60 por minuto por chave (ajustável por chave). Acima disso, 429 com `Retry-After` (segundos).
+      O IP que erra a chave 20 vezes em um minuto também recebe 429.
+    - **Fuso:** America/Sao_Paulo. Datas e horas em ISO 8601 com deslocamento (`-03:00`). Sábado e domingo não têm visita.
+    - **Dado mínimo:** nenhuma resposta traz valor, custo, margem, CPF, CNPJ nem endereço completo de cliente existente.
+    - **Cada resposta** traz o cabeçalho `X-Request-Id`; os erros trazem o mesmo valor em `requisicaoId`. Informe-o ao suporte.
+
+    ## O que o agente faz com cada status de projeto (`StatusProjeto`)
+    O agente deve ser configurado assim (a busca de cliente decide a conduta pelo status):
+
+    | Status | Conduta do agente |
+    |---|---|
+    | `EM_ANDAMENTO`, `INSTALADO`, `GARANTIA` | Cliente com obra: **transferir** a uma pessoa; não informar andamento. |
+    | `PROPOSTA_ENVIADA` | Já há atendimento de uma pessoa (visita feita, proposta em curso): **transferir**. |
+    | `OBRA_CANCELADA` | Obra aprovada e depois cancelada (pode haver valor a devolver): **transferir**. Nunca pedido novo. |
+    | `LEAD`, `VISITA_AGENDADA` | **Pedido novo** (o pedido em aberto já está registrado; o agente pode retomá-lo). |
+    | `CONCLUIDO`, `CANCELADO` | **Pedido novo.** `CANCELADO` é o lead que não virou obra. |
+
+    **Valor de status desconhecido deve levar o agente a transferir a uma pessoa**, nunca a rejeitar a resposta inteira.
+    O agente precisa conhecer `OBRA_CANCELADA` antes de a API ser ligada.
+
+    ## Erros
+    Todo erro tem o corpo `{codigo, mensagem, requisicaoId}`. O agente repete em 429 e 5xx e trata os demais como definitivos.
+
+    | HTTP | `codigo` | Quando |
+    |---|---|---|
+    | 400 | `CORPO_INVALIDO` | Corpo ausente, JSON mal formado ou UTF-8 inválido. |
+    | 400 | `CHAVE_IDEMPOTENCIA_AUSENTE` | Falta `Idempotency-Key` ou ela não tem de 8 a 128 caracteres. |
+    | 401 | `NAO_AUTENTICADO` | Chave ausente, inválida, expirada ou desligada (a mesma resposta para todas). |
+    | 403 | `SEM_ESCOPO` | A chave não abre esta operação. |
+    | 403 | `VISITA_DE_OUTRA_ORIGEM` | A visita não foi criada pelo agente. |
+    | 404 | `NAO_ENCONTRADO` | Projeto, visita ou envio inexistente. |
+    | 409 | `HORARIO_INDISPONIVEL` | O horário foi ocupado por outra visita. |
+    | 409 | `VISITA_ENCERRADA` | A visita já foi realizada ou cancelada. |
+    | 413 | `CORPO_GRANDE` | Corpo acima de 64 KB. |
+    | 422 | `DADOS_INVALIDOS` | Campo desconhecido, tipo errado ou valor fora da regra. |
+    | 422 | `CHAVE_IDEMPOTENCIA_REUTILIZADA` | Mesma `Idempotency-Key` com corpo diferente. |
+    | 422 | `TELEFONE_INVALIDO` | Telefone que não é brasileiro (lead). |
+    | 422 | `DIA_SEM_VISITA` | Visita em sábado, domingo, feriado ou férias coletivas da Pontual. |
+    | 422 | `TIPO_NAO_ACEITO` | Arquivo de tipo não aceito (HEIC, por exemplo) ou conteúdo diferente do tipo declarado. |
+    | 422 | `LIMITE_DE_ANEXOS` | O projeto já tem o máximo de anexos do agente (30). |
+    | 422 | `ENVIO_NAO_CONCLUIDO` | A confirmação veio antes de o arquivo chegar ao Storage, ou o prazo do envio acabou. |
+    | 429 | `LIMITE_EXCEDIDO` | Passou do limite de requisições (`Retry-After` diz quantos segundos esperar). |
+    | 500 | `ERRO_INTERNO` | Falha inesperada. |
+    | 503 | `INDISPONIVEL` | Sistema ocupado ou fora do ar. |
+
+    ## Diferenças em relação ao contrato provisório (o agente precisa ajustar)
+    1. **Anexos em dois passos.** `POST /projetos/{projetoId}/anexos` deixa de aceitar `conteudoBase64` e passa a receber
+       `{envioId}`. Antes dele vem a operação nova `POST /projetos/{projetoId}/anexos/envios` (`iniciarEnvioAnexo`): o agente
+       recebe uma URL de envio, faz o `PUT` do arquivo direto no Storage e só então confirma. Motivo: a Vercel aceita no máximo
+       4,5 MB de corpo e o base64 de um arquivo de 10 MB tem cerca de 13,4 MB.
+    2. **Erros** ganham `requisicaoId` e o cabeçalho `X-Request-Id`; os códigos estão na tabela acima.
+    3. **Novos status HTTP:** 413 (corpo grande) e 403/409 com códigos próprios. O agente trata 413 como definitivo.
+    4. **`POST /leads` é tolerante nos campos que só anotam** (para não perder lead por detalhe): `preferenciaVisita.dias` com
+       `sabado` ou `domingo` é **aceito e anotado**, e nada é agendado a partir dele. O 422 por sábado ou domingo existe só no
+       `POST /visitas` (`DIA_SEM_VISITA`).
+    5. **`pedidoEspecial: true` sem `motivoPedidoEspecial` é aceito:** o motivo fica "não informado" e a tarefa e a notificação
+       saem normais.
+    6. **`telefone` que não é brasileiro:** o `POST /leads` recebe 422 `TELEFONE_INVALIDO`; o `GET /clientes` devolve lista vazia.
+    7. **Visita:** `fim` precisa ser `inicio` mais a duração configurada (hoje 60 minutos); `inicio` e `fim` em ISO com fuso.
+    8. **Limites documentados:** `texto` da linha do tempo até 4.000 caracteres; `de` a `ate` até 31 dias; tamanho máximo de cada
+       campo de texto; `Retry-After` no 429; `Idempotent-Replayed` na repetição; corpo estrito (campo desconhecido = 422).
+    9. **`StatusProjeto` ganha `OBRA_CANCELADA`.** Obra aprovada e depois cancelada pode ter valor a devolver e vai a uma pessoa;
+       `CANCELADO` no contrato significa "pedido novo". O lead perdido no Pontual aparece como `CANCELADO`.
+    10. **Operação nova `GET /ping` (`verificarConexao`)**, opcional: confere chave, URL e relógio antes de operar.
+    11. **Esquemas de entrada fechados** (`additionalProperties: false`) e com tamanhos máximos.
+
+    ## Simulador
+    `npm run api:simulada` sobe um servidor local (porta 4010) com os exemplos deste arquivo, sem tocar em banco algum. Chave de
+    teste: `pnt_simtest2_SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`. O cabeçalho `X-Simular-Erro: <status>` força o erro
+    correspondente (400, 401, 403, 404, 409, 413, 422, 429, 500, 503). Detalhes em `docs/API.md`.
+servers:
+  - url: https://pontual.invalid/api/v1
+    description: Endereço fictício; o real vem de PONTUAL_API_BASE_URL.
+security:
+  - chaveApi: []
+paths:
+  /ping:
+    get:
+      operationId: verificarConexao
+      summary: Confere a chave, a URL e o relógio do servidor.
+      description: Não lê dado do sistema. Devolve só o nome e o prefixo da própria chave, o escopo e a hora do servidor.
+      responses:
+        '200':
+          description: Conexão correta.
+          headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conexao' }
+              examples:
+                sucesso:
+                  value:
+                    ok: true
+                    chave: { nome: Agente de atendimento (produção), prefixo: pnt_k3m9x2ab }
+                    escopo: agente-atendimento
+                    horaDoServidor: '2026-12-02T12:00:00.000Z'
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /clientes:
+    get:
+      operationId: buscarClientes
+      summary: Procura clientes pelo telefone, com os projetos e seus status.
+      description: |
+        `telefone` só com dígitos (10 a 15; com ou sem 55, com ou sem o 9). `nome` é só o primeiro nome e `titulo` é o nome do
+        projeto sem endereço. Telefone que não é brasileiro devolve lista vazia.
+      parameters:
+        - { name: telefone, in: query, required: true, schema: { type: string, pattern: '^[0-9]{10,15}$' }, example: '5522999990000' }
+      responses:
+        '200':
+          description: Lista (vazia se não houver cliente).
+          headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientesEncontrados' }
+              examples:
+                encontrado:
+                  value:
+                    clientes:
+                      - id: cm3x9k2a70001abcd1234efgh
+                        nome: Maria
+                        projetos:
+                          - { id: cm3x9k2a70002abcd1234efgh, titulo: Guarda-corpo de vidro, status: VISITA_AGENDADA }
+                          - { id: cm3x9k2a70003abcd1234efgh, titulo: Janelas de alumínio, status: GARANTIA }
+                nenhum:
+                  value: { clientes: [] }
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /leads:
+    post:
+      operationId: registrarLead
+      summary: Cria cliente (se novo) e projeto (idempotente pela chave).
+      description: |
+        Cada `Idempotency-Key` diferente é **um projeto novo**; nada sobrescreve o projeto anterior. Mesmo telefone e primeiro
+        nome equivalente (sem acento nem maiúsculas) = mesmo cliente; mesmo telefone e nome diferente (pedido "para a minha
+        irmã") = cliente separado ligado ao mesmo número, com aviso na tela do cliente.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovoLead' }
+            examples:
+              visita:
+                value:
+                  nome: Maria Souza
+                  telefone: '5522999990000'
+                  produto: Guarda-corpo de vidro
+                  cidade: Macaé
+                  endereco: Rua das Acácias, 120, Cavaleiros
+                  medidas: Sacada com 3,2 m de largura e 1,1 m de altura
+                  material: Vidro temperado incolor 10 mm com perfil de alumínio preto
+                  atendimento: VISITA
+                  preferenciaVisita: { dias: [terca, quinta], turno: MANHA }
+                  faseObra: PRONTA
+                  arquitetoEnvolvido: false
+                  condominio: { aprovouFachada: NAO_SABE, horariosPermitidos: Dias úteis das 8h às 17h }
+                  sinais: [CASA_INTEIRA]
+                  observacoes: Prefere contato por WhatsApp.
+                  origem: AGENTE_WHATSAPP
+              orcamentoSemVisita:
+                value:
+                  nome: João
+                  telefone: '5522988887777'
+                  produto: Box de banheiro
+                  cidade: Macaé
+                  medidas: 1,2 m x 1,9 m
+                  atendimento: ORCAMENTO_SEM_VISITA
+                  origem: AGENTE_WHATSAPP
+              pedidoEspecial:
+                value:
+                  nome: Ana
+                  telefone: '5522977776666'
+                  produto: Fachada de vidro estrutural
+                  cidade: Rio das Ostras
+                  pedidoEspecial: true
+                  motivoPedidoEspecial: Pede fachada estrutural em prédio comercial
+                  origem: AGENTE_WHATSAPP
+      responses:
+        '200':
+          description: Lead registrado (ou repetição da mesma chave, com `Idempotent-Replayed`).
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadRegistrado' }
+              examples:
+                sucesso:
+                  value:
+                    clienteId: cm3x9k2a70001abcd1234efgh
+                    projetoId: cm3x9k2a70004abcd1234efgh
+                    url: https://pontual.invalid/projetos/cm3x9k2a70004abcd1234efgh
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /agenda/disponibilidade:
+    get:
+      operationId: consultarDisponibilidade
+      summary: Horários livres para visita, segundo o horário comercial configurado no Pontual.
+      description: |
+        Janelas de 60 minutos de segunda a sexta (08:00, 09:00, 10:00, 13:30, 14:30, 15:30 e 16:30 na configuração atual), sem
+        feriado, sem férias coletivas da Pontual e sem horário ocupado. Cidade diferente da cidade da empresa (Macaé) devolve
+        lista vazia: o agente trata como consulta. `de` a `ate` com no máximo 31 dias.
+      parameters:
+        - { name: de, in: query, required: true, schema: { type: string, format: date }, example: '2026-12-02' }
+        - { name: ate, in: query, required: true, schema: { type: string, format: date }, example: '2026-12-03' }
+        - { name: cidade, in: query, required: false, schema: { type: string, maxLength: 80 }, example: Macaé }
+      responses:
+        '200':
+          description: Janelas livres.
+          headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JanelasLivres' }
+              examples:
+                macae:
+                  value:
+                    janelas:
+                      - { inicio: '2026-12-02T08:00:00-03:00', fim: '2026-12-02T09:00:00-03:00' }
+                      - { inicio: '2026-12-02T09:00:00-03:00', fim: '2026-12-02T10:00:00-03:00' }
+                      - { inicio: '2026-12-02T13:30:00-03:00', fim: '2026-12-02T14:30:00-03:00' }
+                      - { inicio: '2026-12-03T08:00:00-03:00', fim: '2026-12-03T09:00:00-03:00' }
+                outraCidade:
+                  value: { janelas: [] }
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /visitas:
+    get:
+      operationId: listarVisitas
+      summary: Visitas de um dia, opcionalmente só as criadas pelo agente (usado nos lembretes).
+      description: O `telefone` só vai nas visitas criadas pelo agente (para os lembretes); nas demais, nunca.
+      parameters:
+        - { name: data, in: query, required: true, schema: { type: string, format: date }, example: '2026-12-02' }
+        - { name: origem, in: query, required: false, schema: { type: string, enum: [AGENTE_WHATSAPP] } }
+      responses:
+        '200':
+          description: Visitas do dia.
+          headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitasDoDia' }
+              examples:
+                sucesso:
+                  value:
+                    visitas:
+                      - id: cm3x9k2a70005abcd1234efgh
+                        projetoId: cm3x9k2a70004abcd1234efgh
+                        clienteId: cm3x9k2a70001abcd1234efgh
+                        telefone: '5522999990000'
+                        inicio: '2026-12-02T09:00:00-03:00'
+                        fim: '2026-12-02T10:00:00-03:00'
+                        status: AGENDADA
+                        origem: AGENTE_WHATSAPP
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+    post:
+      operationId: agendarVisita
+      summary: Agenda a visita técnica (idempotente pela chave).
+      description: |
+        Revalida o conflito na hora de gravar, com bloqueio: duas chamadas para o mesmo horário geram uma visita e um 409.
+        Sábado, domingo, feriado e férias coletivas da Pontual recebem 422 `DIA_SEM_VISITA`.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovaVisita' }
+            examples:
+              sucesso:
+                value:
+                  projetoId: cm3x9k2a70004abcd1234efgh
+                  inicio: '2026-12-02T09:00:00-03:00'
+                  fim: '2026-12-02T10:00:00-03:00'
+                  endereco: Rua das Acácias, 120, Cavaleiros
+                  observacoes: Portão azul, tocar o interfone.
+                  origem: AGENTE_WHATSAPP
+      responses:
+        '200':
+          description: Visita agendada (ou repetição da mesma chave).
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Visita' }
+              examples:
+                sucesso:
+                  value:
+                    id: cm3x9k2a70005abcd1234efgh
+                    projetoId: cm3x9k2a70004abcd1234efgh
+                    clienteId: cm3x9k2a70001abcd1234efgh
+                    telefone: '5522999990000'
+                    inicio: '2026-12-02T09:00:00-03:00'
+                    fim: '2026-12-02T10:00:00-03:00'
+                    status: AGENDADA
+                    origem: AGENTE_WHATSAPP
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '409': { $ref: '#/components/responses/Erro409' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /visitas/{visitaId}:
+    patch:
+      operationId: alterarVisita
+      summary: Remarca, cancela ou confirma uma visita criada pelo agente.
+      description: |
+        `REMARCAR` exige `novoInicio` e `novoFim`. Só vale para visitas criadas pelo agente (outra visita recebe 403
+        `VISITA_DE_OUTRA_ORIGEM`) e ainda em aberto (visita realizada ou cancelada recebe 409 `VISITA_ENCERRADA`).
+      parameters:
+        - { $ref: '#/components/parameters/VisitaId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlteracaoVisita' }
+            examples:
+              remarcar:
+                value: { acao: REMARCAR, novoInicio: '2026-12-03T14:30:00-03:00', novoFim: '2026-12-03T15:30:00-03:00' }
+              cancelar:
+                value: { acao: CANCELAR }
+      responses:
+        '200':
+          description: Visita alterada.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Visita' }
+              examples:
+                remarcada:
+                  value:
+                    id: cm3x9k2a70005abcd1234efgh
+                    projetoId: cm3x9k2a70004abcd1234efgh
+                    clienteId: cm3x9k2a70001abcd1234efgh
+                    telefone: '5522999990000'
+                    inicio: '2026-12-03T14:30:00-03:00'
+                    fim: '2026-12-03T15:30:00-03:00'
+                    status: AGENDADA
+                    origem: AGENTE_WHATSAPP
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '409': { $ref: '#/components/responses/Erro409' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /projetos/{projetoId}/anexos/envios:
+    post:
+      operationId: iniciarEnvioAnexo
+      summary: Passo 1 do envio de foto ou documento (NOVO em relação ao provisório).
+      description: |
+        Informa nome, tipo e tamanho (até 10 MB). Devolve uma URL de envio de uso único, direto no Storage. O agente faz o `PUT`
+        do arquivo nessa URL com os `cabecalhos` devolvidos e, em até 15 minutos, confirma em `anexarArquivo`. Tipos aceitos:
+        JPEG, PNG, WEBP, PDF e DWG (HEIC não). O tipo real é conferido pelo conteúdo, não só pelo `mimeType` declarado.
+      parameters:
+        - { $ref: '#/components/parameters/ProjetoId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovoEnvioAnexo' }
+            examples:
+              foto:
+                value: { nomeArquivo: sacada.jpg, mimeType: image/jpeg, tamanhoBytes: 2457600 }
+      responses:
+        '200':
+          description: Envio autorizado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvioAutorizado' }
+              examples:
+                sucesso:
+                  value:
+                    envioId: cm3x9k2a70006abcd1234efgh
+                    url: https://storage.invalid/upload/sign/anexos/Projeto/cm3x9k2a70004abcd1234efgh/0b8f2f3e.jpg?token=exemplo
+                    metodo: PUT
+                    cabecalhos: { content-type: image/jpeg, x-upsert: 'false' }
+                    expiraEm: '2026-12-02T12:15:00.000Z'
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /projetos/{projetoId}/anexos:
+    post:
+      operationId: anexarArquivo
+      summary: 'Passo 2: confirma o arquivo enviado e o anexa ao projeto (corpo MUDA em relação ao provisório).'
+      description: |
+        Recebe o `envioId` do passo 1. O servidor confere o tamanho e o tipo real do arquivo; arquivo de outro tipo, acima do
+        limite ou ainda não enviado é recusado (422). Idempotente: confirmar de novo o mesmo envio devolve o mesmo `anexoId`.
+        Use uma `Idempotency-Key` diferente da do passo 1.
+      parameters:
+        - { $ref: '#/components/parameters/ProjetoId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmacaoAnexo' }
+            examples:
+              sucesso:
+                value: { envioId: cm3x9k2a70006abcd1234efgh }
+      responses:
+        '200':
+          description: Anexo registrado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnexoRegistrado' }
+              examples:
+                sucesso:
+                  value: { anexoId: cm3x9k2a70007abcd1234efgh }
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /projetos/{projetoId}/timeline:
+    post:
+      operationId: registrarNaLinhaDoTempo
+      summary: Registra o resumo do agente na linha do tempo do projeto.
+      description: O texto é guardado como dado e exibido sem interpretar HTML. Até 4.000 caracteres (acima disso, 422, nunca cortado em silêncio).
+      parameters:
+        - { $ref: '#/components/parameters/ProjetoId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovoRegistroTimeline' }
+            examples:
+              sucesso:
+                value:
+                  tipo: RESUMO_AGENTE
+                  texto: 'Cliente quer guarda-corpo na sacada (3,2 m). Prefere visita na terça pela manhã. Mandou 3 fotos.'
+      responses:
+        '200':
+          description: Registro criado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistroCriado' }
+              examples:
+                sucesso:
+                  value: { registroId: cm3x9k2a70008abcd1234efgh }
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+components:
+  securitySchemes:
+    chaveApi:
+      type: http
+      scheme: bearer
+      bearerFormat: pnt_<prefixo>_<segredo>
+      description: Chave de escopo próprio do agente (PONTUAL_API_KEY), criada em Configurações > Integrações.
+  headers:
+    XRequestId:
+      description: Identificador da requisição (o mesmo `requisicaoId` dos erros).
+      schema: { type: string }
+    RetryAfter:
+      description: Segundos até poder tentar de novo.
+      schema: { type: integer, minimum: 1 }
+    IdempotentReplayed:
+      description: '`true` quando a resposta é a guardada de uma requisição anterior com a mesma Idempotency-Key.'
+      schema: { type: string, enum: ['true'] }
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: De 8 a 128 caracteres visíveis, sem espaço. Um pedido novo usa uma chave nova.
+      schema: { type: string, minLength: 8, maxLength: 128, pattern: '^[\x21-\x7E]{8,128}$' }
+      example: lead-5522999990000-0001
+    ProjetoId:
+      name: projetoId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+      example: cm3x9k2a70004abcd1234efgh
+    VisitaId:
+      name: visitaId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+      example: cm3x9k2a70005abcd1234efgh
+  responses:
+    Erro400:
+      description: Corpo inválido ou `Idempotency-Key` ausente.
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: CHAVE_IDEMPOTENCIA_AUSENTE, mensagem: 'Envie o cabeçalho Idempotency-Key (de 8 a 128 caracteres).', requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro401:
+      description: Chave ausente, inválida, expirada ou desligada.
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: NAO_AUTENTICADO, mensagem: 'Chave de API ausente, inválida ou desligada.', requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro403:
+      description: A chave não abre esta operação, ou a visita não é do agente.
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: SEM_ESCOPO, mensagem: Esta chave não abre esta operação., requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro404:
+      description: Projeto, visita ou envio inexistente.
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: NAO_ENCONTRADO, mensagem: Projeto não encontrado., requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro409:
+      description: Horário ocupado ou visita encerrada.
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: HORARIO_INDISPONIVEL, mensagem: Este horário não está mais livre. Consulte a disponibilidade de novo., requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro413:
+      description: Corpo acima de 64 KB (definitivo).
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: CORPO_GRANDE, mensagem: O corpo passa do limite de 64 KB., requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro422:
+      description: Dados fora da regra (campo desconhecido, tipo errado, telefone, dia sem visita, tipo de arquivo...).
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: DADOS_INVALIDOS, mensagem: 'Dados inválidos. telefone: Invalid input', requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro429:
+      description: Muitas requisições. O agente espera `Retry-After` segundos e repete.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: LIMITE_EXCEDIDO, mensagem: Muitas requisições. Aguarde e tente de novo., requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro500:
+      description: Falha inesperada. O agente repete.
+      headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: ERRO_INTERNO, mensagem: 'Erro interno. Tente de novo; se persistir, informe o identificador da requisição.', requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+    Erro503:
+      description: Sistema ocupado ou fora do ar. O agente repete.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErroApi' }
+          example: { codigo: INDISPONIVEL, mensagem: Sistema indisponível. Tente de novo em instantes., requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+  schemas:
+    CodigoDeErro:
+      type: string
+      enum:
+        - CORPO_INVALIDO
+        - CHAVE_IDEMPOTENCIA_AUSENTE
+        - NAO_AUTENTICADO
+        - SEM_ESCOPO
+        - VISITA_DE_OUTRA_ORIGEM
+        - NAO_ENCONTRADO
+        - HORARIO_INDISPONIVEL
+        - VISITA_ENCERRADA
+        - CORPO_GRANDE
+        - DADOS_INVALIDOS
+        - CHAVE_IDEMPOTENCIA_REUTILIZADA
+        - TELEFONE_INVALIDO
+        - DIA_SEM_VISITA
+        - TIPO_NAO_ACEITO
+        - LIMITE_DE_ANEXOS
+        - ENVIO_NAO_CONCLUIDO
+        - LIMITE_EXCEDIDO
+        - ERRO_INTERNO
+        - INDISPONIVEL
+    ErroApi:
+      type: object
+      required: [codigo, mensagem, requisicaoId]
+      properties:
+        codigo: { $ref: '#/components/schemas/CodigoDeErro' }
+        mensagem: { type: string }
+        requisicaoId: { type: string }
+    Conexao:
+      type: object
+      required: [ok, chave, escopo, horaDoServidor]
+      properties:
+        ok: { type: boolean }
+        chave:
+          type: object
+          required: [nome, prefixo]
+          properties:
+            nome: { type: string }
+            prefixo: { type: string }
+        escopo: { type: string, enum: [agente-atendimento] }
+        horaDoServidor: { type: string, format: date-time }
+    StatusProjeto:
+      type: string
+      description: |
+        Situação do projeto no Pontual. Transferir a uma pessoa: EM_ANDAMENTO, INSTALADO, GARANTIA, PROPOSTA_ENVIADA e
+        OBRA_CANCELADA. Pedido novo: LEAD, VISITA_AGENDADA, CONCLUIDO e CANCELADO. Valor desconhecido: transferir.
+      enum: [LEAD, VISITA_AGENDADA, PROPOSTA_ENVIADA, EM_ANDAMENTO, INSTALADO, GARANTIA, CONCLUIDO, CANCELADO, OBRA_CANCELADA]
+    ProjetoResumo:
+      type: object
+      required: [id, titulo, status]
+      properties:
+        id: { type: string }
+        titulo: { type: string }
+        status: { $ref: '#/components/schemas/StatusProjeto' }
+    ClienteEncontrado:
+      type: object
+      required: [id, nome, projetos]
+      properties:
+        id: { type: string }
+        nome: { type: string, description: Só o primeiro nome. }
+        projetos: { type: array, items: { $ref: '#/components/schemas/ProjetoResumo' } }
+    ClientesEncontrados:
+      type: object
+      required: [clientes]
+      properties:
+        clientes: { type: array, items: { $ref: '#/components/schemas/ClienteEncontrado' } }
+    Condominio:
+      type: object
+      additionalProperties: false
+      required: [aprovouFachada]
+      properties:
+        aprovouFachada: { type: string, enum: [SIM, NAO, NAO_SABE] }
+        horariosPermitidos: { type: string, maxLength: 300 }
+    PreferenciaVisita:
+      type: object
+      additionalProperties: false
+      description: |
+        Dia da semana e turno que o cliente prefere; a equipe combina. Dias vazios = qualquer dia útil. `sabado` e `domingo` são
+        aceitos e anotados, mas nada é agendado a partir deles.
+      required: [dias, turno]
+      properties:
+        dias:
+          type: array
+          maxItems: 7
+          items: { type: string, enum: [segunda, terca, quarta, quinta, sexta, sabado, domingo] }
+        turno: { type: string, enum: [MANHA, TARDE, INDIFERENTE] }
+    NovoLead:
+      type: object
+      additionalProperties: false
+      required: [nome, telefone, produto, cidade, origem]
+      properties:
+        nome: { type: string, minLength: 1, maxLength: 120 }
+        telefone: { type: string, pattern: '^[0-9]{10,15}$' }
+        produto: { type: string, minLength: 1, maxLength: 200 }
+        cidade: { type: string, minLength: 1, maxLength: 80 }
+        endereco: { type: string, maxLength: 300 }
+        medidas: { type: string, maxLength: 1000 }
+        material: { type: string, maxLength: 500, description: 'Material, vidro ou acabamento que o cliente quer, nas palavras dele.' }
+        atendimento:
+          type: string
+          enum: [VISITA, ORCAMENTO_SEM_VISITA]
+          description: 'Ausente = VISITA. ORCAMENTO_SEM_VISITA: a equipe orça com as medidas e o material do cliente (medidas conferidas se fechar).'
+        preferenciaVisita: { $ref: '#/components/schemas/PreferenciaVisita' }
+        faseObra: { type: string, enum: [PLANTA, CONSTRUCAO, PRONTA, NAO_INFORMADA] }
+        prazoDesejadoCliente: { type: string, maxLength: 200, description: 'Apenas anotado; o agente nunca promete prazo.' }
+        arquitetoEnvolvido: { type: boolean }
+        condominio: { $ref: '#/components/schemas/Condominio' }
+        sinais:
+          type: array
+          maxItems: 20
+          description: 'Sinais úteis à equipe, sem classificação de tamanho (ex.: CASA_INTEIRA, ARQUITETO, PREDIO).'
+          items: { type: string, maxLength: 60 }
+        observacoes: { type: string, maxLength: 2000 }
+        pedidoEspecial: { type: boolean, description: 'Pedido fora do padrão: registra e avisa a equipe, sem agendar.' }
+        motivoPedidoEspecial: { type: string, maxLength: 500, description: 'Sem motivo, fica "não informado".' }
+        origem: { type: string, enum: [AGENTE_WHATSAPP] }
+    LeadRegistrado:
+      type: object
+      required: [clienteId, projetoId, url]
+      properties:
+        clienteId: { type: string }
+        projetoId: { type: string }
+        url: { type: string, description: Link do projeto no Pontual. }
+    Janela:
+      type: object
+      required: [inicio, fim]
+      properties:
+        inicio: { type: string, format: date-time }
+        fim: { type: string, format: date-time }
+    JanelasLivres:
+      type: object
+      required: [janelas]
+      properties:
+        janelas: { type: array, items: { $ref: '#/components/schemas/Janela' } }
+    NovaVisita:
+      type: object
+      additionalProperties: false
+      required: [projetoId, inicio, fim]
+      properties:
+        projetoId: { type: string, minLength: 1, maxLength: 64 }
+        inicio: { type: string, format: date-time }
+        fim: { type: string, format: date-time, description: 'Igual a `inicio` mais a duração configurada (hoje 60 minutos).' }
+        endereco: { type: string, maxLength: 300 }
+        observacoes: { type: string, maxLength: 1000 }
+        origem: { type: string, enum: [AGENTE_WHATSAPP] }
+    StatusVisita:
+      type: string
+      enum: [AGENDADA, CONFIRMADA, CANCELADA, REALIZADA]
+    Visita:
+      type: object
+      required: [id, projetoId, inicio, fim, status, origem]
+      properties:
+        id: { type: string }
+        projetoId: { type: string }
+        clienteId: { type: string }
+        telefone: { type: string, description: 'Usado pelos lembretes; só nas visitas criadas pelo agente.' }
+        inicio: { type: string, format: date-time }
+        fim: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/StatusVisita' }
+        origem: { type: string, enum: [AGENTE_WHATSAPP, MANUAL] }
+    VisitasDoDia:
+      type: object
+      required: [visitas]
+      properties:
+        visitas: { type: array, items: { $ref: '#/components/schemas/Visita' } }
+    AlteracaoVisita:
+      type: object
+      additionalProperties: false
+      required: [acao]
+      properties:
+        acao: { type: string, enum: [REMARCAR, CANCELAR, CONFIRMAR] }
+        novoInicio: { type: string, format: date-time }
+        novoFim: { type: string, format: date-time }
+    NovoEnvioAnexo:
+      type: object
+      additionalProperties: false
+      required: [nomeArquivo, mimeType, tamanhoBytes]
+      properties:
+        nomeArquivo: { type: string, minLength: 1, maxLength: 200 }
+        mimeType: { type: string, enum: [image/jpeg, image/png, image/webp, application/pdf, image/vnd.dwg] }
+        tamanhoBytes: { type: integer, minimum: 1, maximum: 10485760 }
+    EnvioAutorizado:
+      type: object
+      required: [envioId, url, metodo, cabecalhos, expiraEm]
+      properties:
+        envioId: { type: string }
+        url: { type: string, description: 'URL de envio de uso único, direto no Storage.' }
+        metodo: { type: string, enum: [PUT] }
+        cabecalhos: { type: object, additionalProperties: { type: string }, description: Cabeçalhos a enviar no PUT. }
+        expiraEm: { type: string, format: date-time, description: 'Depois disso a confirmação é recusada (15 minutos).' }
+    ConfirmacaoAnexo:
+      type: object
+      additionalProperties: false
+      required: [envioId]
+      properties:
+        envioId: { type: string, minLength: 1, maxLength: 64 }
+    AnexoRegistrado:
+      type: object
+      required: [anexoId]
+      properties:
+        anexoId: { type: string }
+    NovoRegistroTimeline:
+      type: object
+      additionalProperties: false
+      required: [tipo, texto]
+      properties:
+        tipo: { type: string, enum: [RESUMO_AGENTE] }
+        texto: { type: string, minLength: 1, maxLength: 4000 }
+    RegistroCriado:
+      type: object
+      required: [registroId]
+      properties:
+        registroId: { type: string }

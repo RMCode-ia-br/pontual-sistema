@@ -23,7 +23,8 @@
     "storage:setup": "tsx scripts/storage-setup.ts",
     "identidade:extrair": "tsx scripts/identidade/extrair-site.ts",
     "icones": "tsx scripts/gerar-icones.ts",
-    "test:integracao": "vitest run --config vitest.integracao.config.mts"
+    "test:integracao": "vitest run --config vitest.integracao.config.mts",
+    "api:simulada": "tsx scripts/api-simulada.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -69,6 +70,8 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.3.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "dotenv": "^18.0.10",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
@@ -78,7 +81,8 @@
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.0",
+    "yaml": "^2.9.1"
   },
   "allowScripts": {
     "@prisma/engines": true,
