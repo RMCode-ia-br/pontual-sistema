@@ -17,6 +17,13 @@ export const TIPOS_PERMITIDOS: Record<string, string> = {
   "text/xml": "xml",
 };
 
+/**
+ * Tipos que o BUCKET aceita além dos de `TIPOS_PERMITIDOS` (Fase 8-A3). O desenho técnico (DWG) chega só pela API do agente de
+ * atendimento: o app (formulários, `validarArquivo`) NÃO o aceita; só o bucket precisa permitir o envio direto. Quem usa é
+ * `scripts/storage-setup.ts`.
+ */
+export const TIPOS_EXTRAS_DO_BUCKET: readonly string[] = ["image/vnd.dwg"];
+
 export type ResultadoValidacaoArquivo = { valido: true; extensao: string } | { valido: false; motivo: string };
 
 export function validarArquivo(mime: string, tamanhoBytes: number): ResultadoValidacaoArquivo {

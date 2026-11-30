@@ -5,7 +5,7 @@
  */
 import { config } from "dotenv";
 
-import { TAMANHO_MAXIMO_BYTES, TIPOS_PERMITIDOS } from "../src/lib/storage/regras";
+import { TAMANHO_MAXIMO_BYTES, TIPOS_EXTRAS_DO_BUCKET, TIPOS_PERMITIDOS } from "../src/lib/storage/regras";
 
 config({ path: ".env.local", quiet: true });
 config({ quiet: true });
@@ -21,7 +21,7 @@ async function main() {
   const opcoes = {
     public: false,
     fileSizeLimit: TAMANHO_MAXIMO_BYTES,
-    allowedMimeTypes: Object.keys(TIPOS_PERMITIDOS),
+    allowedMimeTypes: [...Object.keys(TIPOS_PERMITIDOS), ...TIPOS_EXTRAS_DO_BUCKET],
   };
 
   const sb = createClient(url, chave, { auth: { persistSession: false } });
