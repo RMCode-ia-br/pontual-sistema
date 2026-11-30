@@ -42,12 +42,19 @@ export async function GET(requisicao: NextRequest) {
   const { count: tentativasRemovidas } = await prisma.tentativaLogin.deleteMany({ where: { criadoEm: { lt: limite } } });
 
   // API v1 (Fase 8-A): respostas de Idempotency-Key vencidas e contadores de limite com janela de mais de um dia. Idempotente.
-  const api = await limparDadosVencidosDaApi(prisma);
+  // Isolada: se a limpeza falhar (tempo esgotado, banco ocupado), as recorrências do financeiro AINDA são estendidas hoje.
+  let api: Awaited<ReturnType<typeof limparDadosVencidosDaApi>> | { erro: string };
+  try {
+    api = await limparDadosVencidosDaApi(prisma);
+  } catch (erro) {
+    api = { erro: erro instanceof Error ? erro.name : "Erro" };
+    console.error(JSON.stringify({ evento: "cron.diario.limpeza-api", tipo: api.erro }));
+  }
 
   // Recorrências do financeiro (aluguel, energia, DAS, salários): estende até o horizonte configurado. Idempotente:
   // a chave única (recorrência + competência) impede duplicar mesmo que a rotina rode atrasada ou duas vezes.
   const recorrencias = await prisma.$transaction((tx) => estenderRecorrencias(tx, dataLocalDoInstante(new Date())), { timeout: 60_000 });
 
-  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, ...api, ...recorrencias }));
+  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, api, ...recorrencias }));
   return NextResponse.json({ ok: true, tentativasRemovidas, api, recorrencias }, { headers: { "Cache-Control": "no-store" } });
 }

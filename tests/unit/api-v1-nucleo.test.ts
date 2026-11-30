@@ -47,7 +47,7 @@ describe("Idempotency-Key", () => {
     try {
       lerChaveDeIdempotencia(null);
     } catch (e) {
-      expect((e as ErroApi).codigo).toBe("CHAVE_IDEMPOTENCIA_AUSENTE");
+      expect((e as ErroApi).codigo).toBe("CHAVE_IDEMPOTENCIA_INVALIDA");
       expect((e as ErroApi).status).toBe(400);
     }
   });

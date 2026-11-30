@@ -64,12 +64,29 @@ describe("o contrato e o código andam juntos", () => {
   });
 
   it("cada rota real exporta o método do contrato e está no YAML (nenhuma rota fora do contrato)", () => {
-    for (const arquivo of listarRotasReais()) {
+    // O catch-all `[...resto]` é a ÚNICA rota fora do YAML: devolve 404 no formato do contrato e todo método é `naoEncontrada`.
+    const catchAll = listarRotasReais().filter((a) => a.includes("[...resto]"));
+    expect(catchAll).toHaveLength(1);
+    const fonteDoCatchAll = readFileSync(catchAll[0]!, "utf8");
+    expect([...fonteDoCatchAll.matchAll(/export const (\w+) = (\w+);/g)].filter((m) => m[1] !== "dynamic").map((m) => m[2])).toEqual(["naoEncontrada", "naoEncontrada", "naoEncontrada", "naoEncontrada", "naoEncontrada"]);
+
+    for (const arquivo of listarRotasReais().filter((a) => !a.includes("[...resto]"))) {
       const caminho = "/" + relative(join(RAIZ, "src/app/api/v1"), arquivo).replace(/\\/g, "/").replace(/\/?route\.ts$/, "").replace(/\[([^\]]+)\]/g, "{$1}");
       const dessa = operacoes.filter((o) => o.caminho === caminho);
       expect(dessa.length, `rota ${caminho} não está no YAML`).toBeGreaterThan(0);
       const fonte = readFileSync(arquivo, "utf8");
       for (const o of dessa) expect(fonte, `${caminho} deve exportar ${o.metodo}`).toMatch(new RegExp(`export (const|async function|function) ${o.metodo}\\b`));
+    }
+  });
+
+  it("TODO método HTTP exportado por uma rota de v1 é rotaV1(...) ou naoEncontrada (um POST cru não passa por um comentário)", () => {
+    for (const arquivo of listarRotasReais()) {
+      const semComentarios = readFileSync(arquivo, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      const exportados = [...semComentarios.matchAll(/export\s+(?:const|async function|function)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b([^;]*)/g)];
+      expect(exportados.length, relative(RAIZ, arquivo)).toBeGreaterThan(0);
+      for (const m of exportados) {
+        expect(`${m[2]}`, `${relative(RAIZ, arquivo)} ${m[1]}`).toMatch(/^\s*=\s*(rotaV1\b|naoEncontrada\s*$)/);
+      }
     }
   });
 
@@ -123,6 +140,39 @@ describe("exemplos e esquemas", () => {
       if (!esquema) continue;
       expect(resolverRef(esquema).additionalProperties, o.operationId).toBe(false);
     }
+  });
+
+  it("todo schema de RESPOSTA é fechado (additionalProperties: false): campo fora do contrato nunca passa por 'conforme'", () => {
+    const abertos: string[] = [];
+    const usaCombinador: string[] = [];
+    const percorrer = (no: Contrato, trilha: string, vistos: Set<string>) => {
+      if (typeof no.$ref === "string") {
+        if (vistos.has(no.$ref)) return;
+        vistos.add(no.$ref);
+      }
+      const real = resolverRef(no);
+      // allOf/oneOf/anyOf escapariam da varredura: proibidos nos schemas de resposta.
+      if (real.allOf || real.oneOf || real.anyOf) usaCombinador.push(trilha);
+      if (real.type === "object" && real.properties) {
+        if (real.additionalProperties !== false) abertos.push(trilha);
+        for (const [nome, filho] of Object.entries<Contrato>(real.properties)) percorrer(filho, `${trilha}.${nome}`, vistos);
+      }
+      if (real.items) percorrer(real.items, `${trilha}[]`, vistos);
+    };
+    for (const o of operacoes) {
+      for (const [status, r] of Object.entries<Contrato>(o.operacao.responses)) {
+        const esquema = resolverRef(r).content?.["application/json"]?.schema;
+        if (esquema) percorrer(esquema, `${o.operationId}.${status}`, new Set());
+      }
+    }
+    expect(usaCombinador).toEqual([]);
+    expect(abertos).toEqual([]);
+  });
+
+  it("nenhum EXEMPLO do contrato traz texto com cara de CPF ou CNPJ", () => {
+    const cpfOuCnpj = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/;
+    const texto = JSON.stringify(parse(readFileSync(join(RAIZ, "docs/api/openapi.yaml"), "utf8")));
+    expect(cpfOuCnpj.test(texto)).toBe(false);
   });
 
   it("nenhum schema de RESPOSTA tem campo de valor, custo, documento ou endereço (dado mínimo)", () => {
@@ -290,6 +340,10 @@ describe("o simulador segue o contrato", () => {
     const repetida = await fetch(url, { ...init, headers: { ...h, "idempotency-key": k } });
     expect(await repetida.json()).toEqual(await primeira.json());
     expect(repetida.headers.get("idempotent-replayed")).toBe("true");
+    // Mesmo corpo com os campos em OUTRA ORDEM é o mesmo pedido (como no código real): replay, não 422.
+    const outraOrdem = await fetch(url, { ...init, headers: { ...h, "idempotency-key": k }, body: JSON.stringify(Object.fromEntries(Object.entries(exemplo).reverse())) });
+    expect(outraOrdem.status).toBe(200);
+    expect(outraOrdem.headers.get("idempotent-replayed")).toBe("true");
     const outro = await fetch(url, { ...init, headers: { ...h, "idempotency-key": k }, body: JSON.stringify({ ...exemplo, nome: "Outra Pessoa" }) });
     expect(outro.status).toBe(422);
     expect((await outro.json()).codigo).toBe("CHAVE_IDEMPOTENCIA_REUTILIZADA");

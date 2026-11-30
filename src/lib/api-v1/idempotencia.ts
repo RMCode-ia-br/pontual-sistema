@@ -10,10 +10,10 @@ const FORMATO_DA_CHAVE = /^[\x21-\x7E]{8,128}$/;
 
 export function lerChaveDeIdempotencia(cabecalho: string | null): string {
   if (cabecalho === null || cabecalho.trim() === "") {
-    throw new ErroApi("CHAVE_IDEMPOTENCIA_AUSENTE", "Envie o cabeçalho Idempotency-Key (de 8 a 128 caracteres).");
+    throw new ErroApi("CHAVE_IDEMPOTENCIA_INVALIDA", "Envie o cabeçalho Idempotency-Key (de 8 a 128 caracteres).");
   }
   if (!FORMATO_DA_CHAVE.test(cabecalho)) {
-    throw new ErroApi("CHAVE_IDEMPOTENCIA_AUSENTE", "Idempotency-Key precisa ter de 8 a 128 caracteres visíveis, sem espaços.");
+    throw new ErroApi("CHAVE_IDEMPOTENCIA_INVALIDA", "Idempotency-Key precisa ter de 8 a 128 caracteres visíveis, sem espaços.");
   }
   return cabecalho;
 }

@@ -5,7 +5,6 @@ import type { ZodType } from "zod";
 
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { atorDeChaveApi, type Ator } from "@/lib/ator";
-import { extrairIp } from "@/lib/auth/autenticar";
 import { prisma } from "@/lib/db";
 import { ehDeadlock } from "@/lib/db/deadlock";
 
@@ -15,6 +14,7 @@ import { LIMITE_DO_CORPO_BYTES, lerCorpoJson } from "./corpo";
 import { CODIGOS_DE_ERRO, ErroApi, corpoDeErro } from "./erros";
 import { escopoAbre, type Operacao } from "./escopos";
 import { executarIdempotente, lerChaveDeIdempotencia } from "./idempotencia";
+import { ipDaRequisicao } from "./ip";
 import { LIMITE_FALHAS_POR_IP, avaliarLimite, contarRequisicao, lerContagem } from "./limite";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -45,7 +45,11 @@ export type ContextoV1<C, Q> = {
   agora: Date;
 };
 
-export type RespostaV1 = { status?: number; corpo: unknown };
+/**
+ * Sucesso do manipulador: 200 ou 201 e um OBJETO JSON. Erro de regra NUNCA é devolvido: lança `ErroApi`, para a transação
+ * desfazer o que já escreveu (devolver um status de erro confirmaria a escrita sem guardar a Idempotency-Key).
+ */
+export type RespostaV1 = { status?: 200 | 201; corpo: Record<string, unknown> };
 export type ManipuladorV1<C, Q> = (contexto: ContextoV1<C, Q>) => Promise<RespostaV1>;
 
 type ExtraDaRota = { params?: Promise<Record<string, string>> };
@@ -56,9 +60,22 @@ function mensagemDeValidacao(erro: { issues: readonly { path: readonly PropertyK
   return `Dados inválidos. ${itens.join("; ")}`;
 }
 
-const CODIGOS_DE_BANCO_FORA_DO_AR = new Set(["P1001", "P1002", "P1008", "P1017", "P2024"]);
+/** P2024: fila do pool; P2028: transação interativa estourou o tempo (inclusive esperando o lock da idempotência). */
+const CODIGOS_DE_BANCO_FORA_DO_AR = new Set(["P1001", "P1002", "P1008", "P1017", "P2024", "P2028"]);
 
-function paraErroApi(erro: unknown): ErroApi {
+/**
+ * Confere a resposta do manipulador ANTES de a idempotência a guardar. Fora do contrato (status que não é 200/201, ou corpo que não é
+ * objeto) é defeito de programação: lança um erro comum, a transação desfaz tudo e o agente recebe 500 (nada fica gravado pela metade).
+ * O corpo passa por JSON.stringify/parse: o que se guarda é exatamente o que o agente recebe (Date vira ISO etc.).
+ */
+export function respostaGuardavel(r: RespostaV1): { status: 200 | 201; corpo: Record<string, unknown> } {
+  const status = r.status ?? 200;
+  if (status !== 200 && status !== 201) throw new Error("rotaV1: o manipulador só devolve 200 ou 201; erro de regra lança ErroApi");
+  if (r.corpo === null || typeof r.corpo !== "object" || Array.isArray(r.corpo)) throw new Error("rotaV1: o corpo da resposta precisa ser um objeto JSON");
+  return { status, corpo: JSON.parse(JSON.stringify(r.corpo)) as Record<string, unknown> };
+}
+
+export function paraErroApi(erro: unknown): ErroApi {
   if (erro instanceof ErroApi) return erro;
   if (ehDeadlock(erro)) return new ErroApi("INDISPONIVEL", "Sistema ocupado. Tente de novo em instantes.", { "Retry-After": "1" });
   if (erro instanceof Prisma.PrismaClientInitializationError) return new ErroApi("INDISPONIVEL", "Sistema indisponível. Tente de novo em instantes.", { "Retry-After": "5" });
@@ -91,19 +108,23 @@ export function rotaV1<C = undefined, Q = undefined>(opcoes: OpcoesRotaV1<C, Q>,
     };
 
     try {
-      const ip = extrairIp(requisicao.headers);
-      const alvoIp = `ip:${ip}`;
+      const ipOuNulo = ipDaRequisicao(requisicao.headers);
+      const ip = ipOuNulo ?? "desconhecido";
 
-      // IP que já estourou as tentativas sem chave válida neste minuto: recusa sem nem avaliar a chave (anti-adivinhação).
-      if ((await lerContagem(prisma, alvoIp, agora)) >= LIMITE_FALHAS_POR_IP) {
-        throw limiteExcedido(avaliarLimite(LIMITE_FALHAS_POR_IP + 1, LIMITE_FALHAS_POR_IP, agora).retryAfterSegundos);
-      }
-
+      // A chave é conferida PRIMEIRO: o IP (que fora da Vercel o cliente pode forjar) nunca barra uma chave válida. Só a tentativa
+      // com chave inválida conta no IP; passando de 20 por minuto, recebe 429 e deixa de gravar (sem inflar a tabela). Sem IP
+      // confiável, nada é contado (não existe balde comum "desconhecido" para um chamador ruim derrubar todo mundo).
       let chave: ChaveAutenticada;
       try {
         chave = await autenticarChave(prisma, requisicao.headers.get("authorization"), agora);
       } catch (erro) {
-        if (erro instanceof ErroApi && erro.codigo === "NAO_AUTENTICADO") await contarRequisicao(prisma, alvoIp, agora);
+        if (erro instanceof ErroApi && erro.codigo === "NAO_AUTENTICADO" && ipOuNulo) {
+          const alvoIp = `ip:${ipOuNulo}`;
+          if ((await lerContagem(prisma, alvoIp, agora)) >= LIMITE_FALHAS_POR_IP) {
+            throw limiteExcedido(avaliarLimite(LIMITE_FALHAS_POR_IP + 1, LIMITE_FALHAS_POR_IP, agora).retryAfterSegundos);
+          }
+          await contarRequisicao(prisma, alvoIp, agora);
+        }
         throw erro;
       }
       prefixo = chave.prefixo;
@@ -143,16 +164,13 @@ export function rotaV1<C = undefined, Q = undefined>(opcoes: OpcoesRotaV1<C, Q>,
           chave: chaveDeIdempotencia,
           resumo: resumoDoCorpo({ params, corpo: corpoBruto, consulta: Object.fromEntries(requisicao.nextUrl.searchParams) }),
           agora,
-          executar: async (tx) => {
-            const r = await manipulador(montar(tx));
-            return { status: r.status ?? 200, corpo: r.corpo };
-          },
+          executar: async (tx) => respostaGuardavel(await manipulador(montar(tx))),
         });
         return responder(feito.status, feito.corpo, feito.repetida ? { "Idempotent-Replayed": "true" } : {});
       }
 
-      const r = await manipulador(montar(prisma));
-      return responder(r.status ?? 200, r.corpo);
+      const r = respostaGuardavel(await manipulador(montar(prisma)));
+      return responder(r.status, r.corpo);
     } catch (erro) {
       const apiErro = paraErroApi(erro);
       // Erro inesperado: só o TIPO vai para o log (nunca mensagem nem stack, que podem trazer dado do cliente).

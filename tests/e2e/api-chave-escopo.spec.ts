@@ -73,6 +73,13 @@ test("a chave abre /api/v1 e só ela: ping responde e a revogação vale na hora
   expect(corpo).toMatchObject({ ok: true, escopo: "agente-atendimento", chave: { nome: NOME } });
   expect(ok.headers()["x-request-id"]).toBeTruthy();
 
+  // Caminho ou método que não existe em /api/v1: erro no formato do contrato (nunca o 404/405 em HTML do Next).
+  for (const [metodo, caminho] of [["GET", "/api/v1/inexistente"], ["POST", "/api/v1/ping"], ["DELETE", "/api/v1/clientes/x/y"]] as const) {
+    const r = await api.fetch(caminho, { method: metodo });
+    expect(r.status(), `${metodo} ${caminho}`).toBe(404);
+    expect(await r.json()).toMatchObject({ codigo: "NAO_ENCONTRADO", requisicaoId: r.headers()["x-request-id"] });
+  }
+
   const semChave = await request.newContext({ baseURL, extraHTTPHeaders: { "x-forwarded-for": ipFalso(121) } });
   const negada = await semChave.get("/api/v1/ping");
   expect(negada.status()).toBe(401);

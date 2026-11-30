@@ -150,16 +150,42 @@ describe("limite de requisições", () => {
     expect((await ping(pedido({ chave: b.chave }))).status).toBe(200);
   });
 
-  it("IP que erra a chave 20 vezes no minuto é bloqueado (até com chave certa) e a resposta é 429", async () => {
+  it("IP que erra a chave 20 vezes no minuto passa a receber 429 nas tentativas inválidas, mas a chave VÁLIDA nunca é barrada pelo IP", async () => {
     await evitarViradaDeMinuto(15);
     const { chave } = await novaChave("ip");
     const ip = novoIp();
     for (let i = 0; i < 20; i++) expect((await ping(pedido({ chave: "pnt_abcdefgh_" + "B".repeat(43), ip }))).status, `tentativa ${i + 1}`).toBe(401);
-    const bloqueada = await ping(pedido({ chave, ip }));
+    const bloqueada = await ping(pedido({ chave: "pnt_abcdefgh_" + "B".repeat(43), ip }));
     expect(bloqueada.status).toBe(429);
     expect(bloqueada.headers.get("retry-after")).not.toBeNull();
-    // Outro IP, mesma chave: normal.
-    expect((await ping(pedido({ chave, ip: novoIp() }))).status).toBe(200);
+    // Quem forjou o IP do agente não derruba o agente: chave certa, mesmo IP, continua 200 (o IP nunca barra chave válida).
+    expect((await ping(pedido({ chave, ip }))).status).toBe(200);
+    // E a rajada depois do limite deixa de gravar (a tabela não cresce por requisição inválida).
+    const antes = await prisma.limiteRequisicao.findFirst({ where: { alvo: `ip:${ip}` } });
+    for (let i = 0; i < 5; i++) await ping(pedido({ chave: "pnt_abcdefgh_" + "C".repeat(43), ip }));
+    const depois = await prisma.limiteRequisicao.findFirst({ where: { alvo: `ip:${ip}` } });
+    expect(depois?.total).toBe(antes?.total);
+  });
+
+  it("sem IP confiável nenhum cabeçalho: nada é contado (não existe balde comum 'desconhecido') e nunca vira 429", async () => {
+    const { chave } = await novaChave("sem ip");
+    const semIp = (chaveDoPedido?: string) => {
+      const h: Record<string, string> = {};
+      if (chaveDoPedido) h.authorization = `Bearer ${chaveDoPedido}`;
+      return new NextRequest("http://localhost/api/v1/teste", { method: "GET", headers: h });
+    };
+    for (let i = 0; i < 25; i++) expect((await ping(semIp("pnt_abcdefgh_" + "D".repeat(43)))).status, `tentativa ${i + 1}`).toBe(401);
+    expect(await prisma.limiteRequisicao.count({ where: { alvo: { in: ["ip:desconhecido", "ip:null"] } } })).toBe(0);
+    expect((await ping(semIp(chave))).status).toBe(200);
+  });
+
+  it("x-vercel-forwarded-for vale mais que x-forwarded-for (o que a plataforma garante vence o que o cliente manda)", async () => {
+    const { chave } = await novaChave("vercel");
+    const ipDaPlataforma = novoIp();
+    const r = await ping(pedido({ chave, ip: "203.0.113.99", extras: { "x-vercel-forwarded-for": ipDaPlataforma } }));
+    expect(r.status).toBe(200);
+    const linha = await prisma.chaveApi.findFirstOrThrow({ where: { nome: `${PREFIXO}vercel` } });
+    expect(linha.ultimoIp).toBe(ipDaPlataforma);
   });
 });
 
@@ -196,7 +222,7 @@ describe("idempotência", () => {
     for (const idempotencia of [undefined, "curta"]) {
       const r = await escrever(pedido({ chave, corpo: { nome: "x" }, idempotencia }));
       expect(r.status).toBe(400);
-      expect((await r.json()).codigo).toBe("CHAVE_IDEMPOTENCIA_AUSENTE");
+      expect((await r.json()).codigo).toBe("CHAVE_IDEMPOTENCIA_INVALIDA");
     }
     expect(execucoes).toBe(antes);
   });
@@ -263,6 +289,40 @@ describe("idempotência", () => {
     expect(JSON.stringify(corpo)).not.toContain("5522999999999");
     expect(await linhasDeTeste()).toBe(linhasAntes);
     expect(await prisma.requisicaoIdempotente.count({ where: { chave: k } })).toBe(0);
+  });
+
+  it("manipulador que devolve status de erro SEM lançar, ou corpo que não é objeto: 500 e a escrita é DESFEITA (nada fica gravado sem a chave)", async () => {
+    const { chave } = await novaChave("idem resposta ruim");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const escreverEDevolver = (devolve: () => unknown) =>
+      rotaV1({ operacao: "agendarVisita", idempotente: true, corpo: z.strictObject({ nome: z.string() }) }, async ({ db, ator }) => {
+        await registrarAuditoria(db, { usuario: null, ator, entidade: ENTIDADE_TESTE, entidadeId: randomUUID(), acao: "CRIAR" });
+        return devolve() as never;
+      });
+    const linhasAntes = await linhasDeTeste();
+    for (const [rotulo, devolve] of [
+      ["status 409 devolvido", () => ({ status: 409, corpo: { codigo: "HORARIO_INDISPONIVEL" } })],
+      ["corpo null", () => ({ corpo: null })],
+      ["corpo undefined", () => ({})],
+      ["corpo lista", () => ({ corpo: [1] })],
+    ] as const) {
+      const k = `k-${randomUUID()}`;
+      const r = await escreverEDevolver(devolve)(pedido({ chave, corpo: { nome: "x" }, idempotencia: k }));
+      expect(r.status, rotulo).toBe(500);
+      expect(await prisma.requisicaoIdempotente.count({ where: { chave: k } }), `${rotulo}: não guardou`).toBe(0);
+    }
+    expect(await linhasDeTeste(), "a escrita foi desfeita").toBe(linhasAntes);
+  });
+
+  it("a resposta guardada é exatamente a que o agente recebeu (Date vira texto ISO, sem diferença na repetição)", async () => {
+    const { chave } = await novaChave("idem date");
+    const quando = new Date("2026-12-02T12:00:00.000Z");
+    const comData = rotaV1({ operacao: "agendarVisita", idempotente: true, corpo: z.strictObject({ nome: z.string() }) }, async () => ({ corpo: { inicio: quando, nada: undefined } }));
+    const k = `k-${randomUUID()}`;
+    const a = await comData(pedido({ chave, corpo: { nome: "x" }, idempotencia: k }));
+    const b = await comData(pedido({ chave, corpo: { nome: "x" }, idempotencia: k }));
+    expect(await a.json()).toEqual({ inicio: "2026-12-02T12:00:00.000Z" });
+    expect(await b.json()).toEqual({ inicio: "2026-12-02T12:00:00.000Z" });
   });
 
   it("resposta guardada vencida vale como pedido novo", async () => {

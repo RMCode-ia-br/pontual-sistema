@@ -159,8 +159,14 @@ describe("Route Handlers exigem sessão ou são públicos por desenho", () => {
     it(`${nome}: ${ehV1 ? "autenticada por chave de API (rotaV1)" : ROTAS_PUBLICAS[nome] ? "pública por desenho (" + ROTAS_PUBLICAS[nome] + ")" : "exige sessão"}`, () => {
       const texto = fs.readFileSync(rota, "utf8");
       if (ehV1) {
-        expect(texto, `${nome} precisa usar rotaV1 (chave de API, escopo, limite, idempotência)`).toContain("rotaV1(");
-        expect(texto, `${nome} precisa declarar a operação do escopo`).toContain("operacao:");
+        // TODO método HTTP exportado é rotaV1(...) (com a operação do escopo) ou naoEncontrada (404 no formato do contrato):
+        // um POST cru ao lado de um GET com rotaV1, ou a palavra num comentário, não passa.
+        const semComentarios = texto.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+        const exportados = [...semComentarios.matchAll(/export\s+(?:const|async function|function)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b([^;]*)/g)];
+        expect(exportados.length, `${nome} precisa exportar ao menos um método`).toBeGreaterThan(0);
+        for (const m of exportados) {
+          expect(m[2], `${nome} ${m[1]} precisa ser rotaV1(...) ou naoEncontrada`).toMatch(/^\s*=\s*(rotaV1\b[\s\S]*\boperacao:|naoEncontrada\s*$)/);
+        }
         expect(texto, `${nome} não pode aceitar sessão: a identidade da API é a chave`).not.toMatch(/exigirSessao\(|sessaoParaApi\(|obterUsuarioAtual\(/);
         return;
       }

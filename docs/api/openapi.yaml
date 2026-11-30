@@ -16,7 +16,7 @@ info:
     - **Corpo JSON de até 64 KB.** Campo desconhecido é recusado (422). Arquivos nunca vão no corpo: sobem direto ao Storage
       (ver `iniciarEnvioAnexo`).
     - **Limite de requisições:** 60 por minuto por chave (ajustável por chave). Acima disso, 429 com `Retry-After` (segundos).
-      O IP que erra a chave 20 vezes em um minuto também recebe 429.
+      O IP que erra a chave 20 vezes em um minuto passa a receber 429 nas tentativas inválidas (uma chave válida nunca é barrada pelo IP). A janela é fixa, de 1 minuto: na virada pode passar de uma rajada de até o dobro.
     - **Fuso:** America/Sao_Paulo. Datas e horas em ISO 8601 com deslocamento (`-03:00`). Sábado e domingo não têm visita.
     - **Dado mínimo:** nenhuma resposta traz valor, custo, margem, CPF, CNPJ nem endereço completo de cliente existente.
     - **Cada resposta** traz o cabeçalho `X-Request-Id`; os erros trazem o mesmo valor em `requisicaoId`. Informe-o ao suporte.
@@ -41,11 +41,11 @@ info:
     | HTTP | `codigo` | Quando |
     |---|---|---|
     | 400 | `CORPO_INVALIDO` | Corpo ausente, JSON mal formado ou UTF-8 inválido. |
-    | 400 | `CHAVE_IDEMPOTENCIA_AUSENTE` | Falta `Idempotency-Key` ou ela não tem de 8 a 128 caracteres. |
+    | 400 | `CHAVE_IDEMPOTENCIA_INVALIDA` | Falta `Idempotency-Key` ou ela não tem de 8 a 128 caracteres. |
     | 401 | `NAO_AUTENTICADO` | Chave ausente, inválida, expirada ou desligada (a mesma resposta para todas). |
     | 403 | `SEM_ESCOPO` | A chave não abre esta operação. |
     | 403 | `VISITA_DE_OUTRA_ORIGEM` | A visita não foi criada pelo agente. |
-    | 404 | `NAO_ENCONTRADO` | Projeto, visita ou envio inexistente. |
+    | 404 | `NAO_ENCONTRADO` | Projeto, visita ou envio inexistente; ou caminho/método que não existe em `/api/v1` (a resposta é a mesma, sem chave). |
     | 409 | `HORARIO_INDISPONIVEL` | O horário foi ocupado por outra visita. |
     | 409 | `VISITA_ENCERRADA` | A visita já foi realizada ou cancelada. |
     | 413 | `CORPO_GRANDE` | Corpo acima de 64 KB. |
@@ -563,7 +563,7 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErroApi' }
-          example: { codigo: CHAVE_IDEMPOTENCIA_AUSENTE, mensagem: 'Envie o cabeçalho Idempotency-Key (de 8 a 128 caracteres).', requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
+          example: { codigo: CHAVE_IDEMPOTENCIA_INVALIDA, mensagem: 'Envie o cabeçalho Idempotency-Key (de 8 a 128 caracteres).', requisicaoId: 0b8f2f3e-6c1d-4a39-9d57-7f1e2a4c9b10 }
     Erro401:
       description: Chave ausente, inválida, expirada ou desligada.
       headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
@@ -636,7 +636,7 @@ components:
       type: string
       enum:
         - CORPO_INVALIDO
-        - CHAVE_IDEMPOTENCIA_AUSENTE
+        - CHAVE_IDEMPOTENCIA_INVALIDA
         - NAO_AUTENTICADO
         - SEM_ESCOPO
         - VISITA_DE_OUTRA_ORIGEM
@@ -656,6 +656,7 @@ components:
         - INDISPONIVEL
     ErroApi:
       type: object
+      additionalProperties: false
       required: [codigo, mensagem, requisicaoId]
       properties:
         codigo: { $ref: '#/components/schemas/CodigoDeErro' }
@@ -663,11 +664,13 @@ components:
         requisicaoId: { type: string }
     Conexao:
       type: object
+      additionalProperties: false
       required: [ok, chave, escopo, horaDoServidor]
       properties:
         ok: { type: boolean }
         chave:
           type: object
+          additionalProperties: false
           required: [nome, prefixo]
           properties:
             nome: { type: string }
@@ -682,6 +685,7 @@ components:
       enum: [LEAD, VISITA_AGENDADA, PROPOSTA_ENVIADA, EM_ANDAMENTO, INSTALADO, GARANTIA, CONCLUIDO, CANCELADO, OBRA_CANCELADA]
     ProjetoResumo:
       type: object
+      additionalProperties: false
       required: [id, titulo, status]
       properties:
         id: { type: string }
@@ -689,6 +693,7 @@ components:
         status: { $ref: '#/components/schemas/StatusProjeto' }
     ClienteEncontrado:
       type: object
+      additionalProperties: false
       required: [id, nome, projetos]
       properties:
         id: { type: string }
@@ -696,6 +701,7 @@ components:
         projetos: { type: array, items: { $ref: '#/components/schemas/ProjetoResumo' } }
     ClientesEncontrados:
       type: object
+      additionalProperties: false
       required: [clientes]
       properties:
         clientes: { type: array, items: { $ref: '#/components/schemas/ClienteEncontrado' } }
@@ -751,6 +757,7 @@ components:
         origem: { type: string, enum: [AGENTE_WHATSAPP] }
     LeadRegistrado:
       type: object
+      additionalProperties: false
       required: [clienteId, projetoId, url]
       properties:
         clienteId: { type: string }
@@ -758,12 +765,14 @@ components:
         url: { type: string, description: Link do projeto no Pontual. }
     Janela:
       type: object
+      additionalProperties: false
       required: [inicio, fim]
       properties:
         inicio: { type: string, format: date-time }
         fim: { type: string, format: date-time }
     JanelasLivres:
       type: object
+      additionalProperties: false
       required: [janelas]
       properties:
         janelas: { type: array, items: { $ref: '#/components/schemas/Janela' } }
@@ -783,6 +792,7 @@ components:
       enum: [AGENDADA, CONFIRMADA, CANCELADA, REALIZADA]
     Visita:
       type: object
+      additionalProperties: false
       required: [id, projetoId, inicio, fim, status, origem]
       properties:
         id: { type: string }
@@ -795,6 +805,7 @@ components:
         origem: { type: string, enum: [AGENTE_WHATSAPP, MANUAL] }
     VisitasDoDia:
       type: object
+      additionalProperties: false
       required: [visitas]
       properties:
         visitas: { type: array, items: { $ref: '#/components/schemas/Visita' } }
@@ -816,6 +827,7 @@ components:
         tamanhoBytes: { type: integer, minimum: 1, maximum: 10485760 }
     EnvioAutorizado:
       type: object
+      additionalProperties: false
       required: [envioId, url, metodo, cabecalhos, expiraEm]
       properties:
         envioId: { type: string }
@@ -831,6 +843,7 @@ components:
         envioId: { type: string, minLength: 1, maxLength: 64 }
     AnexoRegistrado:
       type: object
+      additionalProperties: false
       required: [anexoId]
       properties:
         anexoId: { type: string }
@@ -843,6 +856,7 @@ components:
         texto: { type: string, minLength: 1, maxLength: 4000 }
     RegistroCriado:
       type: object
+      additionalProperties: false
       required: [registroId]
       properties:
         registroId: { type: string }

@@ -10,7 +10,7 @@
  * {codigo, mensagem, requisicaoId}. `X-Simular-Erro: <status>` força o erro correspondente (400, 401, 403, 404, 409, 413,
  * 422, 429, 500, 503). O envio de anexo em dois passos aponta a URL de envio para o próprio simulador (PUT /storage/<id>).
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
@@ -19,6 +19,8 @@ import { pathToFileURL } from "node:url";
 import Ajv, { type ValidateFunction } from "ajv";
 import addFormats from "ajv-formats";
 import { parse } from "yaml";
+
+import { resumoDoCorpo } from "../src/lib/api-v1/canonico";
 
 export const CHAVE_DE_TESTE = `pnt_simtest2_${"S".repeat(43)}`;
 export const PREFIXO_DA_API = "/api/v1";
@@ -172,7 +174,8 @@ export function criarSimulador(doc: Doc = lerContrato()): Server {
       return responder(res, 422, { codigo: "DADOS_INVALIDOS", mensagem: `Dados inválidos. ${itens.join("; ")}`, requisicaoId }, requisicaoId);
     }
 
-    const resumo = createHash("sha256").update(JSON.stringify({ params, corpo })).digest("hex");
+    // Mesmo resumo canônico do código real: a ordem dos campos do corpo não muda o resultado.
+    const resumo = resumoDoCorpo({ params, corpo, consulta: Object.fromEntries(url.searchParams) });
     const idem = `${rota.operacao.operationId}|${chaveIdem}`;
     const anterior = guardadas.get(idem);
     if (anterior) {

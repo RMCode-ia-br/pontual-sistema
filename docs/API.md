@@ -22,7 +22,7 @@ Uma API REST (`/api/v1`) para o agente de atendimento (Tequinho) gravar no Pontu
 | Repetição | mesma chave e mesmo corpo → **mesma resposta** (`Idempotent-Replayed: true`); corpo diferente → 422 `CHAVE_IDEMPOTENCIA_REUTILIZADA`; só respostas 2xx ficam guardadas (48 h) |
 | Pedido novo | chave nova. Até 3 pedidos por conversa = 3 chaves = 3 projetos (nada sobrescreve o anterior) |
 | Corpo | JSON de até 64 KB; campo desconhecido = 422; arquivo nunca vai no corpo |
-| Limite | 60 requisições por minuto por chave; 429 com `Retry-After`. O IP que erra a chave 20 vezes no minuto também recebe 429 |
+| Limite | 60 requisições por minuto por chave, em janela fixa de 1 minuto (na virada pode passar de uma rajada de até o dobro); 429 com `Retry-After`. O IP que erra a chave 20 vezes no minuto passa a receber 429 nas tentativas inválidas, mas uma chave válida nunca é barrada pelo IP |
 | Fuso | America/Sao_Paulo; datas e horas em ISO 8601 com `-03:00` |
 | Identificador | todo retorno traz `X-Request-Id`; os erros trazem o mesmo valor em `requisicaoId` |
 | Dado mínimo | nenhuma resposta traz valor, custo, margem, CPF, CNPJ nem endereço completo de cliente existente |
