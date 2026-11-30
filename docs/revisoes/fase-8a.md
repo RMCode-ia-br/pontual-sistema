@@ -96,4 +96,6 @@ Aceitos e documentados (sem mudança): leitura e incremento do contador de IP n�
 
 ### Estado atual
 
-Código da 8-A1 pronto, revisado e enviado até `b204532`. A suíte completa (unitários, integração e E2E), autorizada pelo Régis para a noite com as travas combinadas, ainda NÃO começou. Este campo é atualizado quando ela começar, terminar ou parar.
+Suíte completa da 8-A1 INICIADA em 29/11/2026 às 23:25, sobre o commit `0068d04` (CI e Vercel verdes; banco conectado antes de começar), autorizada pelo Régis com as travas combinadas (começar antes das 03:30; falha = classificar e parar, sem corrigir; limite da sessão = registrar aqui o ponto exato). Ordem: unitários, integração, E2E. Andamento:
+
+- Unitários: rodando.
