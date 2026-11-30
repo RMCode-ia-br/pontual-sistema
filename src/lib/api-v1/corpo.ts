@@ -28,11 +28,24 @@ export async function lerCorpoJson(requisicao: Request, limiteBytes = LIMITE_DO_
   }
   if (total === 0) throw new ErroApi("CORPO_INVALIDO", "Envie o corpo da requisição em JSON.");
 
+  let valor: unknown;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(partes)));
+    valor = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(partes)));
   } catch {
     throw new ErroApi("CORPO_INVALIDO", "O corpo não é um JSON válido em UTF-8.");
   }
+  // O Postgres recusa o caractere NUL em texto: sem esta conferência o erro viraria 500 (que não fica guardado na idempotência) e o
+  // agente repetiria para sempre. É dado inválido: 422.
+  if (temCaractereNul(valor)) throw new ErroApi("DADOS_INVALIDOS", "O corpo tem o caractere NUL (\\u0000), que não é aceito em texto.");
+  return valor;
+}
+
+/** Procura NUL em qualquer texto (valor ou chave) do JSON. */
+export function temCaractereNul(valor: unknown): boolean {
+  if (typeof valor === "string") return valor.includes("\u0000");
+  if (Array.isArray(valor)) return valor.some(temCaractereNul);
+  if (valor && typeof valor === "object") return Object.entries(valor).some(([chave, v]) => chave.includes("\u0000") || temCaractereNul(v));
+  return false;
 }
 
 function corpoGrande(limiteBytes: number): ErroApi {

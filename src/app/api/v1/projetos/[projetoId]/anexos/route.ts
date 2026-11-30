@@ -4,6 +4,8 @@ import { confirmacaoAnexoSchema } from "@/modules/agente/schemas";
 import { confirmarEnvio } from "@/modules/agente/servico-anexos";
 
 export const dynamic = "force-dynamic";
+// A confirmação baixa, processa (sharp) e regrava a foto: dá folga à função em vez de depender do limite padrão da Vercel.
+export const maxDuration = 60;
 
 /**
  * `anexarArquivo`, passo 2: confirma o arquivo que o agente subiu ao Storage e o anexa ao projeto. Confere o tamanho e o TIPO REAL pela

@@ -2,7 +2,7 @@ import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 
 import { ErroNegocio } from "@/lib/acoes";
-import { EXTENSAO_DO_MIME, LIMITE_DE_ANEXOS_DO_AGENTE, MIMES_DO_AGENTE, PRAZO_DO_ENVIO_MINUTOS, prazoDoEnvio, vagasNaCota } from "@/lib/dominio/anexos-agente";
+import { EXTENSAO_DO_MIME, LIMITE_DE_ANEXOS_DO_AGENTE, MIMES_DO_AGENTE, PRAZO_DO_ENVIO_MINUTOS, nomeFinalDoAnexo, prazoDoEnvio, vagasNaCota } from "@/lib/dominio/anexos-agente";
 import { processarFotoDoAgente } from "@/lib/imagem/foto-agente";
 import { MIME_DO_TIPO_REAL, tipoRealDoArquivo } from "@/lib/storage/tipo-real";
 
@@ -136,5 +136,47 @@ describe("processarFotoDoAgente", () => {
       .toBuffer();
     expect((await sharp(animado, { animated: true }).metadata()).pages).toBe(3);
     await expect(processarFotoDoAgente(animado, "webp")).rejects.toBeInstanceOf(ErroNegocio);
+  });
+});
+
+describe("nomeFinalDoAnexo (nome guardado do anexo do agente)", () => {
+  it("a extensão é a do tipo REAL, nunca a declarada", () => {
+    expect(nomeFinalDoAnexo("planta.html", "pdf")).toBe("planta.pdf");
+    expect(nomeFinalDoAnexo("virus.exe", "pdf")).toBe("virus.pdf");
+    expect(nomeFinalDoAnexo("sem-extensao", "jpg")).toBe("sem-extensao.jpg");
+    expect(nomeFinalDoAnexo("foto.final.png", "jpg")).toBe("foto.final.jpg");
+  });
+  it("sem caminho, sem controle, sem direção (RLO) e sem invisíveis", () => {
+    expect(nomeFinalDoAnexo("../../etc/passwd", "pdf")).toBe("passwd.pdf");
+    expect(nomeFinalDoAnexo("C:\\pasta\\a.pdf", "pdf")).toBe("a.pdf");
+    expect(nomeFinalDoAnexo("a\u0000b\u007fc\u0085d.pdf", "pdf")).toBe("abcd.pdf");
+    expect(nomeFinalDoAnexo("fatura\u202Efdp.exe", "pdf")).toBe("faturafdp.pdf");
+    expect(nomeFinalDoAnexo("\u200b\u200e.pdf", "pdf")).toBe("arquivo.pdf");
+    expect(nomeFinalDoAnexo("", "pdf")).toBe("arquivo.pdf");
+  });
+  it("nome enorme é cortado sem partir um par de substitutos", () => {
+    const nome = nomeFinalDoAnexo("😀".repeat(300) + ".pdf", "pdf");
+    expect(Array.from(nome.replace(/\.pdf$/, ""))).toHaveLength(100);
+    expect(nome).not.toContain("\ufffd");
+    expect(Array.from(nome.replace(/\.pdf$/, "")).every((c) => c === "😀")).toBe(true);
+  });
+});
+
+describe("imagem acima do limite de pixels", () => {
+  it("é recusada com mensagem clara (megapixels), não como 'danificada'", async () => {
+    const enorme = await sharp({ create: { width: 7000, height: 7000, channels: 3, background: "#fff" } }).png().toBuffer(); // 49 MP
+    const erro = await processarFotoDoAgente(enorme, "png").catch((e) => e);
+    expect(erro).toBeInstanceOf(ErroNegocio);
+    expect((erro as Error).message).toMatch(/megapixels/);
+  });
+});
+
+describe("temCaractereNul (corpo da API)", () => {
+  it("acha NUL em valor, chave, lista e objeto aninhado; texto comum passa", async () => {
+    const { temCaractereNul } = await import("@/lib/api-v1/corpo");
+    expect(temCaractereNul({ texto: "a\u0000b" })).toBe(true);
+    expect(temCaractereNul({ a: { b: ["ok", "x\u0000"] } })).toBe(true);
+    expect(temCaractereNul({ ["k\u0000"]: 1 })).toBe(true);
+    expect(temCaractereNul({ texto: "normal \\u0000 escapado como texto literal", n: 1, b: true, z: null })).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import type { Prisma } from "@/generated/prisma/client";
+import { ErroNegocio } from "@/lib/acoes";
 import { ErroApi } from "@/lib/api-v1/erros";
 import { chaveApiIdDoAtor, type Ator } from "@/lib/ator";
 import { registrarAuditoria } from "@/lib/auditoria";
@@ -10,6 +11,8 @@ import {
   CATEGORIA_ANEXO_DO_AGENTE,
   EXTENSAO_DO_MIME,
   TAMANHO_MAXIMO_DO_ANEXO_BYTES,
+  type MimeDoAgente,
+  nomeFinalDoAnexo,
   prazoDoEnvio,
   vagasNaCota,
 } from "@/lib/dominio/anexos-agente";
@@ -112,18 +115,26 @@ export async function confirmarEnvio(tx: Tx, ator: Ator, projetoId: string, envi
     return recusar(envio.caminho, "TIPO_NAO_ACEITO", "O conteúdo do arquivo não é do tipo declarado.");
   }
 
-  // PDF e DWG: o objeto enviado É o anexo (sem interpretar). Foto: reduz, tira os metadados e grava um objeto novo.
+  // PDF e DWG: o objeto enviado É o anexo (sem interpretar) e fica com o Content-Type que o PUT trouxe; se divergir do declarado, o
+  // Storage serviria o arquivo com o tipo errado. Foto é regravada, então o tipo do PUT não importa.
+  const ehFoto = real === "JPEG" || real === "PNG" || real === "WEBP";
+  if (!ehFoto && info.mime.split(";")[0]!.trim().toLowerCase() !== envio.mimeDeclarado) {
+    return recusar(envio.caminho, "DADOS_INVALIDOS", "O Content-Type do PUT não é o declarado no pedido de envio. Envie o arquivo com o mesmo tipo.");
+  }
+
+  // Foto: reduz, tira os metadados e grava um objeto novo.
   let caminhoFinal = envio.caminho;
   let tamanhoFinal = info.tamanhoBytes;
   let extras: { sha256?: string; larguraPx?: number; alturaPx?: number } = {};
   let objetoNovo = false;
-  if (real === "JPEG" || real === "PNG" || real === "WEBP") {
+  if (ehFoto) {
     const formato: FormatoDeFoto = real === "JPEG" ? "jpeg" : real === "PNG" ? "png" : "webp";
     let foto;
     try {
       foto = await processarFotoDoAgente(await baixarObjeto(envio.caminho), formato);
-    } catch {
-      return recusar(envio.caminho, "TIPO_NAO_ACEITO", "Não consegui ler a imagem: o arquivo parece incompleto ou danificado.");
+    } catch (erro) {
+      // A mensagem de `processarFotoDoAgente` já é para o agente (imagem grande demais, animada, danificada...).
+      return recusar(envio.caminho, "TIPO_NAO_ACEITO", erro instanceof ErroNegocio ? erro.message : "Não consegui ler a imagem: o arquivo parece incompleto ou danificado.");
     }
     caminhoFinal = `Projeto/${projetoId}/${randomUUID()}.${foto.extensao}`;
     await gravarObjeto(caminhoFinal, foto.bytes, foto.mime);
@@ -138,7 +149,7 @@ export async function confirmarEnvio(tx: Tx, ator: Ator, projetoId: string, envi
         entidadeTipo: "Projeto",
         entidadeId: projetoId,
         categoria: CATEGORIA_ANEXO_DO_AGENTE,
-        nome: envio.nomeArquivo,
+        nome: nomeFinalDoAnexo(envio.nomeArquivo, EXTENSAO_DO_MIME[mimeReal as MimeDoAgente]),
         caminho: caminhoFinal,
         mime: mimeReal,
         tamanhoBytes: tamanhoFinal,

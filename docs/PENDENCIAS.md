@@ -408,3 +408,10 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 - [ ] **Cota consumida de fora da API:** a ação manual de anexos aceita categoria livre; quem digitar `agente-whatsapp` ocupa vagas do agente.
 - [ ] **`Projeto.resumoAtendimento` é substituído a cada resumo** (o histórico fica na linha do tempo). Confirmar com o Marcelo se é isso mesmo que ele quer.
 - [ ] **DWG:** a conferência cobre o cabeçalho das versões comuns; um arquivo que só imita o cabeçalho passa. Não há interpretação do conteúdo (fica como chegou).
+
+## Feriados: horizonte do calendário (8-A3, pedido do Régis)
+- [ ] **Hoje os feriados cobrem 2026 a 2030.** Antes de 2030, rodar o seed de feriados de novo (ou cadastrar na tela) para estender o horizonte. A tela Feriados já avisa quando o ano atual ou o próximo ficar sem calendário.
+- [ ] **Comportamento hoje, ano sem feriados:** as contas de dias úteis (prazo da obra, compras) tratam todo dia de semana como útil, sem erro e sem aviso na própria conta (só a tela de Feriados avisa agora). **Na 8-A4 a agenda de visitas do agente tem de devolver lista vazia no ano sem calendário** (decisão 205; teste obrigatório). A agenda manual da equipe não muda.
+- [ ] **Envio recusado conta na cota por até 15 minutos:** a recusa lança erro (a transação desfaz), então não dá para marcar o envio como encerrado na hora; ele deixa de contar quando o prazo vence. Baixo impacto (30 vagas).
+- [ ] **I/O de rede dentro da transação da confirmação** (download, sharp, gravação) segura uma conexão por alguns segundos; com limite de 60 req/min por chave não esgota o pool hoje. Se a API crescer, ler e processar antes da transação.
+- [ ] **Nome com acento ou `%` pode sair com codificação dupla no download** (`criarUrlDeDownload`; fora do escopo da 8-A3, vale para todos os anexos do app).

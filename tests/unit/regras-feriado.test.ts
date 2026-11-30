@@ -109,3 +109,14 @@ describe("expandirRegras", () => {
     expect(expandirRegras(defs, 2030, 2029)).toEqual([]);
   });
 });
+
+describe("anosSemCalendario (horizonte dos feriados)", () => {
+  it("lista o ano atual e o próximo que não têm feriado cadastrado", async () => {
+    const { anosSemCalendario } = await import("@/lib/dominio/dias-uteis");
+    expect(anosSemCalendario([2026, 2027, 2028], 2026)).toEqual([]);
+    expect(anosSemCalendario([2026], 2026)).toEqual([2027]);
+    expect(anosSemCalendario([2027], 2026)).toEqual([2026]);
+    expect(anosSemCalendario([], 2026)).toEqual([2026, 2027]);
+    expect(anosSemCalendario([2026], 2027)).toEqual([2027, 2028]);
+  });
+});

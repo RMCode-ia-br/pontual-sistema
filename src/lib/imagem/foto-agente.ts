@@ -64,6 +64,9 @@ export async function processarFotoDoAgente(original: Uint8Array, esperado: Form
     };
   } catch (erro) {
     if (erro instanceof ErroNegocio) throw erro;
+    if (/pixel limit/i.test(erro instanceof Error ? erro.message : "")) {
+      throw new ErroNegocio("Imagem grande demais (máximo de 40 megapixels). Reduza a foto ou encaminhe à equipe.");
+    }
     throw new ErroNegocio("Não consegui ler a imagem: o arquivo parece incompleto ou danificado.");
   }
 }

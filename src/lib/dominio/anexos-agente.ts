@@ -23,6 +23,27 @@ export const EXTENSAO_DO_MIME: Readonly<Record<MimeDoAgente, string>> = {
   "image/vnd.dwg": "dwg",
 };
 
+/** Controles, DEL e C1, invisíveis e marcas de direção (RLO) e os caracteres que não valem em nome de arquivo. Montada por código (U+XXXX) para o fonte não esconder caractere invisível. */
+const FAIXAS_PROIBIDAS: ReadonlyArray<readonly [number, number]> = [
+  [0x0000, 0x001f], [0x007f, 0x009f], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2069], [0xfeff, 0xfeff],
+];
+const CARACTERES_PROIBIDOS_NO_NOME = new RegExp(
+  `[${FAIXAS_PROIBIDAS.map(([a, b]) => `${String.fromCharCode(a)}-${String.fromCharCode(b)}`).join("")}<>:\"|?*]`,
+  "g",
+);
+/**
+ * Nome com que o anexo fica guardado: a extensão passa a ser a do TIPO REAL do arquivo (o que o agente declarou no nome não vale: um PDF
+ * chamado "x.html" ou "x.exe" seria baixado com essa extensão) e saem controles, DEL e C1, marcas de direção (RLO engana a extensão na
+ * tela) e invisíveis. Nunca cortado no meio de um par de substitutos.
+ */
+export function nomeFinalDoAnexo(nomeDeclarado: string, extensaoReal: string): string {
+  const semCaminho = nomeDeclarado.split(/[\\/]/).pop() ?? "";
+  const limpo = Array.from(semCaminho.replace(CARACTERES_PROIBIDOS_NO_NOME, "").trim());
+  const ponto = limpo.lastIndexOf(".");
+  const base = (ponto >= 0 ? limpo.slice(0, ponto) : limpo).join("").trim() || "arquivo";
+  return `${Array.from(base).slice(0, 100).join("")}.${extensaoReal}`;
+}
+
 /** Quantos envios ainda cabem no projeto. Nunca negativo. */
 export function vagasNaCota(anexosVivos: number, enviosPendentes: number, limite = LIMITE_DE_ANEXOS_DO_AGENTE): number {
   return Math.max(0, limite - anexosVivos - enviosPendentes);

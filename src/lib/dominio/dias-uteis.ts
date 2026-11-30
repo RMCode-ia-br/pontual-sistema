@@ -82,6 +82,17 @@ export function diasEntreDoTipo(a: string, b: string, tipo: TipoDiasDoPrazo, fer
 }
 
 /**
+ * Anos do horizonte (o atual e os `adiante` seguintes) que NÃO têm nenhum feriado do tipo FERIADO cadastrado. Quem oferece horário
+ * (visita do agente) trata o ano sem calendário como "sem horário" (lista vazia) e a tela de Feriados avisa que falta.
+ */
+export function anosSemCalendario(anosComFeriado: readonly number[], anoAtual: number, adiante = 1): number[] {
+  const cobertos = new Set(anosComFeriado);
+  const faltam: number[] = [];
+  for (let ano = anoAtual; ano <= anoAtual + adiante; ano++) if (!cobertos.has(ano)) faltam.push(ano);
+  return faltam;
+}
+
+/**
  * Horizonte dos feriados: devolve o ANO da data se não há nenhum feriado cadastrado nele (a conta de dias
  * úteis ficaria errada em silêncio); `null` se o ano está coberto. A interface avisa o gestor.
  */

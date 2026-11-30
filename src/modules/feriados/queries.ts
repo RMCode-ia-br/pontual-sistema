@@ -29,6 +29,13 @@ export async function listarFeriados(ano: number): Promise<FeriadoLista[]> {
   });
 }
 
+/** Anos com ao menos um feriado do tipo FERIADO ativo (ponto facultativo e férias não formam calendário). */
+export async function anosComCalendarioDeFeriados(): Promise<number[]> {
+  const linhas = await prisma.$queryRaw<{ ano: number }[]>`
+    SELECT DISTINCT EXTRACT(YEAR FROM "data")::int AS ano FROM "Feriado" WHERE "deletadoEm" IS NULL AND "ativo" = true AND "tipo" = 'FERIADO' ORDER BY ano`;
+  return linhas.map((l) => l.ano);
+}
+
 export async function anosComFeriados(): Promise<number[]> {
   const linhas = await prisma.$queryRaw<{ ano: number }[]>`
     SELECT DISTINCT EXTRACT(YEAR FROM "data")::int AS ano FROM "Feriado" WHERE "deletadoEm" IS NULL ORDER BY ano`;

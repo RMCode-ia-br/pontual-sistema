@@ -487,3 +487,65 @@ describe("POST /projetos/{id}/timeline", () => {
     vi.restoreAllMocks();
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+describe("revisão com pistas (8-A3)", () => {
+  it("o envio de uma chave não é confirmado por OUTRA chave (404), nem de outro projeto", async () => {
+    const outra = await prisma.$transaction((tx) => emitirChaveApi(tx, dono, { nome: `${PREFIXO_CHAVE}outra`, limitePorMinuto: 600 }, null));
+    const envio = await enviar(projetoA, "da-primeira.pdf", "application/pdf", pdf());
+    const req = new NextRequest(`http://localhost/api/v1/projetos/${projetoA}/anexos`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${outra.chave}`, "x-forwarded-for": IP, "idempotency-key": `anx-${randomUUID()}`, "content-type": "application/json" },
+      body: JSON.stringify({ envioId: envio.envioId }),
+    });
+    const r = await (anexar as Handler)(req, { params: Promise.resolve({ projetoId: projetoA }) });
+    expect([r.status, (await r.json()).codigo]).toEqual([404, "NAO_ENCONTRADO"]);
+    // e a dona do envio ainda confirma normalmente (o objeto não foi tocado)
+    expect((await confirmar(projetoA, envio.envioId)).status).toBe(200);
+  });
+
+  it("a URL de envio é de uso único: um segundo PUT no mesmo caminho é recusado (antes e depois da confirmação)", async () => {
+    const envio = await enviar(projetoA, "uma-vez.pdf", "application/pdf", pdf());
+    const antes = await subir(envio, Buffer.concat([pdf(), Buffer.from("trocado")]));
+    expect(antes.status, "segundo PUT antes da confirmação").toBeGreaterThanOrEqual(400);
+    expect((await confirmar(projetoA, envio.envioId)).status).toBe(200);
+    const depois = await subir(envio, Buffer.from("conteúdo qualquer que não é PDF"));
+    expect(depois.status, "segundo PUT depois da confirmação").toBeGreaterThanOrEqual(400);
+    const anexo = await prisma.anexo.findFirstOrThrow({ where: { caminho: await caminhoDoEnvio(envio.envioId) } });
+    expect(Buffer.from(await baixarObjeto(anexo.caminho)).equals(pdf())).toBe(true);
+  });
+
+  it("PDF enviado com Content-Type diferente do declarado é recusado e apagado", async () => {
+    const envio = await pedirEnvio(projetoA, "tipo.pdf", "application/pdf", pdf().length);
+    const put = await fetch(envio.url, { method: "PUT", headers: { ...envio.cabecalhos, "content-type": "text/plain" }, body: pdf() as BodyInit });
+    expect(put.status).toBeLessThan(300);
+    const r = await confirmar(projetoA, envio.envioId);
+    const corpo = await r.json();
+    expect([r.status, corpo.codigo], JSON.stringify(corpo)).toEqual([422, "DADOS_INVALIDOS"]);
+    expect(await infoDoObjeto(await caminhoDoEnvio(envio.envioId))).toBeNull();
+  });
+
+  it("o nome guardado tem a extensão do tipo real, sem caminho nem caracteres de direção", async () => {
+    const envio = await enviar(projetoA, "..\\..\\relatorio‮fdp.html", "application/pdf", pdf());
+    const corpo = await (await confirmar(projetoA, envio.envioId)).json();
+    const anexo = await prisma.anexo.findUniqueOrThrow({ where: { id: corpo.anexoId } });
+    expect(anexo.nome).toBe("relatoriofdp.pdf");
+  });
+
+  it("caractere NUL no texto ou no nome é 422 (nunca 500 em laço)", async () => {
+    const a = await resumir(projetoA, { tipo: "RESUMO_AGENTE", texto: "oi\u0000tchau" });
+    expect([a.status, (await a.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
+    const b = await iniciar(projetoA, { nomeArquivo: "a\u0000b.pdf", mimeType: "application/pdf", tamanhoBytes: 10 });
+    expect([b.status, (await b.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
+  });
+
+  it("imagem acima de 40 megapixels é recusada com mensagem clara e o objeto sai do Storage", async () => {
+    const enorme = await sharp({ create: { width: 7000, height: 7000, channels: 3, background: "#fff" } }).png().toBuffer();
+    const envio = await enviar(projetoA, "enorme.png", "image/png", enorme);
+    const r = await confirmar(projetoA, envio.envioId);
+    const corpo = await r.json();
+    expect([r.status, corpo.codigo]).toEqual([422, "TIPO_NAO_ACEITO"]);
+    expect(corpo.mensagem).toMatch(/megapixels/);
+    expect(await infoDoObjeto(await caminhoDoEnvio(envio.envioId))).toBeNull();
+  });
+});
