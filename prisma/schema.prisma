@@ -364,6 +364,11 @@ model Anexo {
   /// Itens de proposta que usam este anexo como desenho personalizado (o mesmo arquivo pode servir a várias revisões).
   itensComDesenho ItemProposta[]
   tipologiasComDesenho Tipologia[]
+  /// Fase 8-A3: chave de API que anexou o arquivo (o agente de atendimento). Vazio = pessoa ou sistema.
+  chaveApiId      String?
+  chaveApi        ChaveApi?    @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
+  /// Fase 8-A3: o envio em dois passos da API que originou este anexo.
+  envioApi        EnvioAnexoApi?
 
   criadoEm        DateTime  @default(now())
   atualizadoEm    DateTime  @updatedAt
@@ -1101,6 +1106,8 @@ model Projeto {
   retalhosConsumidos Retalho[]          @relation("RetalhoConsumo")
   movimentosSucata   MovimentoSucata[]
   compras            Compra[]
+  /// Fase 8-A3: envios de anexo (dois passos) feitos pela API do agente neste projeto.
+  enviosAnexoApi     EnvioAnexoApi[]
   /// Fase 8-A2: chave de API que criou o projeto (lead do agente de atendimento). Vazio = criado por pessoa.
   chaveApiId         String?
   chaveApi           ChaveApi?          @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
@@ -1256,6 +1263,9 @@ model ChaveApi {
   clientesCriados   Cliente[]
   projetosCriados   Projeto[]
   interacoesCriadas Interacao[]
+  /// Fase 8-A3: anexos e envios feitos por esta chave.
+  anexosCriados     Anexo[]
+  enviosAnexo       EnvioAnexoApi[]
 
   criadoEm        DateTime  @default(now())
   atualizadoEm    DateTime  @updatedAt
@@ -1291,6 +1301,33 @@ model LimiteRequisicao {
 
   @@id([alvo, janela])
   @@index([janela])
+}
+
+/// Fase 8-A3: envio de foto ou documento em DOIS PASSOS pela API do agente (o arquivo sobe direto ao Storage, sem passar pelo corpo da
+/// requisição, que na Vercel passa de 4,5 MB). O passo 1 cria esta linha e a URL de envio; o passo 2 confere o arquivo e cria o Anexo.
+model EnvioAnexoApi {
+  id               String    @id @default(cuid())
+  chaveApiId       String
+  chaveApi         ChaveApi  @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
+  projetoId        String
+  projeto          Projeto   @relation(fields: [projetoId], references: [id], onDelete: Restrict)
+  /// Caminho do objeto no bucket privado (Projeto/<id>/<uuid>.<ext>). Único: uma URL de envio, um arquivo.
+  caminho          String    @unique
+  nomeArquivo      String
+  mimeDeclarado    String
+  tamanhoDeclarado Int
+  /// Depois deste instante a confirmação é recusada (15 minutos) e o objeto não confirmado é removido pelo cron.
+  expiraEm         DateTime
+  /// Quando o servidor conferiu o tipo real e o tamanho e criou o Anexo.
+  confirmadoEm     DateTime?
+  anexoId          String?   @unique
+  anexo            Anexo?    @relation(fields: [anexoId], references: [id], onDelete: Restrict)
+  /// Quando o objeto de envio foi removido do Storage (recusado, expirado ou já processado).
+  removidoEm       DateTime?
+  criadoEm         DateTime  @default(now())
+
+  @@index([projetoId, confirmadoEm])
+  @@index([expiraEm])
 }
 
 /// Contadores sequenciais transacionais (ex.: "projeto:2026"). Reaproveitável pelas propostas (Fase 3).
