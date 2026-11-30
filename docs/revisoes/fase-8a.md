@@ -98,4 +98,6 @@ Aceitos e documentados (sem mudança): leitura e incremento do contador de IP n�
 
 Suíte completa da 8-A1 INICIADA em 29/11/2026 às 23:25, sobre o commit `0068d04` (CI e Vercel verdes; banco conectado antes de começar), autorizada pelo Régis com as travas combinadas (começar antes das 03:30; falha = classificar e parar, sem corrigir; limite da sessão = registrar aqui o ponto exato). Ordem: unitários, integração, E2E. Andamento:
 
-- Unitários: rodando.
+- Unitários: 2.251 verdes (111 arquivos), 23:24.
+- Integração: 634 verdes (49 arquivos, 22 min), 23:46.
+- E2E: rodando (início 23:48).
