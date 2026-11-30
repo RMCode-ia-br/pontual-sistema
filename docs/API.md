@@ -47,6 +47,20 @@ A busca por telefone (`GET /clientes`) devolve o status de cada projeto. O agent
 
 Como o Pontual chega a cada valor (de `StatusProjeto` do sistema): `NOVO_LEAD` → `LEAD`; `VISITA_AGENDADA` → `VISITA_AGENDADA`; `ELABORANDO_PROPOSTA`, `PROPOSTA_ENVIADA` e `NEGOCIACAO` → `PROPOSTA_ENVIADA`; `APROVADO` e `EM_EXECUCAO` → `EM_ANDAMENTO` (ou `INSTALADO`, quando a etapa que marca o fim da instalação foi concluída); `CONCLUIDO` → `GARANTIA` enquanto a garantia vale (ou quando não há data) e `CONCLUIDO` depois; `PERDIDO` → `CANCELADO`; `CANCELADO` (obra aprovada cancelada) → `OBRA_CANCELADA`.
 
+## Clientes e leads (8-A2)
+
+**`GET /clientes?telefone=`** (só dígitos, 10 a 15): normaliza para E.164 brasileiro (com ou sem 55, com ou sem o 9 do celular, zero de tronco ignorado) e procura as formas com e sem o 9. Devolve o **mínimo**: `id`, **primeiro nome** e, de cada projeto, `id`, `titulo` e `status`. Nunca traz CPF, CNPJ, e-mail, endereço, sobrenome nem valor.
+- `titulo`: nos pedidos registrados pelo agente é o produto; nos projetos **cadastrados pela equipe** (texto livre, que pode ter endereço ou valor) é só o **tipo de serviço** ("Janelas", "Box de banheiro") ou "Projeto".
+- Até 20 clientes (os mais novos) e 20 projetos por cliente, com os que fazem o agente **transferir** (obra, garantia, proposta) sempre na frente.
+- Telefone que não é brasileiro: lista vazia.
+
+**`POST /leads`**: cria o cliente (ou reaproveita) e **um projeto novo** em `LEAD` (origem WhatsApp, ligado à chave), com linha do tempo (WhatsApp), tarefas e notificações. Cada `Idempotency-Key` diferente é um projeto novo; repetir a mesma devolve o mesmo resultado.
+- **Mesmo telefone, outra pessoa:** primeiro nome equivalente (sem acento nem maiúsculas) = **mesmo cliente**; nome diferente = **cliente separado** ligado ao mesmo número, com aviso "Telefone compartilhado" na ficha. Nunca mescla por engano e nunca rejeita o lead.
+- **Tarefas:** com `medidas` e visita: "Contatar com valor estimado antes da visita"; com `ORCAMENTO_SEM_VISITA`: "Montar proposta com as medidas e o material informados (conferir as medidas se fechar)"; `pedidoEspecial`: tarefa e notificação com o motivo (sem motivo: "não informado"), sem agendar nada.
+- **Tolerância:** sábado e domingo em `preferenciaVisita.dias` são aceitos e anotados (nada é agendado). Continuam 422: estrutura inválida, campo desconhecido e telefone que não é brasileiro (`TELEFONE_INVALIDO`).
+- **Limites:** `produto` até 160, `prazoDesejadoCliente` até 120, `observacoes` até 2.000 (o pedido inteiro fica nas observações do projeto, até 8.000; a linha do tempo mostra até 3.900 e avisa o corte).
+- **Quem recebe:** as tarefas e as notificações vão para os responsáveis escolhidos em Configurações > Integrações (o primeiro é o responsável do projeto). **Lista vazia é configuração incompleta:** a tela não deixa criar a chave. Rede de segurança: se um lead chegar com a lista incompleta, ele **não se perde**: as notificações vão a todos os administradores ativos e o responsável do projeto fica em branco.
+
 ## Anexos grandes: envio em dois passos
 
 A Vercel aceita no máximo 4,5 MB de corpo por requisição, e o base64 de um arquivo de 10 MB tem cerca de 13,4 MB. Por isso o arquivo sobe direto ao Storage:
@@ -77,4 +91,4 @@ Um teste (`tests/unit/api-v1-contrato.test.ts`) mantém o YAML, as rotas reais e
 
 ## Antes de ligar a API ao agente
 
-Ver `docs/PENDENCIAS.md` (seção "Fase 8-A"): ajustar o agente ao contrato e criar a chave de produção. A antecedência mínima da visita, o limite de anexos por pedido e o Carnaval são perguntas abertas ao Marcelo (a API funciona sem a resposta, com um padrão seguro). Férias coletivas NÃO bloqueiam visita: só a equipe de instalação para; o Marcelo e o Luan seguem visitando.
+Ver `docs/PENDENCIAS.md` (seção "Fase 8-A"): escolher na tela de Integrações quem recebe os pedidos do agente (o Marcelo), ajustar o agente ao contrato e criar a chave de produção. A antecedência mínima da visita, o limite de anexos por pedido e o Carnaval são perguntas abertas ao Marcelo (a API funciona sem a resposta, com um padrão seguro). Férias coletivas NÃO bloqueiam visita: só a equipe de instalação para; o Marcelo e o Luan seguem visitando.

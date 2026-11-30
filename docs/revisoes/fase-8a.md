@@ -112,7 +112,7 @@ Antes: 2.172 unitários, 599 de integração e 775 E2E (fechamento da 7C). A dif
 
 ## 8-A2: clientes e leads
 
-### M2 `20261130000000_api_leads` (PREPARADA, NÃO aplicada; aguarda o OK do Régis)
+### M2 `20261130000000_api_leads` (aplicada em 30/11/2026 com o OK do Régis; commit `f840f68`)
 
 Aditiva, sem tabela nova: `Cliente.chaveApiId`, `Projeto.chaveApiId` e `Interacao.chaveApiId` (origem do registro: a chave de API que o criou, com chave estrangeira `RESTRICT` para `ChaveApi`: uma chave com vínculos nunca é apagada, só desligada) e `ConfiguracaoEmpresa.agenteResponsaveisIds` (lista de quem recebe as tarefas e as notificações dos pedidos do agente; vazia = todos os administradores ativos; o primeiro é o responsável do projeto). Nenhum índice novo e nenhuma restrição única nova (o telefone continua sem restrição de unicidade: a regra "mesmo telefone, outra pessoa" é do serviço, sob lock).
 
@@ -142,3 +142,57 @@ O `DELETE` final só vale se a migração tiver sido aplicada por `db:deploy`.
 - Unicidade que o `POST /leads` usa continua valendo (23505): `Projeto.codigo`, `Tarefa.chaveUnica` e `Notificacao.chaveUnica`. A M2 não cria índice nem restrição única nova (listas vazias, comparadas antes e depois de aplicar).
 - Depois do ROLLBACK: colunas e chaves estrangeiras não existem, contagens iguais às de antes e nenhuma sobra de teste. Aplicar e desfazer com o SQL de volta deixa colunas, índices e restrições idênticos aos de antes.
 - `prisma migrate diff` somente leitura: banco × schema antigo = migração vazia; banco × schema novo = exatamente as 7 instruções da migração (só a ordem muda), sem `DROP` e sem `CHECK`.
+
+### O que foi entregue (blocos e commits)
+
+| Bloco | Commit | Conteúdo |
+|---|---|---|
+| M2 | `f840f68` | Migração aplicada com o OK do Régis (SQL e validação acima) |
+| Regras puras | `cdc6b1a` | Telefone brasileiro (E.164 canônico e variantes com e sem o 9), nome equivalente, status do agente, responsáveis, texto do pedido |
+| Responsáveis | `3c31325` | Tela de Integrações: escolher quem recebe os pedidos; lista vazia é configuração incompleta e bloqueia criar chave (tela e servidor) |
+| Clientes e leads | `2d3dbe3` | `GET /clientes`, `POST /leads`, aviso "Telefone compartilhado" na ficha do cliente, `criarNotificacoes` (primeiro criador de notificações do sistema) |
+| Correções | `6704606`, `346e2f0` | Achados das três passadas da revisão sênior (abaixo) |
+
+Decisões 194 a 198 em `docs/DECISOES.md`; pendências em `docs/PENDENCIAS.md` (seção "Fase 8-A"); guia em `docs/API.md` (seção "Clientes e leads").
+
+### Regras do dono implementadas
+
+- **Lista de responsáveis vazia = configuração INCOMPLETA** (decisão 194): a tela mostra o aviso e não deixa criar chave; o servidor recusa também. Rede de segurança no `POST /leads`: o lead não se perde (notificações aos administradores ativos, aviso no log sem dado do cliente, responsável em branco). Testes para os dois casos (`api-responsaveis`, `api-leads`, E2E `integracoes`).
+- **Mesmo telefone, outra pessoa** (decisão 196): mesmo primeiro nome equivalente = mesmo cliente; nome diferente = cliente separado com aviso derivado na ficha; sob lock do telefone; sem restrição de unicidade no banco.
+- **Obra aprovada cancelada = `OBRA_CANCELADA`; lead perdido = `CANCELADO`** (tabela em `status-agente.ts`, uma linha de teste por correspondência). Esta subfase **não tem outra migração** além da M2.
+
+### Diferenças em relação ao plano
+
+1. **As Server Actions `criarCliente` e `criarProjeto` não foram refatoradas** para um serviço com ator: o formulário do site (spec 9.1) nunca foi construído, então `registrarLead` é o caminho único de criação de lead (e o futuro formulário deve chamá-lo). Refatorar código estável sem ganho imediato seria risco; registrado como dívida técnica.
+2. **`Projeto.observacoes` passou de 4.000 para 8.000** (schema e formulário) para o pedido mais longo que a API aceita caber inteiro na edição do projeto; `produto` ficou em 160 e `prazoDesejadoCliente` em 120 (limites do formulário). Mudou o contrato (YAML).
+3. **O título dos projetos cadastrados pela equipe não vai ao agente** (só o tipo de serviço): texto livre pode ter endereço ou valor. Mudou o texto do contrato.
+4. **Sem lista "para todos":** a lista vazia nunca significa todos (decisão do Régis); a rede de segurança é só para não perder o lead.
+
+### Revisão sênior (cópia congelada `2d3dbe3`)
+
+Três passadas independentes, somente leitura: às cegas, com pistas e final sobre as correções. Nenhuma achou defeito crítico ou alto.
+
+| Achado | Gravidade | Resolução |
+|---|---|---|
+| `titulo` de projeto cadastrado pela equipe saía cru (pode ter endereço e valor) | médio | Só o título do projeto do agente; nos demais, o tipo de serviço; YAML e teste com endereço e valor |
+| `GET` truncava em silêncio (10 clientes antigos, 20 projetos recentes) e podia esconder a obra que decide a conduta | médio | 20 clientes mais novos; projetos que transferem na frente do corte; testes de 24 leads mais 1 obra e de 21 clientes |
+| Pedido aceito pela API não cabia no formulário de edição do projeto | médio | Limites alinhados e observações em 8.000; teste do pior pedido |
+| Limpeza do teste de leads por faixa de telefone (podia apagar cadastro real) | médio | Limpeza por marcador (`origemDetalhe` e `chaveApiId`) |
+| Lista real de responsáveis não sobrevivia a rodada interrompida; a cópia em arquivo podia restaurar por cima de edição do dono; E2E podia gravar `[]` | médio (3 passadas) | Cópia em arquivo, restauração só se a lista do banco ainda é "de teste", `afterAll` nunca grava valor não lido; teste unitário com pasta temporária |
+| Nome sem letras latinas nunca equivalente; "Sobrenome, Nome" vazava | baixo | Qualquer alfabeto, texto inteiro quando não há letra, ordem invertida tratada |
+| Telefone com zero de tronco era recusado | baixo | Zero inicial ignorado |
+| Cliente inativo preferido por engano; endereço de cobrança virava local da obra; endereço novo sem auditoria | baixo | Ativo primeiro e id desempata; só endereço de OBRA; auditoria do endereço |
+| Testes: contador de código no fuso do banco, transação com prazo curto, regex fraca, sorteio de código que colide | baixo | Corrigidos |
+
+Aceitos e documentados: telefone na URL do GET (logs da plataforma), primeiro nome igual no mesmo número vira o mesmo cliente (regra do dono), obra concluída sem etapa-marco fica GARANTIA (lado seguro), corte sem sinalização acima de 20 (PENDENCIAS).
+
+### Como a prova é feita
+
+- **Unitários (2.279 verdes):** `agente-dominio` (telefone em todos os formatos, nome, status por linha da tabela, responsáveis, texto), `responsaveis-original`, contrato e guardas da 7C.
+- **Integração da área (70 verdes, banco compartilhado, só registros de teste):** `api-leads` (cliente e projeto completos, formatos do telefone, mesmo telefone e nome diferente, simultaneidade, idempotência e três chaves, 422 e 413, tolerâncias, lista de responsáveis vazia e só com inativo, fuso às 22h30, 23h59 e 00h00 da virada do ano, `GET` com os nove status, dado mínimo e título da equipe), `api-responsaveis`, `api-chaves`, `api-v1-nucleo`, `api-v1-conformidade`.
+- **E2E (16 verdes, desktop e celular):** `integracoes` (configuração incompleta → botão bloqueado → escolher responsável → criar chave), `api-chave-escopo`, `telefone-compartilhado`.
+- Nenhuma sobra no banco depois das rodadas (clientes 9, projetos 6, interações 102, tarefas 17, notificações 0, a chave `teste` do Régis e a lista de responsáveis como estavam).
+
+### Estado atual
+
+**8-A2 CONCLUÍDA e revisada.** Código, M2 aplicada, revisão em três passadas, correções, documentação, tudo commitado e enviado. **A suíte completa NÃO foi rodada** (o Marcelo e o Luan estão no sistema; aguarda o aviso do Régis). **Parada aqui**, como combinado: a 8-A3 (anexos em dois passos e linha do tempo) tem migração (M3, e DWG no bucket do Storage) e só começa com o OK do Régis.
