@@ -39,6 +39,11 @@ let existiaContador2027 = false;
 
 const hoje = () => dataLocalDoInstante(new Date());
 
+/** Código `P-9999-...` único por projeto de teste (sem sorteio: sorteio colide). */
+let contadorDeCodigos = 0;
+const baseDeCodigos = Date.now() % 1_000_000;
+const novoCodigoDeTeste = () => baseDeCodigos * 100 + contadorDeCodigos++;
+
 async function limpar() {
   await comConexao(async (c) => {
     // SÓ o que é de teste: clientes criados pela chave "Int Api Lead ..." ou marcados com origemDetalhe = MARCADOR. Nunca por faixa de telefone.
@@ -262,6 +267,9 @@ describe("POST /leads: idempotência e validação", () => {
   });
 
   it("campo desconhecido, corpo acima do limite e telefone não brasileiro são recusados", async () => {
+    const grandeDemais = await enviar(lead("22980010010", { produto: "P".repeat(161) }));
+    expect([grandeDemais.status, (await grandeDemais.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
+
     const desconhecido = await enviar({ ...lead("22980010010"), intruso: 1 });
     expect(desconhecido.status).toBe(422);
     expect((await desconhecido.json()).codigo).toBe("DADOS_INVALIDOS");
@@ -394,7 +402,7 @@ describe("GET /clientes", () => {
     clienteId = c.id;
     await prisma.enderecoCliente.create({ data: { clienteId, logradouro: "Rua Sigilosa dos Fundos, 999", cidade: "Macaé", cep: "27900000", bairro: "Bairro Sigiloso" } });
     const novoProjeto = (titulo: string, status: string) =>
-      prisma.projeto.create({ data: { codigo: `P-9999-${Math.floor(Math.random() * 9000 + 1000)}`, titulo, clienteId, status: status as never, chaveApiId: chaveId }, select: { id: true } });
+      prisma.projeto.create({ data: { codigo: `P-9999-${novoCodigoDeTeste()}`, titulo, clienteId, status: status as never, chaveApiId: chaveId }, select: { id: true } });
     for (const [status] of STATUS) await novoProjeto(`Int Lead status ${status}`, status);
     const marco = async (titulo: string, status: string, dias: number) => {
       const p = await novoProjeto(titulo, status);
@@ -447,7 +455,7 @@ describe("GET /clientes", () => {
 
   it("o cliente deixa de aparecer quando é excluído (exclusão lógica), e o projeto excluído também", async () => {
     const c = await prisma.cliente.create({ data: { nome: "Excluída Silva", telefone: "+5522980010021", whatsapp: "+5522980010021", origemDetalhe: MARCADOR }, select: { id: true } });
-    const p = await prisma.projeto.create({ data: { codigo: `P-9999-${Math.floor(Math.random() * 9000 + 1000)}`, titulo: "Int Lead excluído", clienteId: c.id }, select: { id: true } });
+    const p = await prisma.projeto.create({ data: { codigo: `P-9999-${novoCodigoDeTeste()}`, titulo: "Int Lead excluído", clienteId: c.id }, select: { id: true } });
     expect((await (await buscar("22980010021")).json()).clientes[0].projetos).toHaveLength(1);
     await prisma.projeto.update({ where: { id: p.id }, data: { deletadoEm: new Date() } });
     expect((await (await buscar("22980010021")).json()).clientes[0].projetos).toHaveLength(0);
@@ -457,7 +465,7 @@ describe("GET /clientes", () => {
 });
 
 describe("achados da revisão sênior (8-A2)", () => {
-  const codigo = () => `P-9999-${Math.floor(Math.random() * 9000 + 1000)}`;
+  const codigo = () => `P-9999-${novoCodigoDeTeste()}`;
   const novoCliente = (nome: string, telefone: string, extra: Record<string, unknown> = {}) =>
     prisma.cliente.create({ data: { nome, telefone, whatsapp: telefone, origemDetalhe: MARCADOR, ...extra }, select: { id: true } });
 

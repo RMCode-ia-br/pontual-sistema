@@ -24,11 +24,14 @@ function primeiroNomeBruto(nome: string): string {
 
 /** Primeiro nome normalizado (sem acento, minúsculo, só letras e dígitos). Vazio se não houver nome com letra. */
 export function primeiroNomeNormalizado(nome: string): string {
-  return primeiroNomeBruto(nome)
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, "");
+  return (
+    primeiroNomeBruto(nome)
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      // \p{M}: as marcas combinantes de outros alfabetos (devanágari, tailandês) fazem parte da letra; só as do latim saem acima.
+      .replace(/[^\p{L}\p{N}\p{M}]/gu, "")
+  );
 }
 
 export function nomesEquivalentes(a: string, b: string): boolean {
@@ -43,5 +46,7 @@ export function nomesEquivalentes(a: string, b: string): boolean {
 /** Só o primeiro nome, como foi escrito (é o único dado de nome que a API devolve de um cliente existente). */
 export function primeiroNomeParaExibir(nome: string): string {
   const primeiro = primeiroNomeBruto(nome).replace(/[,;]+$/, "");
-  return (primeiro || "Cliente").slice(0, 40);
+  return Array.from(primeiro || "Cliente")
+    .slice(0, 40)
+    .join("");
 }

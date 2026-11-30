@@ -130,6 +130,7 @@ export async function registrarLead(tx: Tx, ator: Ator, lead: NovoLead, ctx: { i
       cidade: { equals: lead.cidade, mode: "insensitive" },
       logradouro: lead.endereco ? { equals: lead.endereco, mode: "insensitive" } : null,
     },
+    orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
     select: { id: true },
   });
   let enderecoObraId = enderecoExistente?.id;

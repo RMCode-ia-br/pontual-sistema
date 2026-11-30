@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { Client } from "pg";
 
-import { apagarOriginalGuardado, guardarOriginal, lerOriginalGuardado } from "../contrato/responsaveis-original";
+import { apagarOriginalGuardado, guardarOriginal, recuperarDeRodadaInterrompida } from "../contrato/responsaveis-original";
 
 import { gerarHashSenha } from "../../src/lib/auth/senha";
 
@@ -55,11 +55,7 @@ export async function limparDadosDeIntegracao(): Promise<void> {
  */
 export async function configurarResponsaveisDoAgente(ids?: string[]): Promise<{ usuarioId: string; restaurar: () => Promise<void> }> {
   return comConexao(async (c) => {
-    const guardado = lerOriginalGuardado();
-    if (guardado) {
-      await c.query(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = $1::text[] WHERE id = 'singleton'`, [guardado]);
-      apagarOriginalGuardado();
-    }
+    await recuperarDeRodadaInterrompida((q, p) => c.query(q, p));
     const original = (await c.query<{ ids: string[] | null }>(`SELECT "agenteResponsaveisIds" AS ids FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0]?.ids ?? [];
     guardarOriginal(original);
     const ativo = (await c.query<{ id: string }>(`SELECT id FROM "Usuario" WHERE ativo AND "deletadoEm" IS NULL ORDER BY "criadoEm" LIMIT 1`)).rows[0]!.id;

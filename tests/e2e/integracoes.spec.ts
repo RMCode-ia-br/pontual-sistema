@@ -6,7 +6,7 @@ import { Client } from "pg";
 
 import { aguardarHidratado, entrarEEsperarPainel, semRolagemHorizontal, toast } from "./ajudantes";
 import { criarUsuarioDePerfil, prepararUsuarioE2E } from "./banco";
-import { apagarOriginalGuardado, guardarOriginal, lerOriginalGuardado } from "../contrato/responsaveis-original";
+import { apagarOriginalGuardado, guardarOriginal, recuperarDeRodadaInterrompida } from "../contrato/responsaveis-original";
 import { ipFalso, USUARIO_E2E, USUARIO_E2E_ESCRITORIO } from "./dados";
 
 config({ path: ".env.local", quiet: true });
@@ -45,20 +45,18 @@ async function limpar() {
 }
 
 let chave = "";
-let responsaveisOriginais: string[] = [];
+/** null = ainda não lido: o afterAll NÃO restaura nada (nunca grava [] por cima da lista real do dono). */
+let responsaveisOriginais: string[] | null = null;
 
 test.beforeAll(async () => {
   await prepararUsuarioE2E({ senhaDefinitiva: true });
   await limpar();
   // A lista REAL de responsáveis do agente é guardada e devolvida no fim; o teste começa com ela VAZIA (configuração incompleta).
-  // Rodada anterior interrompida: devolve o valor do dono ANTES de mexer (o original nunca é sobrescrito por valor de teste).
-  const guardado = lerOriginalGuardado();
-  if (guardado) {
-    await sql(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = $1::text[] WHERE id = 'singleton'`, [guardado]);
-    apagarOriginalGuardado();
-  }
-  responsaveisOriginais = (await sql<{ ids: string[] | null }>(`SELECT "agenteResponsaveisIds" AS ids FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`))[0]?.ids ?? [];
-  guardarOriginal(responsaveisOriginais);
+  // Rodada anterior interrompida: devolve o valor do dono ANTES de mexer, mas só se a lista do banco ainda for de teste.
+  await recuperarDeRodadaInterrompida(async (q, p) => ({ rows: await sql<Record<string, unknown>>(q, p) }));
+  const lido = (await sql<{ ids: string[] | null }>(`SELECT "agenteResponsaveisIds" AS ids FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`))[0]?.ids ?? [];
+  guardarOriginal(lido);
+  responsaveisOriginais = lido;
   await sql(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = '{}' WHERE id = 'singleton'`);
   // Escritório com Configurações em "Pode excluir e desfazer": mexe em Configurações, mas NÃO em chaves de API.
   await criarUsuarioDePerfil(USUARIO_E2E_ESCRITORIO, "ESCRITORIO", { modulos: { CONFIGURACOES: { nivel: "ALTERAR", destrutivo: true } } });
@@ -66,8 +64,10 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await limpar();
-  await sql(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = $1::text[] WHERE id = 'singleton'`, [responsaveisOriginais]);
-  apagarOriginalGuardado();
+  if (responsaveisOriginais !== null) {
+    await sql(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = $1::text[] WHERE id = 'singleton'`, [responsaveisOriginais]);
+    apagarOriginalGuardado();
+  }
   await sql(`DELETE FROM "LogAuditoria" WHERE entidade = 'ConfiguracaoEmpresa' AND "usuarioNome" = 'Usuário de Teste E2E' AND "criadoEm" > now() - interval '1 day'`);
 });
 
