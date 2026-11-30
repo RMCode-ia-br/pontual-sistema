@@ -119,7 +119,7 @@ export async function confirmarEnvio(tx: Tx, ator: Ator, projetoId: string, envi
   // Storage serviria o arquivo com o tipo errado. Foto é regravada, então o tipo do PUT não importa.
   const ehFoto = real === "JPEG" || real === "PNG" || real === "WEBP";
   if (!ehFoto && info.mime.split(";")[0]!.trim().toLowerCase() !== envio.mimeDeclarado) {
-    return recusar(envio.caminho, "DADOS_INVALIDOS", "O Content-Type do PUT não é o declarado no pedido de envio. Envie o arquivo com o mesmo tipo.");
+    return recusar(envio.caminho, "DADOS_INVALIDOS", "O Content-Type do PUT não é o declarado no pedido de envio. O arquivo foi apagado: peça um novo envio e faça o PUT com o mesmo Content-Type.");
   }
 
   // Foto: reduz, tira os metadados e grava um objeto novo.
@@ -129,9 +129,11 @@ export async function confirmarEnvio(tx: Tx, ator: Ator, projetoId: string, envi
   let objetoNovo = false;
   if (ehFoto) {
     const formato: FormatoDeFoto = real === "JPEG" ? "jpeg" : real === "PNG" ? "png" : "webp";
+    // O download fica FORA do catch: falha do Storage é transitória (503 para o agente repetir), não "imagem danificada".
+    const original = await baixarObjeto(envio.caminho);
     let foto;
     try {
-      foto = await processarFotoDoAgente(await baixarObjeto(envio.caminho), formato);
+      foto = await processarFotoDoAgente(original, formato);
     } catch (erro) {
       // A mensagem de `processarFotoDoAgente` já é para o agente (imagem grande demais, animada, danificada...).
       return recusar(envio.caminho, "TIPO_NAO_ACEITO", erro instanceof ErroNegocio ? erro.message : "Não consegui ler a imagem: o arquivo parece incompleto ou danificado.");

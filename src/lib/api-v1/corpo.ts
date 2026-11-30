@@ -42,9 +42,21 @@ export async function lerCorpoJson(requisicao: Request, limiteBytes = LIMITE_DO_
 
 /** Procura NUL em qualquer texto (valor ou chave) do JSON. */
 export function temCaractereNul(valor: unknown): boolean {
-  if (typeof valor === "string") return valor.includes("\u0000");
-  if (Array.isArray(valor)) return valor.some(temCaractereNul);
-  if (valor && typeof valor === "object") return Object.entries(valor).some(([chave, v]) => chave.includes("\u0000") || temCaractereNul(v));
+  // Pilha explícita, sem recursão: um JSON com milhares de níveis cabe nos 64 KB e estouraria a pilha de chamadas (500 repetível).
+  const pendentes: unknown[] = [valor];
+  while (pendentes.length > 0) {
+    const atual = pendentes.pop();
+    if (typeof atual === "string") {
+      if (atual.includes("\u0000")) return true;
+    } else if (Array.isArray(atual)) {
+      for (const item of atual) pendentes.push(item);
+    } else if (atual && typeof atual === "object") {
+      for (const [chave, v] of Object.entries(atual)) {
+        if (chave.includes("\u0000")) return true;
+        pendentes.push(v);
+      }
+    }
+  }
   return false;
 }
 

@@ -25,7 +25,7 @@ export const EXTENSAO_DO_MIME: Readonly<Record<MimeDoAgente, string>> = {
 
 /** Controles, DEL e C1, invisíveis e marcas de direção (RLO) e os caracteres que não valem em nome de arquivo. Montada por código (U+XXXX) para o fonte não esconder caractere invisível. */
 const FAIXAS_PROIBIDAS: ReadonlyArray<readonly [number, number]> = [
-  [0x0000, 0x001f], [0x007f, 0x009f], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2069], [0xfeff, 0xfeff],
+  [0x0000, 0x001f], [0x007f, 0x009f], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2069], [0xfeff, 0xfeff], [0x00ad, 0x00ad], [0x061c, 0x061c], [0x2028, 0x2029],
 ];
 const CARACTERES_PROIBIDOS_NO_NOME = new RegExp(
   `[${FAIXAS_PROIBIDAS.map(([a, b]) => `${String.fromCharCode(a)}-${String.fromCharCode(b)}`).join("")}<>:\"|?*]`,

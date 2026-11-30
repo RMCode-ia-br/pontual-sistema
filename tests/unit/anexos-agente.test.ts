@@ -177,6 +177,10 @@ describe("temCaractereNul (corpo da API)", () => {
     expect(temCaractereNul({ texto: "a\u0000b" })).toBe(true);
     expect(temCaractereNul({ a: { b: ["ok", "x\u0000"] } })).toBe(true);
     expect(temCaractereNul({ ["k\u0000"]: 1 })).toBe(true);
+    // JSON bem profundo (cabe nos 64 KB): nunca estoura a pilha.
+    const fundo = JSON.parse("[".repeat(20000) + '"x"' + "]".repeat(20000)) as unknown;
+    expect(temCaractereNul(fundo)).toBe(false);
+    expect(temCaractereNul(JSON.parse("[".repeat(20000) + '"x\\u0000"' + "]".repeat(20000)))).toBe(true);
     expect(temCaractereNul({ texto: "normal \\u0000 escapado como texto literal", n: 1, b: true, z: null })).toBe(false);
   });
 });
