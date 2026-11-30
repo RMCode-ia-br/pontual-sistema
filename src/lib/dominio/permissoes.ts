@@ -242,6 +242,10 @@ export const NIVEL_DO_VERBO: Readonly<Record<string, NivelDaAcao>> = {
   reajustar: "DESTRUTIVO",
   encerrar: "DESTRUTIVO",
   descartar: "DESTRUTIVO",
+  /** Fase 8-A: criar uma chave de API (mostrada uma única vez). */
+  emitir: "DESTRUTIVO",
+  /** Fase 8-A: desligar uma chave de API na hora. */
+  revogar: "DESTRUTIVO",
 };
 
 export type Transversal = "valores" | "custo";
@@ -325,6 +329,8 @@ export const RECURSO: Readonly<Record<string, RegraDoRecurso>> = {
   configuracao: m("CONFIGURACOES"), // legado: mão de obra tem recurso próprio
   "mao-de-obra": m("CONFIGURACOES", { exige: ["custo"] }),
   usuario: m("CONFIGURACOES"),
+  /** Chaves de API (Fase 8-A). Além do módulo, só o Dono/Gestão (papel ADMIN): `RECURSOS_SO_DO_DONO` em `src/lib/permissoes`. */
+  chave_api: m("CONFIGURACOES"),
   feriado: m("CONFIGURACOES"),
   "modelo-texto": m("CONFIGURACOES"),
   "modelo-etapas": m("CONFIGURACOES"),

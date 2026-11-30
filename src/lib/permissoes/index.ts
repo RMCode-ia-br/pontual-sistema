@@ -27,8 +27,17 @@ export function permissoesDe(usuario: UsuarioParaPermissao): PermissoesEfetivas 
  */
 export const ACOES_DESTRUTIVAS: readonly { acao: string; recurso: string; descricao: string }[] = [
   { acao: "desfazer", recurso: "aprovacao", descricao: "Desfazer ou trocar a aprovação de uma proposta (cancela parcelas, etapas e tarefas geradas e tira a venda do mês)." },
+  { acao: "emitir", recurso: "chave_api", descricao: "Criar uma chave de API: quem tiver a chave grava no sistema como a integração (só o Dono/Gestão)." },
+  { acao: "revogar", recurso: "chave_api", descricao: "Desligar uma chave de API na hora; a integração que a usa para de funcionar (só o Dono/Gestão)." },
 ];
 
+/**
+ * Recursos que só o Dono/Gestão (papel ADMIN) acessa. Nenhum ajuste por módulo concede isto a Escritório ou Campo: a 7C fechou
+ * o escalonamento (só o Dono muda perfil e permissões) e as chaves de API abrem a porta do sistema para fora.
+ */
+export const RECURSOS_SO_DO_DONO: readonly string[] = ["chave_api"];
+
 export function can(usuario: UsuarioParaPermissao, acao: string, recurso?: string): boolean {
+  if (recurso && RECURSOS_SO_DO_DONO.includes(recurso) && usuario.papel !== "ADMIN") return false;
   return decidir(permissoesDe(usuario), acao, recurso);
 }

@@ -1,12 +1,13 @@
 import { SubmenuConfiguracoes } from "@/components/layout/submenu-configuracoes";
 import { exigirSessao } from "@/lib/auth/sessao";
-import { permissoesDe } from "@/lib/permissoes";
+import { can, permissoesDe } from "@/lib/permissoes";
 
 export default async function LayoutConfiguracoes({ children }: { children: React.ReactNode }) {
-  const { modulos, verValores, verCustoMargem } = permissoesDe(await exigirSessao());
+  const sessao = await exigirSessao();
+  const { modulos, verValores, verCustoMargem } = permissoesDe(sessao);
   return (
     <div>
-      <SubmenuConfiguracoes permissoes={{ modulos, verValores, verCustoMargem }} />
+      <SubmenuConfiguracoes permissoes={{ modulos, verValores, verCustoMargem }} ehDono={can(sessao, "ver", "chave_api")} />
       {children}
     </div>
   );

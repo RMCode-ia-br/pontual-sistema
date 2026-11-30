@@ -5,6 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { dataLocalDoInstante } from "@/lib/formatadores";
 import { estenderRecorrencias } from "@/modules/financeiro/servico-pagar";
+import { limparDadosVencidosDaApi } from "@/modules/integracoes/manutencao";
 
 export const dynamic = "force-dynamic";
 
@@ -40,10 +41,13 @@ export async function GET(requisicao: NextRequest) {
   const limite = new Date(Date.now() - DIAS_DE_RETENCAO_TENTATIVAS * 24 * 60 * 60 * 1000);
   const { count: tentativasRemovidas } = await prisma.tentativaLogin.deleteMany({ where: { criadoEm: { lt: limite } } });
 
+  // API v1 (Fase 8-A): respostas de Idempotency-Key vencidas e contadores de limite com janela de mais de um dia. Idempotente.
+  const api = await limparDadosVencidosDaApi(prisma);
+
   // Recorrências do financeiro (aluguel, energia, DAS, salários): estende até o horizonte configurado. Idempotente:
   // a chave única (recorrência + competência) impede duplicar mesmo que a rotina rode atrasada ou duas vezes.
   const recorrencias = await prisma.$transaction((tx) => estenderRecorrencias(tx, dataLocalDoInstante(new Date())), { timeout: 60_000 });
 
-  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, ...recorrencias }));
-  return NextResponse.json({ ok: true, tentativasRemovidas, recorrencias }, { headers: { "Cache-Control": "no-store" } });
+  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, ...api, ...recorrencias }));
+  return NextResponse.json({ ok: true, tentativasRemovidas, api, recorrencias }, { headers: { "Cache-Control": "no-store" } });
 }

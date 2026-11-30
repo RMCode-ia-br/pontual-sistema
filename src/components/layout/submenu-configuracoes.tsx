@@ -13,6 +13,7 @@ const ABAS = [
   { titulo: "Catálogos", href: "/configuracoes/catalogos", modulo: "CADASTROS" },
   { titulo: "Feriados e férias", href: "/configuracoes/feriados", modulo: "CONFIGURACOES" },
   { titulo: "Modelo de etapas", href: "/configuracoes/modelo-etapas", modulo: "CONFIGURACOES" },
+  { titulo: "Integrações", href: "/configuracoes/integracoes", modulo: "CONFIGURACOES", soDono: true },
   { titulo: "Modelos de texto", href: "/configuracoes/modelos-texto", modulo: "CONFIGURACOES" },
   { titulo: "Importação", href: "/configuracoes/importacao", modulo: "CONFIGURACOES" },
   { titulo: "Auditoria", href: "/configuracoes/auditoria", modulo: "CONFIGURACOES", exige: "custo" },
@@ -20,9 +21,10 @@ const ABAS = [
 ] as const;
 
 /** Abas de Configurações; rolam na horizontal no celular. */
-export function SubmenuConfiguracoes({ permissoes }: { permissoes: PermissoesDoMenu }) {
+export function SubmenuConfiguracoes({ permissoes, ehDono = false }: { permissoes: PermissoesDoMenu; ehDono?: boolean }) {
   const caminho = usePathname();
-  const abas = ABAS.filter((a) => permissoes.modulos[a.modulo].nivel !== "SEM_ACESSO");
+  // `soDono`: só some o atalho aqui; o servidor confere de verdade (página e ações).
+  const abas = ABAS.filter((a) => permissoes.modulos[a.modulo].nivel !== "SEM_ACESSO" && (!("soDono" in a) || ehDono));
   return (
     <nav aria-label="Seções de configurações" className="-mx-4 mb-6 overflow-x-auto border-b px-4 md:mx-0 md:px-0">
       <ul className="flex min-w-max gap-1">

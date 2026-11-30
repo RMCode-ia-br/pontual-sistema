@@ -1,9 +1,10 @@
 import type { Prisma, PrismaClient } from "../../generated/prisma/client";
+import { chaveApiIdDoAtor, rotuloDoAtor, usuarioIdDoAtor, type Ator } from "../ator";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
 /** Campos que nunca podem ir para o log de auditoria. */
-const CAMPOS_SENSIVEIS = new Set(["senhaHash", "senha", "novaSenha", "token", "secret", "chaveHash"]);
+const CAMPOS_SENSIVEIS = new Set(["senhaHash", "senha", "novaSenha", "token", "secret", "chaveHash", "hash"]);
 
 type Registro = Record<string, unknown>;
 
@@ -53,7 +54,10 @@ export function calcularDiff(
 }
 
 export type EntradaAuditoria = {
+  /** Pessoa que agiu. Com `ator` de chave de API, deixe `null` e passe o ator. */
   usuario: { id: string; nome: string } | null;
+  /** Fase 8-A: ator da ação (pessoa ou chave de API). Quando é chave, a auditoria grava `chaveApiId` e o nome da chave. */
+  ator?: Ator;
   entidade: string;
   entidadeId: string;
   /** CRIAR, ATUALIZAR, EXCLUIR, RESTAURAR, REDEFINIR_SENHA, LOGIN, etc. */
@@ -69,10 +73,12 @@ export type EntradaAuditoria = {
  */
 export async function registrarAuditoria(db: Db, entrada: EntradaAuditoria): Promise<void> {
   const diff = calcularDiff(entrada.antes, entrada.depois);
+  const ator = entrada.ator;
   await db.logAuditoria.create({
     data: {
-      usuarioId: entrada.usuario?.id ?? null,
-      usuarioNome: entrada.usuario?.nome ?? null,
+      usuarioId: ator ? usuarioIdDoAtor(ator) : (entrada.usuario?.id ?? null),
+      usuarioNome: ator ? rotuloDoAtor(ator) : (entrada.usuario?.nome ?? null),
+      chaveApiId: ator ? chaveApiIdDoAtor(ator) : null,
       entidade: entrada.entidade,
       entidadeId: entrada.entidadeId,
       acao: entrada.acao,
