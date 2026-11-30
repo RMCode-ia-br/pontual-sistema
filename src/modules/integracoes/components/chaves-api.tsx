@@ -20,7 +20,7 @@ const ROTULO_DA_SITUACAO = { ATIVA: "Ativa", EXPIRADA: "Expirada", REVOGADA: "De
  * Chaves de API do agente de atendimento. A chave completa aparece UMA vez, logo depois de criada; depois só dá para
  * ver o prefixo, o último uso e desligar. Só o Dono/Gestão chega aqui (o servidor confere).
  */
-export function ChavesApi({ chaves }: { chaves: ChaveApiNaTela[] }) {
+export function ChavesApi({ chaves, podeCriar }: { chaves: ChaveApiNaTela[]; podeCriar: boolean }) {
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
   const [novaChave, setNovaChave] = useState<string | null>(null);
@@ -75,7 +75,7 @@ export function ChavesApi({ chaves }: { chaves: ChaveApiNaTela[] }) {
         <p className="text-muted-foreground max-w-prose text-sm">
           Cada chave dá ao agente de atendimento acesso só às operações dele (cadastrar contato, anexar fotos, agendar visita). Ela nunca vê valores, custos nem documentos de clientes.
         </p>
-        <Button type="button" onClick={() => setAberto(true)}>
+        <Button type="button" onClick={() => setAberto(true)} disabled={!podeCriar} title={podeCriar ? undefined : "Escolha quem recebe os pedidos do agente antes de criar uma chave."}>
           <Plus aria-hidden /> Nova chave
         </Button>
       </div>

@@ -23,3 +23,22 @@ export async function listarChavesApi(agora = new Date()): Promise<ChaveApiNaTel
   });
   return chaves.map((c) => ({ ...c, situacao: situacaoDaChave(c, agora) }));
 }
+
+export type ConfiguracaoDoAgente = {
+  /** Usuários ativos que podem receber os pedidos do agente. */
+  usuarios: { id: string; nome: string; login: string }[];
+  /** Os escolhidos que ainda estão ativos (na ordem guardada; o primeiro é o responsável do projeto). */
+  selecionados: string[];
+  /** Há ao menos um responsável ativo? Sem isso a criação de chave fica bloqueada. */
+  completa: boolean;
+};
+
+export async function obterConfiguracaoDoAgente(): Promise<ConfiguracaoDoAgente> {
+  const [config, usuarios] = await Promise.all([
+    prisma.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { agenteResponsaveisIds: true } }),
+    prisma.usuario.findMany({ where: { ativo: true, deletadoEm: null }, orderBy: { nome: "asc" }, select: { id: true, nome: true, login: true } }),
+  ]);
+  const ativos = new Set(usuarios.map((u) => u.id));
+  const selecionados = (config?.agenteResponsaveisIds ?? []).filter((id) => ativos.has(id));
+  return { usuarios, selecionados, completa: selecionados.length > 0 };
+}

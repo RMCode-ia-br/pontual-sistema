@@ -9,11 +9,46 @@ import type { NovaChaveApi } from "./schemas";
 
 type Tx = Prisma.TransactionClient;
 
+/** Ids dos usuários ATIVOS que a lista de responsáveis do agente cita (a lista guardada pode ter usuário já desativado). */
+export async function responsaveisAtivosDoAgente(tx: Tx): Promise<string[]> {
+  const config = await tx.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { agenteResponsaveisIds: true } });
+  const ids = config?.agenteResponsaveisIds ?? [];
+  if (ids.length === 0) return [];
+  const ativos = await tx.usuario.findMany({ where: { id: { in: ids }, ativo: true, deletadoEm: null }, select: { id: true } });
+  const ativosSet = new Set(ativos.map((u) => u.id));
+  return ids.filter((id) => ativosSet.has(id));
+}
+
+/** Escolhe quem recebe os pedidos do agente (o primeiro é o responsável do projeto). Só usuários ativos; ao menos um. */
+export async function definirResponsaveisDoAgente(tx: Tx, ator: Ator, usuarioIds: string[], ip: string | null): Promise<void> {
+  const ids = [...new Set(usuarioIds)];
+  if (ids.length === 0) throw new ErroNegocio("Escolha ao menos um responsável.");
+  const ativos = await tx.usuario.findMany({ where: { id: { in: ids }, ativo: true, deletadoEm: null }, select: { id: true } });
+  if (ativos.length !== ids.length) throw new ErroNegocio("Escolha só usuários ativos.");
+  const antes = await tx.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { agenteResponsaveisIds: true } });
+  await tx.configuracaoEmpresa.update({ where: { id: "singleton" }, data: { agenteResponsaveisIds: ids, atualizadoPorId: usuarioIdDoAtor(ator) } });
+  await registrarAuditoria(tx, {
+    usuario: null,
+    ator,
+    entidade: "ConfiguracaoEmpresa",
+    entidadeId: "singleton",
+    acao: "ATUALIZAR",
+    antes: { agenteResponsaveisIds: antes?.agenteResponsaveisIds ?? [] },
+    depois: { agenteResponsaveisIds: ids },
+    ip,
+  });
+}
+
 /**
  * Cria uma chave de API. A chave em claro volta UMA vez no retorno e nunca é guardada nem auditada: no banco fica só o hash.
+ * Exige que a lista de responsáveis do agente esteja configurada (ao menos um usuário ativo): sem ela, os pedidos do agente não
+ * teriam para quem ir. A conferência é do servidor (a tela só desabilita o botão).
  * Sob lock da tabela de chaves (advisory) para o limite de chaves ativas valer mesmo com dois cliques ao mesmo tempo.
  */
 export async function emitirChaveApi(tx: Tx, ator: Ator, dados: NovaChaveApi, ip: string | null, agora = new Date()): Promise<{ id: string; chave: string; prefixo: string }> {
+  if ((await responsaveisAtivosDoAgente(tx)).length === 0) {
+    throw new ErroNegocio("Escolha quem recebe os pedidos do agente antes de criar uma chave.");
+  }
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('chave-api:emitir'))`;
   const ativas = await tx.chaveApi.count({
     where: { deletadoEm: null, revogadaEm: null, OR: [{ expiraEm: null }, { expiraEm: { gt: agora } }] },

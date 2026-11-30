@@ -44,3 +44,24 @@ export async function limparDadosDeIntegracao(): Promise<void> {
     await c.query(`DELETE FROM "Usuario" WHERE login LIKE $1`, [`${PREFIXO_LOGIN}%`]);
   });
 }
+
+/**
+ * Fase 8-A2: criar chave de API exige a lista de responsáveis do agente configurada. Os testes que criam chave guardam a lista REAL,
+ * põem um usuário ativo no lugar e a devolvem ao fim (`restaurar`). Nunca deixam a configuração do dono alterada.
+ * `valor` null = deixa a lista VAZIA (para testar a configuração incompleta).
+ */
+export async function configurarResponsaveisDoAgente(ids?: string[]): Promise<{ usuarioId: string; restaurar: () => Promise<void> }> {
+  return comConexao(async (c) => {
+    const original = (await c.query<{ ids: string[] | null }>(`SELECT "agenteResponsaveisIds" AS ids FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0]?.ids ?? [];
+    const ativo = (await c.query<{ id: string }>(`SELECT id FROM "Usuario" WHERE ativo AND "deletadoEm" IS NULL ORDER BY "criadoEm" LIMIT 1`)).rows[0]!.id;
+    const novo = ids ?? [ativo];
+    await c.query(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = $1::text[] WHERE id = 'singleton'`, [novo]);
+    return {
+      usuarioId: ativo,
+      restaurar: () =>
+        comConexao(async (c2) => {
+          await c2.query(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = $1::text[] WHERE id = 'singleton'`, [original]);
+        }),
+    };
+  });
+}

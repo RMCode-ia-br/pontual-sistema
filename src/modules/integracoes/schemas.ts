@@ -13,3 +13,8 @@ export const novaChaveApiSchema = z.strictObject({
 export type NovaChaveApi = z.infer<typeof novaChaveApiSchema>;
 
 export const idChaveApiSchema = campoIdObrigatorio("Chave inválida.");
+
+/** Quem recebe as tarefas e as notificações dos pedidos do agente: ao menos um (a lista vazia é configuração incompleta). */
+export const responsaveisDoAgenteSchema = z.strictObject({
+  usuarioIds: z.array(campoIdObrigatorio("Usuário inválido.")).min(1, "Escolha ao menos um responsável.").max(10, "No máximo 10 responsáveis."),
+});

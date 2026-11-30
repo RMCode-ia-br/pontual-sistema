@@ -12,7 +12,7 @@ import { atorDeUsuario } from "@/lib/ator";
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
 import { emitirChaveApi, revogarChaveApi } from "@/modules/integracoes/servico";
 
-import { comConexao } from "./banco-teste";
+import { comConexao, configurarResponsaveisDoAgente } from "./banco-teste";
 
 /**
  * Fase 8-A1: núcleo `rotaV1` (autenticação, escopo, limite, corpo, Zod estrito, idempotência, erros e log). Só toca
@@ -77,9 +77,14 @@ const escrever = rotaV1({ operacao: "registrarLead", idempotente: true, corpo: C
 });
 const linhasDeTeste = () => prisma.logAuditoria.count({ where: { entidade: ENTIDADE_TESTE } });
 
-beforeAll(limpar);
+let restaurarResponsaveis: () => Promise<void>;
+beforeAll(async () => {
+  await limpar();
+  restaurarResponsaveis = (await configurarResponsaveisDoAgente()).restaurar;
+});
 afterAll(async () => {
   await limpar();
+  await restaurarResponsaveis();
   await prisma.$disconnect();
 });
 afterEach(() => {

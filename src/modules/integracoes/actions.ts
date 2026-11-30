@@ -10,8 +10,8 @@ import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissoes";
 
-import { idChaveApiSchema, novaChaveApiSchema } from "./schemas";
-import { emitirChaveApi, revogarChaveApi } from "./servico";
+import { idChaveApiSchema, novaChaveApiSchema, responsaveisDoAgenteSchema } from "./schemas";
+import { definirResponsaveisDoAgente, emitirChaveApi, revogarChaveApi } from "./servico";
 
 /**
  * Cria uma chave de API. Só o Dono/Gestão (`can` + `RECURSOS_SO_DO_DONO`). A chave em claro volta aqui uma vez, para ser
@@ -44,5 +44,23 @@ export async function revogarChaveApiAcao(idBruto: string): Promise<ResultadoAca
     await prisma.$transaction((tx) => revogarChaveApi(tx, atorDeUsuario(sessao), id.data, ip));
     revalidatePath("/configuracoes/integracoes");
     return sucesso(undefined, "Chave desligada.");
+  });
+}
+
+/**
+ * Escolhe quem recebe as tarefas e as notificações dos pedidos do agente (o primeiro é o responsável do projeto). Só o Dono/Gestão.
+ * Enquanto a lista estiver vazia a configuração é incompleta e a tela não deixa criar chave.
+ */
+export async function definirResponsaveisDoAgenteAcao(entrada: unknown): Promise<ResultadoAcao> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "editar", "chave_api")) return falha("Sem permissão.");
+  const lido = responsaveisDoAgenteSchema.safeParse(entrada ?? {});
+  if (!lido.success) return falhaDeValidacao(lido.error);
+
+  return executar("integracoes.responsaveis.definir", async () => {
+    const ip = extrairIp(await headers());
+    await prisma.$transaction((tx) => definirResponsaveisDoAgente(tx, atorDeUsuario(sessao), lido.data.usuarioIds, ip));
+    revalidatePath("/configuracoes/integracoes");
+    return sucesso(undefined, "Responsáveis salvos.");
   });
 }

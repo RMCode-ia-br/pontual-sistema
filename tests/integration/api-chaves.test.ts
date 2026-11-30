@@ -10,7 +10,7 @@ import { MAXIMO_DE_CHAVES_ATIVAS } from "@/lib/dominio/chave-api";
 import { limparDadosVencidosDaApi } from "@/modules/integracoes/manutencao";
 import { emitirChaveApi, revogarChaveApi } from "@/modules/integracoes/servico";
 
-import { comConexao } from "./banco-teste";
+import { comConexao, configurarResponsaveisDoAgente } from "./banco-teste";
 
 /**
  * Fase 8-A1: chaves de API (emitir e revogar) e a limpeza diária da API. Só toca registros com o prefixo "Int Api ".
@@ -36,9 +36,14 @@ const emitir = (nome: string, extra: { validadeDias?: number; limitePorMinuto?: 
 
 const ativasAgora = () => prisma.chaveApi.count({ where: { deletadoEm: null, revogadaEm: null, OR: [{ expiraEm: null }, { expiraEm: { gt: new Date() } }] } });
 
-beforeAll(limpar);
+let restaurarResponsaveis: () => Promise<void>;
+beforeAll(async () => {
+  await limpar();
+  restaurarResponsaveis = (await configurarResponsaveisDoAgente()).restaurar;
+});
 afterAll(async () => {
   await limpar();
+  await restaurarResponsaveis();
   await prisma.$disconnect();
 });
 

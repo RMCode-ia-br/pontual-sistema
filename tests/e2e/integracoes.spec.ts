@@ -22,13 +22,13 @@ const SEM_ACESSO = "Você não tem acesso a esta área";
 const NOME = `E2E Api UI ${randomUUID().slice(0, 8)}`;
 const FORMATO = /^pnt_[a-km-np-z2-9]{8}_[A-Za-z0-9_-]{43}$/;
 
-async function sql(consulta: string, params: unknown[] = []): Promise<void> {
+async function sql<T = unknown>(consulta: string, params: unknown[] = []): Promise<T[]> {
   const url = new URL(process.env.DIRECT_URL ?? process.env.DATABASE_URL ?? "");
   url.searchParams.delete("pgbouncer");
   const c = new Client({ connectionString: url.toString(), ssl: { rejectUnauthorized: false } });
   await c.connect();
   try {
-    await c.query(consulta, params);
+    return (await c.query(consulta, params)).rows as T[];
   } finally {
     await c.end();
   }
@@ -44,15 +44,23 @@ async function limpar() {
 }
 
 let chave = "";
+let responsaveisOriginais: string[] = [];
 
 test.beforeAll(async () => {
   await prepararUsuarioE2E({ senhaDefinitiva: true });
   await limpar();
+  // A lista REAL de responsáveis do agente é guardada e devolvida no fim; o teste começa com ela VAZIA (configuração incompleta).
+  responsaveisOriginais = (await sql<{ ids: string[] | null }>(`SELECT "agenteResponsaveisIds" AS ids FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`))[0]?.ids ?? [];
+  await sql(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = '{}' WHERE id = 'singleton'`);
   // Escritório com Configurações em "Pode excluir e desfazer": mexe em Configurações, mas NÃO em chaves de API.
   await criarUsuarioDePerfil(USUARIO_E2E_ESCRITORIO, "ESCRITORIO", { modulos: { CONFIGURACOES: { nivel: "ALTERAR", destrutivo: true } } });
 });
 
-test.afterAll(limpar);
+test.afterAll(async () => {
+  await limpar();
+  await sql(`UPDATE "ConfiguracaoEmpresa" SET "agenteResponsaveisIds" = $1::text[] WHERE id = 'singleton'`, [responsaveisOriginais]);
+  await sql(`DELETE FROM "LogAuditoria" WHERE entidade = 'ConfiguracaoEmpresa' AND "usuarioNome" = 'Usuário de Teste E2E' AND "criadoEm" > now() - interval '1 day'`);
+});
 
 test("o Dono cria a chave (mostrada uma vez), ela abre /api/v1 e a lista guarda só o prefixo", async ({ page }) => {
   await entrarEEsperarPainel(page, USUARIO_E2E.login, USUARIO_E2E.senhaNova);
@@ -63,6 +71,18 @@ test("o Dono cria a chave (mostrada uma vez), ela abre /api/v1 e a lista guarda 
 
   const nova = page.getByRole("button", { name: "Nova chave" });
   await aguardarHidratado(nova);
+
+  // Configuração INCOMPLETA (ninguém escolhido para receber os pedidos do agente): avisa e não deixa criar chave.
+  await expect(page.getByRole("alert").filter({ hasText: "Configuração incompleta" })).toBeVisible();
+  await expect(nova).toBeDisabled();
+  const escolher = page.getByRole("checkbox", { name: /e2e-usuario/ });
+  await aguardarHidratado(escolher);
+  await escolher.check();
+  await page.getByRole("button", { name: "Salvar responsáveis" }).click();
+  await expect(toast(page, /Responsáveis salvos/)).toBeVisible();
+  await expect(page.getByText("Configuração incompleta")).toHaveCount(0);
+  await expect(nova).toBeEnabled();
+
   await nova.click();
   const dialogo = page.getByRole("dialog");
   await dialogo.getByLabel("Nome da chave").fill(NOME);
