@@ -130,7 +130,7 @@ export function avisosDaObra(e: EntradaDeAvisos): string[] {
   const dataFinal = e.prazo.comPausas ?? e.prazo.previsaoProvisoria;
   if (dataFinal && e.prazo.tipoDias === "UTEIS") {
     const ano = anoSemFeriados(dataFinal, e.periodos);
-    if (ano !== null) avisos.push(`Não há feriados cadastrados em ${ano}: a conta de dias úteis pode estar errada. Cadastre-os em Configurações, Feriados e férias.`);
+    if (ano !== null) avisos.push(`Não há feriados cadastrados em ${ano}: a conta de dias úteis pode estar errada. Cadastre-os em Configurações, Feriados e bloqueios de agenda.`);
   }
 
   const ferias = e.periodos.filter((p) => p.tipo === "FERIAS_COLETIVA_FORNECEDORES");

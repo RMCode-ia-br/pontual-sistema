@@ -9,6 +9,8 @@ export type FeriadoLista = {
   nome: string;
   tipo: "FERIADO" | "FERIAS_COLETIVA_FORNECEDORES" | "OUTRO";
   ativo: boolean;
+  /** Fase 8-A4: o agente de atendimento não oferece nem marca visita neste dia ou período. */
+  bloqueiaVisitaAgente: boolean;
 };
 
 /**
@@ -25,7 +27,7 @@ export async function listarFeriados(ano: number): Promise<FeriadoLista[]> {
   return prisma.feriado.findMany({
     where: { deletadoEm: null, ...filtroDoAno(ano) },
     orderBy: [{ data: "asc" }, { nome: "asc" }],
-    select: { id: true, data: true, dataFim: true, nome: true, tipo: true, ativo: true },
+    select: { id: true, data: true, dataFim: true, nome: true, tipo: true, ativo: true, bloqueiaVisitaAgente: true },
   });
 }
 

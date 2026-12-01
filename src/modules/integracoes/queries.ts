@@ -26,7 +26,9 @@ export async function listarChavesApi(agora = new Date()): Promise<ChaveApiNaTel
 
 export type ConfiguracaoDoAgente = {
   /** Usuários ativos que podem receber os pedidos do agente. */
-  usuarios: { id: string; nome: string; login: string }[];
+  usuarios: { id: string; nome: string; login: string; /** Celular de quem confirma visita pelo WhatsApp (só dígitos, com 55), ou nulo. */ telefone: string | null }[];
+  /** Almoço, passo, antecedência, folga e limite de fotos (Fase 8-A4). */
+  agenda: { almocoInicio: string | null; almocoFim: string | null; passoMin: number; antecedenciaMin: number | null; folgaMinimaMin: number; limiteFotosPedido: number; expedienteInicio: string | null; expedienteFim: string | null };
   /** Os escolhidos que ainda estão ativos (na ordem guardada; o primeiro é o responsável do projeto). */
   selecionados: string[];
   /** Há ao menos um responsável ativo? Sem isso a criação de chave fica bloqueada. */
@@ -35,10 +37,27 @@ export type ConfiguracaoDoAgente = {
 
 export async function obterConfiguracaoDoAgente(): Promise<ConfiguracaoDoAgente> {
   const [config, usuarios] = await Promise.all([
-    prisma.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { agenteResponsaveisIds: true } }),
-    prisma.usuario.findMany({ where: { ativo: true, deletadoEm: null }, orderBy: { nome: "asc" }, select: { id: true, nome: true, login: true } }),
+    prisma.configuracaoEmpresa.findUnique({
+      where: { id: "singleton" },
+      select: { agenteResponsaveisIds: true, almocoInicio: true, almocoFim: true, visitaPassoMin: true, visitaAntecedenciaMin: true, visitaFolgaMinimaMin: true, limiteFotosPedido: true, horarioSemanaInicio: true, horarioSemanaFim: true },
+    }),
+    prisma.usuario.findMany({ where: { ativo: true, deletadoEm: null }, orderBy: { nome: "asc" }, select: { id: true, nome: true, login: true, telefone: true } }),
   ]);
   const ativos = new Set(usuarios.map((u) => u.id));
   const selecionados = (config?.agenteResponsaveisIds ?? []).filter((id) => ativos.has(id));
-  return { usuarios, selecionados, completa: selecionados.length > 0 };
+  return {
+    usuarios,
+    selecionados,
+    completa: selecionados.length > 0,
+    agenda: {
+      almocoInicio: config?.almocoInicio ?? null,
+      almocoFim: config?.almocoFim ?? null,
+      passoMin: config?.visitaPassoMin ?? 60,
+      antecedenciaMin: config?.visitaAntecedenciaMin ?? null,
+      folgaMinimaMin: config?.visitaFolgaMinimaMin ?? 120,
+      limiteFotosPedido: config?.limiteFotosPedido ?? 6,
+      expedienteInicio: config?.horarioSemanaInicio ?? null,
+      expedienteFim: config?.horarioSemanaFim ?? null,
+    },
+  };
 }

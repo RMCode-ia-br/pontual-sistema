@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 
 import { definirResponsaveisDoAgenteAcao } from "../actions";
+import { CelularDoResponsavel } from "./celular-do-responsavel";
 import type { ConfiguracaoDoAgente } from "../queries";
 
 /**
@@ -40,7 +41,7 @@ export function ResponsaveisDoAgente({ configuracao }: { configuracao: Configura
         <h2 id="responsaveis-do-agente" className="flex items-center gap-2 text-base font-semibold">
           <UserCheck className="size-4" aria-hidden /> Quem recebe os pedidos do agente
         </h2>
-        <p className="text-muted-foreground text-sm">As tarefas e as notificações dos pedidos que o agente de atendimento registra vão para estas pessoas. O primeiro escolhido é o responsável do projeto.</p>
+        <p className="text-muted-foreground text-sm">As tarefas e as notificações dos pedidos que o agente de atendimento registra vão para estas pessoas. O primeiro escolhido é o responsável do projeto. O celular de cada uma é o número que confirma as visitas pelo WhatsApp (o do agente não vale).</p>
       </div>
 
       {!configuracao.completa ? (
@@ -55,12 +56,15 @@ export function ResponsaveisDoAgente({ configuracao }: { configuracao: Configura
       <fieldset className="grid gap-2" disabled={pendente}>
         <legend className="sr-only">Responsáveis pelos pedidos do agente</legend>
         {configuracao.usuarios.map((u) => (
-          <label key={u.id} className="flex min-h-10 items-center gap-2 text-sm">
-            <input type="checkbox" className="size-4" checked={escolhidos.includes(u.id)} onChange={() => alternar(u.id)} />
-            <span>{u.nome}</span>
-            <span className="text-muted-foreground text-xs">({u.login})</span>
-            {escolhidos[0] === u.id ? <span className="bg-muted rounded px-1.5 py-0.5 text-xs">responsável do projeto</span> : null}
-          </label>
+          <div key={u.id} className="grid gap-1">
+            <label className="flex min-h-10 items-center gap-2 text-sm">
+              <input type="checkbox" className="size-4" checked={escolhidos.includes(u.id)} onChange={() => alternar(u.id)} />
+              <span>{u.nome}</span>
+              <span className="text-muted-foreground text-xs">({u.login})</span>
+              {escolhidos[0] === u.id ? <span className="bg-muted rounded px-1.5 py-0.5 text-xs">responsável do projeto</span> : null}
+            </label>
+            {escolhidos.includes(u.id) ? <CelularDoResponsavel usuarioId={u.id} nome={u.nome} inicial={u.telefone} /> : null}
+          </div>
         ))}
       </fieldset>
 

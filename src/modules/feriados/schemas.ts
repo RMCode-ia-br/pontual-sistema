@@ -28,6 +28,11 @@ export const feriadoSchema = z
     data: dataObrigatoria("Data"),
     nome: z.string().trim().min(2, "Informe o nome.").max(100, "Use no máximo 100 caracteres."),
     tipo: z.enum(["FERIADO", "FERIAS_COLETIVA_FORNECEDORES", "OUTRO"], { message: "Escolha o tipo." }),
+    /** Marca "bloqueia visita marcada pelo agente" (caixa marcada chega como "1"). Vale só para o agente de atendimento. */
+    bloqueiaVisitaAgente: z
+      .string()
+      .optional()
+      .transform((v) => v === "1" || v === "on"),
     dataFim: z
       .string()
       .trim()

@@ -15,7 +15,7 @@ import { feriadoSchema } from "../schemas";
 
 const CAMINHO = "/configuracoes/feriados";
 const idSchema = z.string().min(1).max(64);
-const campos = { id: true, data: true, dataFim: true, nome: true, tipo: true, ativo: true } as const;
+const campos = { id: true, data: true, dataFim: true, nome: true, tipo: true, ativo: true, bloqueiaVisitaAgente: true } as const;
 
 export async function criarFeriado(_anterior: ResultadoAcao | null, formData: FormData): Promise<ResultadoAcao> {
   const sessao = await exigirSessao();
@@ -29,8 +29,9 @@ export async function criarFeriado(_anterior: ResultadoAcao | null, formData: Fo
     async () => {
       const ip = extrairIp(await headers());
       await prisma.$transaction(async (tx) => {
-        // Só férias coletivas têm período; para um dia só, ignora a data final.
-        const dataFim = dados.data.tipo === "FERIAS_COLETIVA_FORNECEDORES" ? (dados.data.dataFim ?? null) : null;
+        // Férias coletivas e "outros" (o Carnaval, de sábado a quarta de cinzas) têm período; feriado é de um dia só e ignora a data final.
+        const dataFim = dados.data.tipo !== "FERIADO" ? (dados.data.dataFim ?? null) : null;
+        const bloqueiaVisitaAgente = dados.data.bloqueiaVisitaAgente;
 
         // A unicidade (data + nome) vale também para registros removidos (exclusão lógica): em vez de
         // recusar com "já existe" por algo que a pessoa não vê, restaura o registro removido.
@@ -41,7 +42,7 @@ export async function criarFeriado(_anterior: ResultadoAcao | null, formData: Fo
         if (removido) {
           const restaurado = await tx.feriado.update({
             where: { id: removido.id },
-            data: { deletadoEm: null, ativo: true, tipo: dados.data.tipo, dataFim, atualizadoPorId: sessao.id },
+            data: { deletadoEm: null, ativo: true, tipo: dados.data.tipo, dataFim, bloqueiaVisitaAgente, atualizadoPorId: sessao.id },
             select: campos,
           });
           await registrarAuditoria(tx, {
@@ -62,6 +63,7 @@ export async function criarFeriado(_anterior: ResultadoAcao | null, formData: Fo
             nome: dados.data.nome,
             tipo: dados.data.tipo,
             dataFim,
+            bloqueiaVisitaAgente,
             criadoPorId: sessao.id,
             atualizadoPorId: sessao.id,
           },
@@ -92,6 +94,29 @@ export async function alternarAtivoFeriado(idBruto: string, ativo: boolean): Pro
     });
     revalidatePath(CAMINHO);
     return sucesso(undefined, ativo ? "Ativado." : "Desativado: não conta mais nos prazos.");
+  });
+}
+
+/**
+ * Liga ou desliga a marca "bloqueia visita marcada pelo agente" (Fase 8-A4). Vale só para o agente de atendimento: o Marcelo e a equipe marcam
+ * à mão em qualquer dia. É como se responde "este feriado não bloqueia": desliga a marca, sem código.
+ */
+export async function alternarBloqueioDoAgenteFeriado(idBruto: string, bloqueia: boolean): Promise<ResultadoAcao> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "editar", "feriado")) return falha("Sem permissão.");
+  const id = idSchema.safeParse(idBruto);
+  if (!id.success) return falha("Item inválido.");
+
+  return executar("feriados.bloqueioDoAgente", async () => {
+    const ip = extrairIp(await headers());
+    await prisma.$transaction(async (tx) => {
+      const antes = await tx.feriado.findFirst({ where: { id: id.data, deletadoEm: null }, select: campos });
+      if (!antes) throw new ErroNegocio("Item não encontrado.");
+      const depois = await tx.feriado.update({ where: { id: antes.id }, data: { bloqueiaVisitaAgente: bloqueia, atualizadoPorId: sessao.id }, select: campos });
+      await registrarAuditoria(tx, { usuario: sessao, entidade: "Feriado", entidadeId: antes.id, acao: "ATUALIZAR", antes, depois, ip });
+    });
+    revalidatePath(CAMINHO);
+    return sucesso(undefined, bloqueia ? "O agente não oferece nem marca visita neste dia." : "O agente volta a oferecer visita neste dia.");
   });
 }
 

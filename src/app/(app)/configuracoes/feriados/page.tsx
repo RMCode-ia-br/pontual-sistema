@@ -7,7 +7,7 @@ import { hojeCalendario } from "@/lib/formatadores";
 import { PainelFeriados } from "@/modules/feriados/components/painel-feriados";
 import { anosComCalendarioDeFeriados, anosComFeriados, listarFeriados } from "@/modules/feriados/queries";
 
-export const metadata: Metadata = { title: "Feriados e férias" };
+export const metadata: Metadata = { title: "Feriados e bloqueios de agenda" };
 
 export default async function PaginaFeriados({ searchParams }: { searchParams: Promise<{ ano?: string }> }) {
   await exigirModulo("CONFIGURACOES");
@@ -21,7 +21,7 @@ export default async function PaginaFeriados({ searchParams }: { searchParams: P
 
   return (
     <>
-      <CabecalhoPagina titulo="Feriados e férias" descricao="Datas que afetam prazos, compras e a agenda." />
+      <CabecalhoPagina titulo="Feriados e bloqueios de agenda" descricao="Datas que afetam prazos, compras e a agenda, e os dias em que o agente de atendimento não marca visita." />
       {faltam.length > 0 ? (
         <p role="alert" className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
           Falta o calendário de feriados de {faltam.join(" e ")}. Sem ele, os prazos contam todo dia de semana como útil e a agenda de visitas do

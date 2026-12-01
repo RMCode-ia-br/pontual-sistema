@@ -55,6 +55,10 @@ export type EventoDaAgenda = {
   observacoes: string | null;
   realizadoEm: string | null;
   atualizadoEm: string;
+  /** Fase 8-A4: visita do agente? (as da equipe têm `confirmacao` nula e nascem firmes). */
+  origem: "MANUAL" | "AGENTE_WHATSAPP";
+  confirmacao: "PENDENTE" | "CONFIRMADA" | "RECUSADA" | "EXPIRADA" | null;
+  expiraEm: string | null;
 };
 
 const selecao = {
@@ -74,6 +78,9 @@ const selecao = {
   observacoes: true,
   realizadoEm: true,
   atualizadoEm: true,
+  origem: true,
+  confirmacao: true,
+  expiraEm: true,
   responsavel: { select: { nome: true } },
   equipe: { select: { nome: true } },
   cliente: { select: { nome: true } },
@@ -105,6 +112,9 @@ export function eventoParaAgenda(e: Bruto): EventoDaAgenda {
     observacoes: e.observacoes,
     realizadoEm: e.realizadoEm?.toISOString() ?? null,
     atualizadoEm: e.atualizadoEm.toISOString(),
+    origem: e.origem,
+    confirmacao: e.confirmacao,
+    expiraEm: e.expiraEm?.toISOString() ?? null,
   };
 }
 
@@ -126,6 +136,32 @@ export async function listarEventos(periodo: Intervalo, filtros: FiltrosAgenda =
     select: selecao,
   });
   return eventos.map(eventoParaAgenda);
+}
+
+/** O que a ficha mostra da confirmação de uma visita do agente (só quando ela tem confirmação). */
+export type ConfirmacaoDoEvento = {
+  codigo: string | null;
+  motivoRecusa: "HORARIO_INDISPONIVEL" | "NAO_ATENDEMOS" | null;
+  via: "AGENTE_WHATSAPP" | "TELA" | null;
+  decididaPorNome: string | null;
+  confirmadaEm: string | null;
+  presencaConfirmadaEm: string | null;
+};
+
+export async function obterConfirmacaoDoEvento(id: string): Promise<ConfirmacaoDoEvento | null> {
+  const e = await prisma.eventoAgenda.findFirst({
+    where: { id, deletadoEm: null, confirmacao: { not: null } },
+    select: { codigoConfirmacao: true, motivoRecusa: true, confirmadaVia: true, confirmadaEm: true, presencaConfirmadaEm: true, decididaPor: { select: { nome: true } } },
+  });
+  if (!e) return null;
+  return {
+    codigo: e.codigoConfirmacao,
+    motivoRecusa: e.motivoRecusa,
+    via: e.confirmadaVia,
+    decididaPorNome: e.decididaPor?.nome ?? null,
+    confirmadaEm: e.confirmadaEm?.toISOString() ?? null,
+    presencaConfirmadaEm: e.presencaConfirmadaEm?.toISOString() ?? null,
+  };
 }
 
 export async function obterEvento(id: string): Promise<EventoDaAgenda | null> {

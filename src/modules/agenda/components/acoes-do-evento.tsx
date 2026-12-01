@@ -14,10 +14,16 @@ import { moverProjeto } from "@/modules/projetos/actions/funil";
 import { excluirEvento, mudarSituacaoDoEvento } from "../actions/eventos";
 import type { StatusEvento } from "../schemas";
 
-type Props = { id: string; status: StatusEvento; tipoVisita: boolean };
+type Props = {
+  id: string;
+  status: StatusEvento;
+  tipoVisita: boolean;
+  /** Reserva do agente ainda a confirmar (ou vencida): quem decide é o painel de confirmação, não estes botões. */
+  confirmacaoEmAberto?: boolean;
+};
 
 /** Confirmar, marcar como realizado, cancelar, "não compareceu" e excluir, direto da ficha do compromisso. */
-export function AcoesDoEvento({ id, status, tipoVisita }: Props) {
+export function AcoesDoEvento({ id, status, tipoVisita, confirmacaoEmAberto = false }: Props) {
   const router = useRouter();
   const [pendente, iniciar] = useTransition();
   const [excluindo, setExcluindo] = useState(false);
@@ -61,7 +67,8 @@ export function AcoesDoEvento({ id, status, tipoVisita }: Props) {
     });
   }
 
-  const pode = (para: StatusEvento) => podeMudarSituacao(status, para);
+  // Reserva do agente a confirmar (ou vencida): "Confirmar", "Realizado" e "Não compareceu" não fazem sentido antes da decisão; só cancelar.
+  const pode = (para: StatusEvento) => podeMudarSituacao(status, para) && (!confirmacaoEmAberto || para === "CANCELADO");
 
   return (
     <>

@@ -4,6 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NIVEL_DO_VERBO, RECURSO, ROTULO_DO_MODULO, decidir, permissoesEfetivas, type PermissoesEfetivas } from "@/lib/dominio/permissoes";
+import { DECISOES_SEM_CAMPO } from "@/lib/permissoes";
 import { RECURSO_DA_LIXEIRA, TIPOS_DA_LIXEIRA } from "@/modules/lixeira/tipos";
 
 /**
@@ -167,10 +168,14 @@ function recursosDe(c: ChamadaCan, nomeDaAcao: string): string[] {
   return tipo ? [RECURSO_DA_LIXEIRA[tipo]] : [];
 }
 
-function esperadoPara(chamadas: ChamadaCan[], nomeDaAcao: string, p: PermissoesEfetivas): Esperado {
+/**
+ * `papel` entra porque UMA regra decide pelo perfil pronto e não pelo módulo: `DECISOES_SEM_CAMPO` (confirmar e recusar a visita do agente é de
+ * Dono/Gestão e Escritório; o Campo nunca, mesmo com a Agenda liberada). Vale só para o papel CAMPO.
+ */
+function esperadoPara(chamadas: ChamadaCan[], nomeDaAcao: string, p: PermissoesEfetivas, papel?: string): Esperado {
   const vereditos: Esperado[] = chamadas.map((c) => {
     const recursos = recursosDe(c, nomeDaAcao);
-    const respostas = c.verbos.flatMap((v) => recursos.map((r) => decidir(p, v, r)));
+    const respostas = c.verbos.flatMap((v) => recursos.map((r) => (papel === "CAMPO" && DECISOES_SEM_CAMPO.includes(`${v}:${r}`) ? false : decidir(p, v, r))));
     if (respostas.length === 0) return "misto";
     if (respostas.every(Boolean)) return "liberado";
     if (respostas.every((x) => !x)) return "negado";
@@ -249,9 +254,9 @@ function emMarkdown(titulo: string, lista: Item[]): string {
 const ESCRITORIO = PERFIS.find((p) => p.papel === "ESCRITORIO")!.permissoes;
 const CAMPO = PERFIS.find((p) => p.nome === "Campo")!.permissoes;
 const pesquisaveis = itens.filter((i) => !ACOES_QUE_FILTRAM.has(i.nome));
-const veredito = (i: Item, p: PermissoesEfetivas) => esperadoPara(i.chamadas, i.nome, p);
+const veredito = (i: Item, p: PermissoesEfetivas, papel?: string) => esperadoPara(i.chamadas, i.nome, p, papel);
 
-const campoPermitidas = pesquisaveis.filter((i) => veredito(i, CAMPO) === "liberado");
+const campoPermitidas = pesquisaveis.filter((i) => veredito(i, CAMPO, "CAMPO") === "liberado");
 const escritorioNegadas = pesquisaveis.filter((i) => veredito(i, ESCRITORIO) === "negado");
 const escritorioDestrutivasPermitidas = pesquisaveis.filter((i) => ehDestrutiva(i) && veredito(i, ESCRITORIO) === "liberado");
 
@@ -280,7 +285,7 @@ describe("matriz gerada: cada Server Action × cada perfil", () => {
 
       const falhas: string[] = [];
       for (const perfil of PERFIS) {
-        const esperado = esperadoPara(item.chamadas, item.nome, perfil.permissoes);
+        const esperado = esperadoPara(item.chamadas, item.nome, perfil.permissoes, perfil.papel);
         if (esperado === "misto") continue;
         estado.sessao = sessaoDe(perfil);
         let resultado: unknown;

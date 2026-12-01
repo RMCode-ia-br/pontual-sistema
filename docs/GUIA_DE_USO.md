@@ -62,13 +62,24 @@ Listas usadas em todo o sistema: linhas de alumínio, acabamentos, tipos e espes
 - **Desativar:** o item some das escolhas, mas o histórico fica. Nada é apagado.
 - **Motivo de bloqueio “justificado”:** marque quando o atraso **não é culpa da Pontual** (chuva, alvenaria, cliente...). Nesses casos, o prazo prometido é estendido.
 
-## 7. Feriados e férias (Configurações, Feriados e férias)
+## 7. Feriados e bloqueios de agenda (Configurações, Feriados e bloqueios de agenda)
 
 O sistema já traz os **feriados nacionais**. Acrescente os **municipais de Macaé**. Três tipos:
 
 - **Feriado:** desconta dias úteis nos prazos.
-- **Férias coletivas de fornecedores** (dezembro e Carnaval): aparecem na agenda e avisam ao programar compras e prazos.
-- **Outro:** só um aviso.
+- **Férias coletivas de fornecedores** (dezembro): aparecem na agenda e avisam ao programar compras e prazos. Não bloqueiam visita.
+- **Outro:** só um aviso na agenda. Aceita período (o **Carnaval**, de sábado a quarta-feira de cinzas, entra assim).
+
+Cada item tem a marca **“Bloqueia o agente”**: com ela ligada, o agente de atendimento não oferece nem marca visita naquele dia ou período (vale só para o agente: você e a equipe marcam à mão em qualquer dia). Feriados e Carnaval já vêm com a marca ligada; para liberar um feriado, desligue a marca (botão ao lado do item).
+
+## 7.1. Visitas que o agente reserva (Agenda)
+
+A visita que o agente de atendimento marca **nasce “A confirmar”**: o horário fica reservado e some da oferta para outros clientes. Na ficha da visita (Agenda) aparecem o **código**, o **prazo** e os botões **Confirmar visita**, **Horário indisponível** e **Não vamos atender**. Só o Dono/Gestão e o Escritório confirmam ou recusam. O responsável também pode responder “OK <código>” no WhatsApp do agente, do celular cadastrado em **Configurações, Integrações**.
+
+- **Vencida:** se ninguém decidir até o prazo, a reserva aparece como **Vencida**, o horário volta a ficar livre e o agente avisa o cliente.
+- **Horário indisponível:** libera o horário; o pedido continua aberto e o agente oferece outros horários.
+- **Não vamos atender:** libera o horário e **encerra o pedido** (perdido, motivo “Não atendemos”) quando ele está no início do funil, sem proposta e sem outra visita aberta; senão só a visita é recusada. Dá para **reabrir** o projeto pela ficha (“Reabrir como…”).
+- **Configurações, Integrações:** o celular de quem confirma, o almoço, o passo entre horários, a folga mínima, a antecedência e o limite de fotos por pedido (6) do agente.
 
 ## 8. Tarefas
 

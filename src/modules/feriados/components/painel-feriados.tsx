@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOff, Loader2, Plus, Power, Trash2 } from "lucide-react";
+import { Ban, CalendarOff, Loader2, Plus, Power, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -25,10 +25,10 @@ import { formatarDataCalendario } from "@/lib/formatadores";
 import { useAcaoDeFormulario } from "@/lib/hooks/usar-acao-de-formulario";
 import { cn } from "@/lib/utils";
 
-import { alternarAtivoFeriado, criarFeriado, excluirFeriado } from "../actions/feriados";
+import { alternarAtivoFeriado, alternarBloqueioDoAgenteFeriado, criarFeriado, excluirFeriado } from "../actions/feriados";
 import { TIPOS_FERIADO, type TipoFeriadoChave } from "../schemas";
 
-type Item = { id: string; data: string; dataFim: string | null; nome: string; tipo: TipoFeriadoChave; ativo: boolean };
+type Item = { id: string; data: string; dataFim: string | null; nome: string; tipo: TipoFeriadoChave; ativo: boolean; bloqueiaVisitaAgente: boolean };
 
 function FormNovo() {
   const [versao, setVersao] = useState(0);
@@ -46,7 +46,7 @@ function FormNovo() {
 
   return (
     <form key={versao} onSubmit={aoEnviar} className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
-      <Campo id="data" rotulo={tipo === "FERIAS_COLETIVA_FORNECEDORES" ? "Início" : "Data"} erro={erros.data} obrigatorio>
+      <Campo id="data" rotulo={tipo !== "FERIADO" ? "Início" : "Data"} erro={erros.data} obrigatorio>
         <Input id="data" name="data" type="date" required {...ariaDoCampo("data", erros.data)} />
       </Campo>
       <Campo id="nome" rotulo="Nome" erro={erros.nome} obrigatorio>
@@ -61,11 +61,16 @@ function FormNovo() {
           ))}
         </Selecao>
       </Campo>
-      {tipo === "FERIAS_COLETIVA_FORNECEDORES" ? (
-        <Campo id="dataFim" rotulo="Fim do período" erro={erros.dataFim}>
+      {tipo !== "FERIADO" ? (
+        <Campo id="dataFim" rotulo="Fim do período" erro={erros.dataFim} dica={tipo === "OUTRO" ? "Ex.: Carnaval, de sábado a quarta-feira de cinzas." : undefined}>
           <Input id="dataFim" name="dataFim" type="date" {...ariaDoCampo("dataFim", erros.dataFim)} />
         </Campo>
       ) : null}
+      <label key={tipo} className="flex min-h-10 items-center gap-2 text-sm sm:col-span-2 lg:col-span-4">
+        <input type="checkbox" name="bloqueiaVisitaAgente" value="1" className="size-4" defaultChecked={tipo === "FERIADO"} />
+        Bloqueia visita marcada pelo agente de atendimento
+        <span className="text-muted-foreground text-xs">(vale só para o agente; a equipe marca à mão em qualquer dia)</span>
+      </label>
       <div className="flex items-end sm:col-span-2 lg:col-span-4">
         <Button type="submit" disabled={pendente}>
           {pendente ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />} Adicionar
@@ -100,7 +105,9 @@ export function PainelFeriados({ itens, ano, anos }: { itens: Item[]; ano: numbe
     <div className="grid gap-4">
       <p className="text-muted-foreground text-sm">
         Só <strong>feriados</strong> descontam dias úteis nos prazos. Férias coletivas e “outros” aparecem como faixa na agenda e avisam ao
-        programar compras e prazos. Os feriados municipais de Macaé devem ser cadastrados aqui.
+        programar compras e prazos. Os feriados municipais de Macaé devem ser cadastrados aqui. A marca <strong>“bloqueia o agente”</strong>{" "}
+        impede o agente de atendimento de oferecer ou marcar visita no dia ou período (o Carnaval entra assim); desligue a marca de um feriado
+        que não deve bloquear. As férias coletivas dos fornecedores não bloqueiam visita.
       </p>
       <FormNovo />
 
@@ -134,8 +141,20 @@ export function PainelFeriados({ itens, ano, anos }: { itens: Item[]; ano: numbe
                 </span>
                 {f.nome}
                 {f.tipo !== "FERIADO" ? <Badge variant="secondary">{f.tipo === "OUTRO" ? "Aviso" : "Férias coletivas"}</Badge> : null}
+                {f.bloqueiaVisitaAgente ? <Badge variant="secondary">Bloqueia o agente</Badge> : null}
                 {!f.ativo ? <Badge variant="outline">Inativo</Badge> : null}
               </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={pendente}
+                onClick={() => rodar(() => alternarBloqueioDoAgenteFeriado(f.id, !f.bloqueiaVisitaAgente))}
+                aria-label={f.bloqueiaVisitaAgente ? `Liberar visita do agente em ${f.nome}` : `Bloquear visita do agente em ${f.nome}`}
+                aria-pressed={f.bloqueiaVisitaAgente}
+              >
+                <Ban aria-hidden />
+              </Button>
               <Button
                 type="button"
                 variant="ghost"

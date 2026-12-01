@@ -7,13 +7,16 @@ import { CabecalhoPagina } from "@/components/layout/cabecalho-pagina";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { exigirModulo } from "@/lib/auth/modulo";
+import { situacaoDaConfirmacaoNaTela } from "@/lib/dominio/reserva-visita";
+import { can } from "@/lib/permissoes";
 import { dataLocalDoInstante, formatarDataHora, instanteParaInputDataHora } from "@/lib/formatadores";
 import { cn } from "@/lib/utils";
 import { AcoesDoEvento } from "@/modules/agenda/components/acoes-do-evento";
+import { ConfirmacaoDaVisita } from "@/modules/agenda/components/confirmacao-da-visita";
 import { tituloDoEvento } from "@/modules/agenda/components/calendario";
 import { estiloDoEvento } from "@/modules/agenda/components/estilo-do-evento";
 import { FormEvento } from "@/modules/agenda/components/form-evento";
-import { obterEvento, obterExpediente, variaveisDaVisita } from "@/modules/agenda/queries";
+import { obterConfirmacaoDoEvento, obterEvento, obterExpediente, variaveisDaVisita } from "@/modules/agenda/queries";
 import { BotoesDeContato } from "@/modules/clientes/components/botoes-de-contato";
 import { listarMensagensProntas } from "@/modules/clientes/queries";
 import { obterConfiguracao } from "@/modules/configuracoes/queries";
@@ -44,6 +47,16 @@ export default async function PaginaEvento({ params }: { params: Promise<{ id: s
   const duracaoMin = Math.round((new Date(evento.fim).getTime() - new Date(evento.inicio).getTime()) / 60_000);
   const lembrete = OPCOES_LEMBRETE.find((o) => o.valor === String(evento.lembreteMin ?? ""))?.rotulo ?? (evento.lembreteMin ? `${evento.lembreteMin} minutos antes` : null);
   const dia = dataLocalDoInstante(evento.inicio);
+  // A mesma regra de leitura da API: reserva com prazo vencido aparece como "Vencida" na hora, sem esperar o job.
+  const confirmacao = situacaoDaConfirmacaoNaTela({ status: evento.status, confirmacao: evento.confirmacao, expiraEm: evento.expiraEm ? new Date(evento.expiraEm) : null }, new Date());
+  const detalhe = confirmacao ? await obterConfirmacaoDoEvento(evento.id) : null;
+  const como = detalhe?.via === "TELA" ? "pela tela" : "pelo WhatsApp";
+  const resumoDaConfirmacao =
+    confirmacao?.situacao === "CONFIRMADA"
+      ? `Confirmada por ${detalhe?.decididaPorNome ?? "um responsável"} ${como}${detalhe?.confirmadaEm ? ` em ${formatarDataHora(detalhe.confirmadaEm)}` : ""}.`
+      : confirmacao?.situacao === "RECUSADA"
+        ? `Recusada: ${detalhe?.motivoRecusa === "NAO_ATENDEMOS" ? "não vamos atender (o pedido é encerrado quando está no início do funil, sem proposta nem outra visita)" : "horário indisponível"}${detalhe?.decididaPorNome ? ` (${detalhe.decididaPorNome}, ${como})` : ""}.`
+        : null;
   const [cliente, config] = await Promise.all([
     evento.clienteId ? prisma.cliente.findFirst({ where: { id: evento.clienteId, deletadoEm: null }, select: { nome: true, telefone: true, whatsapp: true, email: true } }) : null,
     obterConfiguracao(),
@@ -64,7 +77,7 @@ export default async function PaginaEvento({ params }: { params: Promise<{ id: s
         descricao={`${ROTULO_TIPO_EVENTO[evento.tipo]} · ${formatarDataHora(evento.inicio)}`}
         acoes={
           <>
-            <AcoesDoEvento id={evento.id} status={evento.status} tipoVisita={evento.tipo === "VISITA_TECNICA"} />
+            <AcoesDoEvento id={evento.id} status={evento.status} tipoVisita={evento.tipo === "VISITA_TECNICA"} confirmacaoEmAberto={confirmacao?.situacao === "A_CONFIRMAR" || confirmacao?.situacao === "VENCIDA"} />
             {evento.projetoId ? (
               <Link href={`/agenda/${evento.id}/visita`} className={buttonVariants({ variant: "outline" })}>
                 <Ruler aria-hidden /> Medidas e fotos
@@ -82,7 +95,21 @@ export default async function PaginaEvento({ params }: { params: Promise<{ id: s
           {ROTULO_TIPO_EVENTO[evento.tipo]}
         </Badge>
         <Badge variant={evento.status === "CANCELADO" || evento.status === "NAO_COMPARECEU" ? "destructive" : evento.status === "REALIZADO" ? "default" : "secondary"}>{ROTULO_STATUS_EVENTO[evento.status]}</Badge>
+        {confirmacao ? (
+          <Badge variant={confirmacao.situacao === "A_CONFIRMAR" ? "outline" : confirmacao.situacao === "VENCIDA" || confirmacao.situacao === "RECUSADA" ? "destructive" : "default"}>{confirmacao.rotulo}</Badge>
+        ) : null}
       </div>
+
+      {confirmacao ? (
+        <ConfirmacaoDaVisita
+          id={evento.id}
+          situacao={confirmacao.situacao}
+          codigo={confirmacao.situacao === "A_CONFIRMAR" ? (detalhe?.codigo ?? null) : null}
+          prazo={evento.expiraEm ? formatarDataHora(evento.expiraEm) : null}
+          resumo={resumoDaConfirmacao}
+          podeDecidir={can(usuario, "confirmar", "visita") && can(usuario, "recusar", "visita")}
+        />
+      ) : null}
 
       {cliente ? (
         <div className="mb-6">

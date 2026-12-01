@@ -246,6 +246,9 @@ export const NIVEL_DO_VERBO: Readonly<Record<string, NivelDaAcao>> = {
   emitir: "DESTRUTIVO",
   /** Fase 8-A: desligar uma chave de API na hora. */
   revogar: "DESTRUTIVO",
+  /** Fase 8-A4: o Marcelo confirma ou recusa a visita que o agente reservou (Dono/Gestão e Escritório; Campo nunca: `DECISOES_SEM_CAMPO`). */
+  confirmar: "ALTERAR",
+  recusar: "ALTERAR",
 };
 
 export type Transversal = "valores" | "custo";

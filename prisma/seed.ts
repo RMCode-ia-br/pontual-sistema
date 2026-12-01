@@ -173,7 +173,8 @@ async function catalogos(): Promise<string> {
 async function feriados(): Promise<string> {
   const anoAtual = new Date().getUTCFullYear();
   const lista = feriadosDoSeed(anoAtual, anoAtual + 4);
-  await prisma.feriado.createMany({ data: lista, skipDuplicates: true });
+  // Feriados e Carnaval bloqueiam o agente de atendimento (decisões 208 e 210); férias de fornecedores não (decisão 193).
+  await prisma.feriado.createMany({ data: lista.map((f) => ({ ...f, bloqueiaVisitaAgente: f.tipo === "FERIADO" || /^Carnaval/i.test(f.nome) })), skipDuplicates: true });
   return `feriados (nacionais, RJ e Macaé): ${lista.length} (${anoAtual} a ${anoAtual + 4})`;
 }
 

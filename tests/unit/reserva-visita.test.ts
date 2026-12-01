@@ -12,6 +12,7 @@ import {
   ocupaNoMomento,
   pendenteVencida,
   prazoDaReserva,
+  situacaoDaConfirmacaoNaTela,
   statusAtualizadoVisivel,
   statusVisitaParaAgente,
   visitaEmAberto,
@@ -185,5 +186,30 @@ describe("o estado que o agente enxerga (a leitura é a verdade)", () => {
     expect(statusAtualizadoVisivel(vencida, agora)).toEqual(passado);
     expect(statusAtualizadoVisivel({ ...vencida, expiraEm: futuro }, agora)).toEqual(statusAtualizadoEm);
     expect(statusAtualizadoVisivel({ ...vencida, expiraEm: futuro, statusAtualizadoEm: null }, agora)).toEqual(atualizadoEm);
+  });
+});
+
+describe("a tela da Agenda usa a mesma regra de leitura (situacaoDaConfirmacaoNaTela)", () => {
+  const agora = em("2026-12-02T12:00");
+  const futuro = em("2026-12-02T13:00");
+  const passado = em("2026-12-02T11:00");
+  const nada: [SituacaoDoEvento, SituacaoDaConfirmacao | null, Date | null, string | null][] = [
+    ["AGENDADO", null, null, null], // visita da equipe
+    ["AGENDADO", "PENDENTE", futuro, "A_CONFIRMAR"],
+    ["AGENDADO", "PENDENTE", passado, "VENCIDA"], // vencida NA HORA, sem o job
+    ["REMARCADO", "PENDENTE", passado, "VENCIDA"],
+    ["CANCELADO", "EXPIRADA", null, "VENCIDA"], // o job já arrumou: ela continua marcada como vencida
+    ["AGENDADO", "CONFIRMADA", null, "CONFIRMADA"],
+    ["CANCELADO", "RECUSADA", null, "RECUSADA"],
+    ["CANCELADO", null, null, null],
+    ["CANCELADO", "PENDENTE", futuro, null], // cancelada pela equipe
+    ["REALIZADO", "CONFIRMADA", null, null],
+  ];
+  it.each(nada)("%s + %s (expira %s) → %s", (status, confirmacao, expiraEm, esperado) => {
+    expect(situacaoDaConfirmacaoNaTela({ status, confirmacao, expiraEm }, agora)?.situacao ?? null).toBe(esperado);
+  });
+  it("o rótulo é o texto que a tela mostra", () => {
+    expect(situacaoDaConfirmacaoNaTela({ status: "AGENDADO", confirmacao: "PENDENTE", expiraEm: passado }, agora)?.rotulo).toBe("Vencida");
+    expect(situacaoDaConfirmacaoNaTela({ status: "AGENDADO", confirmacao: "PENDENTE", expiraEm: futuro }, agora)?.rotulo).toBe("A confirmar");
   });
 });

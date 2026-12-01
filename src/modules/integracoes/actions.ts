@@ -10,8 +10,8 @@ import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissoes";
 
-import { idChaveApiSchema, novaChaveApiSchema, responsaveisDoAgenteSchema } from "./schemas";
-import { definirResponsaveisDoAgente, emitirChaveApi, revogarChaveApi } from "./servico";
+import { agendaDoAgenteSchema, idChaveApiSchema, novaChaveApiSchema, responsaveisDoAgenteSchema, telefoneDoResponsavelSchema } from "./schemas";
+import { definirResponsaveisDoAgente, definirTelefoneDoResponsavel, emitirChaveApi, revogarChaveApi, salvarAgendaDoAgente } from "./servico";
 
 /**
  * Cria uma chave de API. Só o Dono/Gestão (`can` + `RECURSOS_SO_DO_DONO`). A chave em claro volta aqui uma vez, para ser
@@ -62,5 +62,38 @@ export async function definirResponsaveisDoAgenteAcao(entrada: unknown): Promise
     await prisma.$transaction((tx) => definirResponsaveisDoAgente(tx, atorDeUsuario(sessao), lido.data.usuarioIds, ip));
     revalidatePath("/configuracoes/integracoes");
     return sucesso(undefined, "Responsáveis salvos.");
+  });
+}
+
+/**
+ * Celular de quem confirma as visitas pelo WhatsApp (o do Marcelo, DIFERENTE do número do agente). Só o Dono/Gestão. O número real é digitado
+ * aqui e nunca vai para código, teste, documento nem commit.
+ */
+export async function definirTelefoneDoResponsavelAcao(entrada: unknown): Promise<ResultadoAcao> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "editar", "chave_api")) return falha("Sem permissão.");
+  const lido = telefoneDoResponsavelSchema.safeParse(entrada ?? {});
+  if (!lido.success) return falhaDeValidacao(lido.error);
+
+  return executar("integracoes.responsaveis.telefone", async () => {
+    const ip = extrairIp(await headers());
+    await prisma.$transaction((tx) => definirTelefoneDoResponsavel(tx, atorDeUsuario(sessao), lido.data.usuarioId, lido.data.telefone, ip));
+    revalidatePath("/configuracoes/integracoes");
+    return sucesso(undefined, lido.data.telefone.trim() === "" ? "Celular apagado." : "Celular salvo.");
+  });
+}
+
+/** Almoço, passo, antecedência, folga e limite de fotos por pedido do agente. Só o Dono/Gestão. */
+export async function salvarAgendaDoAgenteAcao(entrada: unknown): Promise<ResultadoAcao> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "editar", "chave_api")) return falha("Sem permissão.");
+  const lido = agendaDoAgenteSchema.safeParse(entrada ?? {});
+  if (!lido.success) return falhaDeValidacao(lido.error);
+
+  return executar("integracoes.agenda.salvar", async () => {
+    const ip = extrairIp(await headers());
+    await prisma.$transaction((tx) => salvarAgendaDoAgente(tx, atorDeUsuario(sessao), lido.data, ip));
+    revalidatePath("/configuracoes/integracoes");
+    return sucesso(undefined, "Agenda do agente salva.");
   });
 }

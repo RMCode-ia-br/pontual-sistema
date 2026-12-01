@@ -11,7 +11,7 @@ const ABAS = [
   { titulo: "Empresa", href: "/configuracoes/empresa", modulo: "CONFIGURACOES" },
   { titulo: "Usuários", href: "/configuracoes/usuarios", modulo: "CONFIGURACOES" },
   { titulo: "Catálogos", href: "/configuracoes/catalogos", modulo: "CADASTROS" },
-  { titulo: "Feriados e férias", href: "/configuracoes/feriados", modulo: "CONFIGURACOES" },
+  { titulo: "Feriados e bloqueios de agenda", href: "/configuracoes/feriados", modulo: "CONFIGURACOES" },
   { titulo: "Modelo de etapas", href: "/configuracoes/modelo-etapas", modulo: "CONFIGURACOES" },
   { titulo: "Integrações", href: "/configuracoes/integracoes", modulo: "CONFIGURACOES", soDono: true },
   { titulo: "Modelos de texto", href: "/configuracoes/modelos-texto", modulo: "CONFIGURACOES" },

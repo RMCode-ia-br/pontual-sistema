@@ -55,6 +55,9 @@ const base: EventoDaAgenda = {
   observacoes: "Levar trena a laser.",
   realizadoEm: null,
   atualizadoEm: "2026-11-12T15:30:00.000Z",
+  origem: "MANUAL",
+  confirmacao: null,
+  expiraEm: null,
 };
 
 describe("compromisso → iCalendar", () => {
@@ -125,5 +128,25 @@ describe("formulário do compromisso", () => {
     expect(feedSchema.safeParse({}).success).toBe(true);
     expect(feedSchema.safeParse({ nome: "Celular do Marcelo" }).success).toBe(true);
     expect(feedSchema.safeParse({ nome: "x".repeat(81) }).success).toBe(false);
+  });
+});
+
+describe("visita do agente no calendário assinado (8-A4)", () => {
+  const agora = new Date("2026-12-02T12:00:00Z");
+  const doAgente = (extra: Partial<EventoDaAgenda>): EventoDaAgenda => ({ ...base, origem: "AGENTE_WHATSAPP", confirmacao: "PENDENTE", expiraEm: "2026-12-02T13:00:00.000Z", ...extra });
+
+  it("reserva em dia sai PROVISÓRIA (TENTATIVE); a vencida sai cancelada; a da equipe e a confirmada seguem CONFIRMED", () => {
+    expect(eventoParaIcs(doAgente({}), {}, agora).status).toBe("TENTATIVE");
+    expect(eventoParaIcs(doAgente({ expiraEm: "2026-12-02T11:00:00.000Z" }), {}, agora).status).toBe("CANCELLED");
+    expect(eventoParaIcs(doAgente({ confirmacao: "CONFIRMADA", expiraEm: null }), {}, agora).status).toBe("CONFIRMED");
+    expect(eventoParaIcs(base, {}, agora).status).toBe("CONFIRMED");
+    expect(eventoParaIcs(doAgente({ status: "CANCELADO", confirmacao: "RECUSADA", expiraEm: null }), {}, agora).status).toBe("CANCELLED");
+  });
+
+  it("a descrição diz que é reserva a confirmar, e nunca leva o código de confirmação nem telefone", () => {
+    const e = eventoParaIcs(doAgente({}), {}, agora);
+    expect(e.descricao).toContain("A confirmar (reserva do agente)");
+    expect(JSON.stringify(e)).not.toMatch(/codigo|telefone/i);
+    expect(eventoParaIcs(doAgente({ expiraEm: "2026-12-02T11:00:00.000Z" }), {}, agora).descricao).toContain("Reserva vencida");
   });
 });

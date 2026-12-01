@@ -222,7 +222,8 @@ export async function editarEvento(_anterior: ResultadoAcao<{ id: string }> | nu
           local,
           lembreteMin: dados.lembreteMin ?? null,
           observacoes: dados.observacoes ?? null,
-          ...(remarcou ? { status: "REMARCADO" as const } : {}),
+          // Remarcar muda o horário que o agente (visita dele) tem guardado: `statusAtualizadoEm` faz a visita aparecer em `atualizadasDesde`.
+          ...(remarcou ? { status: "REMARCADO" as const, statusAtualizadoEm: new Date() } : {}),
           // Trocar a obra ou o cliente do compromisso desliga a etapa e o chamado que ele cumpria (eram de outra obra/cliente).
           ...(antes.projetoId !== (projeto?.id ?? null) ? { etapaProjetoId: null } : {}),
           ...(antes.clienteId !== clienteId ? { chamadoId: null } : {}),
@@ -266,7 +267,12 @@ export async function mudarSituacaoDoEvento(entrada: unknown): Promise<Resultado
         throw new ErroNegocio(`Este compromisso está ${ROTULO_STATUS_EVENTO[antes.status].toLowerCase()} e não muda mais de situação. Para refazer, agende de novo.`);
       }
       const agora = new Date();
-      await tx.eventoAgenda.update({ where: { id }, data: { status, realizadoEm: status === "REALIZADO" ? agora : null, atualizadoPorId: sessao.id } });
+      // `statusAtualizadoEm`: o agente descobre a mudança (cancelada, realizada...) em `atualizadasDesde`. Cancelar zera `confirmacao`: o horário e o código
+      // da reserva do agente se liberam (o índice único do código é só das pendentes).
+      await tx.eventoAgenda.update({
+        where: { id },
+        data: { status, realizadoEm: status === "REALIZADO" ? agora : null, statusAtualizadoEm: agora, ...(status === "CANCELADO" ? { confirmacao: null } : {}), atualizadoPorId: sessao.id },
+      });
       await registrarAuditoria(tx, { usuario: sessao, entidade: "EventoAgenda", entidadeId: id, acao: "ATUALIZAR", antes: { status: antes.status }, depois: { status }, ip });
       if (antes.projeto) {
         await registrarInteracao(tx, {

@@ -3,9 +3,11 @@ import { usuarioIdDoAtor, type Ator } from "@/lib/ator";
 import { gerarChaveApi } from "@/lib/api-v1/chave";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { ErroNegocio } from "@/lib/acoes";
+import { minutosDoHorario } from "@/lib/dominio/agenda";
 import { LIMITE_PADRAO_POR_MINUTO, MAXIMO_DE_CHAVES_ATIVAS, expiraEmDeValidade } from "@/lib/dominio/chave-api";
+import { telefoneBrasileiroParaAgente } from "@/lib/dominio/telefone-agente";
 
-import type { NovaChaveApi } from "./schemas";
+import type { AgendaDoAgente, NovaChaveApi } from "./schemas";
 
 type Tx = Prisma.TransactionClient;
 
@@ -101,6 +103,81 @@ export async function revogarChaveApi(tx: Tx, ator: Ator, id: string, ip: string
     entidadeId: chave.id,
     acao: "REVOGAR",
     antes: { nome: chave.nome, prefixo: chave.prefixo },
+    ip,
+  });
+}
+
+/**
+ * Guarda o celular de um usuário ativo (quem responde "OK <código>" no WhatsApp). Vazio apaga. Só dígitos, com 55 (o servidor normaliza). O
+ * número da empresa/agente é RECUSADO aqui: a confirmação tem de vir do celular de uma PESSOA, nunca do número do próprio agente. A auditoria
+ * guarda só se havia telefone (nunca o número).
+ */
+export async function definirTelefoneDoResponsavel(tx: Tx, ator: Ator, usuarioId: string, telefoneDigitado: string, ip: string | null): Promise<void> {
+  const usuario = await tx.usuario.findFirst({ where: { id: usuarioId, ativo: true, deletadoEm: null }, select: { id: true, telefone: true } });
+  if (!usuario) throw new ErroNegocio("Escolha um usuário ativo.");
+  let telefone: string | null = null;
+  if (telefoneDigitado.trim() !== "") {
+    const t = telefoneBrasileiroParaAgente(telefoneDigitado);
+    if (!t) throw new ErroNegocio("Informe um celular brasileiro com DDD (exemplo: 22 99999-0000).", { telefone: "Celular inválido." });
+    const empresa = await tx.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { telefone: true, whatsapp: true } });
+    const daEmpresa = [empresa?.telefone, empresa?.whatsapp].flatMap((n) => (n ? (telefoneBrasileiroParaAgente(n)?.variantes ?? []) : []));
+    if (t.variantes.some((v) => daEmpresa.includes(v))) {
+      throw new ErroNegocio("Este é o número da empresa (o do agente). Informe o celular da PESSOA que confirma as visitas.", { telefone: "Número da empresa não vale." });
+    }
+    telefone = t.e164.replace(/\D/g, "");
+  }
+  await tx.usuario.update({ where: { id: usuarioId }, data: { telefone, atualizadoPorId: usuarioIdDoAtor(ator) } });
+  await registrarAuditoria(tx, {
+    usuario: null,
+    ator,
+    entidade: "Usuario",
+    entidadeId: usuarioId,
+    acao: "ATUALIZAR",
+    antes: { telefoneDeConfirmacao: usuario.telefone !== null },
+    depois: { telefoneDeConfirmacao: telefone !== null },
+    ip,
+  });
+}
+
+/** Almoço, passo, antecedência, folga e limite de fotos do agente. O almoço precisa caber dentro do expediente. */
+export async function salvarAgendaDoAgente(tx: Tx, ator: Ator, dados: AgendaDoAgente, ip: string | null): Promise<void> {
+  const antes = await tx.configuracaoEmpresa.findUnique({
+    where: { id: "singleton" },
+    select: { horarioSemanaInicio: true, horarioSemanaFim: true, almocoInicio: true, almocoFim: true, visitaPassoMin: true, visitaAntecedenciaMin: true, visitaFolgaMinimaMin: true, limiteFotosPedido: true },
+  });
+  if (dados.almocoInicio !== null && dados.almocoFim !== null) {
+    const ini = minutosDoHorario(antes?.horarioSemanaInicio);
+    const fim = minutosDoHorario(antes?.horarioSemanaFim);
+    const a = minutosDoHorario(dados.almocoInicio)!;
+    const b = minutosDoHorario(dados.almocoFim)!;
+    if (ini === null || fim === null || a <= ini || b >= fim) {
+      throw new ErroNegocio(`O almoço precisa ficar dentro do expediente (${antes?.horarioSemanaInicio ?? "?"} às ${antes?.horarioSemanaFim ?? "?"}).`, { almocoInicio: "Fora do expediente." });
+    }
+  }
+  const depois = {
+    almocoInicio: dados.almocoInicio,
+    almocoFim: dados.almocoFim,
+    visitaPassoMin: dados.passoMin,
+    visitaAntecedenciaMin: dados.antecedenciaMin,
+    visitaFolgaMinimaMin: dados.folgaMinimaMin,
+    limiteFotosPedido: dados.limiteFotosPedido,
+  };
+  await tx.configuracaoEmpresa.update({ where: { id: "singleton" }, data: { ...depois, atualizadoPorId: usuarioIdDoAtor(ator) } });
+  await registrarAuditoria(tx, {
+    usuario: null,
+    ator,
+    entidade: "ConfiguracaoEmpresa",
+    entidadeId: "singleton",
+    acao: "ATUALIZAR",
+    antes: {
+      almocoInicio: antes?.almocoInicio ?? null,
+      almocoFim: antes?.almocoFim ?? null,
+      visitaPassoMin: antes?.visitaPassoMin,
+      visitaAntecedenciaMin: antes?.visitaAntecedenciaMin ?? null,
+      visitaFolgaMinimaMin: antes?.visitaFolgaMinimaMin,
+      limiteFotosPedido: antes?.limiteFotosPedido,
+    },
+    depois,
     ip,
   });
 }

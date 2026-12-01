@@ -172,3 +172,30 @@ export function statusAtualizadoVisivel(e: EstadoDoEvento & { statusAtualizadoEm
   if (pendenteVencida(e, agora)) return e.expiraEm!;
   return e.statusAtualizadoEm ?? e.atualizadoEm;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A tela da Agenda enxerga a confirmação pela MESMA regra de leitura da API
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type SituacaoNaTela = { situacao: "A_CONFIRMAR" | "VENCIDA" | "CONFIRMADA" | "RECUSADA"; rotulo: string };
+
+/**
+ * Como a tela mostra a confirmação de uma visita do agente. É a mesma regra do contrato (`statusVisitaParaAgente`): reserva com prazo
+ * vencido aparece como "Vencida" NA HORA, sem esperar o job que arruma o estado gravado. Visita da equipe (sem confirmação), cancelada
+ * ou realizada: `null` (a tela mostra só a situação comum do compromisso).
+ */
+export function situacaoDaConfirmacaoNaTela(e: EstadoDoEvento, agora: Date): SituacaoNaTela | null {
+  if (e.confirmacao === null) return null;
+  switch (statusVisitaParaAgente(e, agora)) {
+    case "PENDENTE_CONFIRMACAO":
+      return { situacao: "A_CONFIRMAR", rotulo: "A confirmar" };
+    case "EXPIRADA":
+      return { situacao: "VENCIDA", rotulo: "Vencida" };
+    case "RECUSADA":
+      return { situacao: "RECUSADA", rotulo: "Recusada" };
+    case "CONFIRMADA":
+      return { situacao: "CONFIRMADA", rotulo: "Confirmada" };
+    default:
+      return null;
+  }
+}

@@ -119,7 +119,7 @@ export const MENU: GrupoMenu[] = [
       { titulo: "Empresa", href: "/configuracoes/empresa", modulo: "CONFIGURACOES" },
       { titulo: "Usuários", href: "/configuracoes/usuarios", modulo: "CONFIGURACOES" },
       { titulo: "Modelos de texto", href: "/configuracoes/modelos-texto", modulo: "CONFIGURACOES" },
-      { titulo: "Feriados e férias", href: "/configuracoes/feriados", modulo: "CONFIGURACOES" },
+      { titulo: "Feriados e bloqueios de agenda", href: "/configuracoes/feriados", modulo: "CONFIGURACOES" },
       { titulo: "Modelo de etapas", href: "/configuracoes/modelo-etapas", modulo: "CONFIGURACOES" },
       { titulo: "Integrações/API", href: "/configuracoes/integracoes", modulo: "CONFIGURACOES" },
       { titulo: "Importação", href: "/configuracoes/importacao", modulo: "CONFIGURACOES" },

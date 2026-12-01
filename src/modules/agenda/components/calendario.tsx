@@ -2,6 +2,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import Link from "next/link";
 
 import { partesLocais, periodosQueCobrem, type PeriodoDoCalendario } from "@/lib/dominio/agenda";
+import { situacaoDaConfirmacaoNaTela } from "@/lib/dominio/reserva-visita";
 import { distribuirEmColunas, gradeDoMes, mesmoMes } from "@/lib/dominio/calendario";
 import { FUSO_PADRAO } from "@/lib/formatadores";
 import { cn } from "@/lib/utils";
@@ -24,8 +25,19 @@ export function tituloDoEvento(e: EventoDaAgenda): string {
   return e.titulo || `${ROTULO_TIPO_EVENTO[e.tipo]}${e.clienteNome ? ` — ${e.clienteNome}` : ""}`;
 }
 
+/** Reserva do agente: "A confirmar" ou "Vencida" (mesma regra de leitura da API); visita da equipe e as demais: nada. */
+function situacaoDoEvento(e: EventoDaAgenda) {
+  return situacaoDaConfirmacaoNaTela({ status: e.status, confirmacao: e.confirmacao, expiraEm: e.expiraEm ? new Date(e.expiraEm) : null }, new Date());
+}
+
+/** Situação que a grade mostra: a da confirmação enquanto a reserva está a confirmar ou vencida; senão a do compromisso. */
+function rotuloDaSituacao(e: EventoDaAgenda): string {
+  const s = situacaoDoEvento(e);
+  return s && (s.situacao === "A_CONFIRMAR" || s.situacao === "VENCIDA") ? s.rotulo : ROTULO_STATUS_EVENTO[e.status];
+}
+
 const dicaDoEvento = (e: EventoDaAgenda) =>
-  `${hora(e.inicio)}–${hora(e.fim)} · ${tituloDoEvento(e)} · ${ROTULO_STATUS_EVENTO[e.status]}${e.responsavelNome ? ` · ${e.responsavelNome}` : ""}`;
+  `${hora(e.inicio)}–${hora(e.fim)} · ${tituloDoEvento(e)} · ${rotuloDaSituacao(e)}${e.responsavelNome ? ` · ${e.responsavelNome}` : ""}`;
 
 function eventosDoDia(eventos: EventoDaAgenda[], dia: string): EventoDaAgenda[] {
   return eventos.filter((e) => partesLocais(new Date(e.inicio)).data === dia);
@@ -58,8 +70,13 @@ function FaixasDoDia({ dia, periodos, compacto = false }: { dia: string; periodo
 
 function ChipDoEvento({ e }: { e: EventoDaAgenda }) {
   return (
-    <Link href={`/agenda/${e.id}`} title={dicaDoEvento(e)} className={cn("block truncate rounded px-1.5 py-0.5 text-xs hover:brightness-95", estiloDoEvento(e.tipo, e.status))}>
+    <Link
+      href={`/agenda/${e.id}`}
+      title={dicaDoEvento(e)}
+      className={cn("block truncate rounded px-1.5 py-0.5 text-xs hover:brightness-95", estiloDoEvento(e.tipo, e.status), situacaoDoEvento(e)?.situacao === "VENCIDA" && "line-through opacity-60", situacaoDoEvento(e)?.situacao === "A_CONFIRMAR" && "border-dashed")}
+    >
       <span className="tabular-nums">{hora(e.inicio)}</span> {tituloDoEvento(e)}
+      {situacaoDoEvento(e)?.situacao === "A_CONFIRMAR" ? <span className="ml-1 font-medium">(a confirmar)</span> : null}
     </Link>
   );
 }
@@ -244,7 +261,7 @@ export function ListaDaAgenda({ eventos, periodos, hoje }: { eventos: EventoDaAg
                     </span>
                   </span>
                   <span className="text-xs opacity-80">
-                    {ROTULO_TIPO_EVENTO[e.tipo]} · {ROTULO_STATUS_EVENTO[e.status]}
+                    {ROTULO_TIPO_EVENTO[e.tipo]} · {rotuloDaSituacao(e)}
                     {e.responsavelNome ? ` · ${e.responsavelNome}` : ""}
                     {e.local ? ` · ${e.local}` : ""}
                   </span>

@@ -37,7 +37,14 @@ export const ACOES_DESTRUTIVAS: readonly { acao: string; recurso: string; descri
  */
 export const RECURSOS_SO_DO_DONO: readonly string[] = ["chave_api"];
 
+/**
+ * Decisões (`acao:recurso`) que o perfil Campo NUNCA toma, mesmo com a Agenda liberada por ajuste (Fase 8-A4, decisão 212): confirmar ou
+ * recusar a visita que o agente reservou é do Dono/Gestão e do Escritório. O papel é o perfil pronto; o ajuste por módulo não o muda.
+ */
+export const DECISOES_SEM_CAMPO: readonly string[] = ["confirmar:visita", "recusar:visita"];
+
 export function can(usuario: UsuarioParaPermissao, acao: string, recurso?: string): boolean {
   if (recurso && RECURSOS_SO_DO_DONO.includes(recurso) && usuario.papel !== "ADMIN") return false;
+  if (recurso && usuario.papel === "CAMPO" && DECISOES_SEM_CAMPO.includes(`${acao}:${recurso}`)) return false;
   return decidir(permissoesDe(usuario), acao, recurso);
 }
