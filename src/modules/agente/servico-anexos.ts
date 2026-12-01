@@ -10,10 +10,14 @@ import { registrarAuditoria } from "@/lib/auditoria";
 import {
   CATEGORIA_ANEXO_DO_AGENTE,
   EXTENSAO_DO_MIME,
+  LIMITE_DE_FOTOS_PADRAO,
+  MIMES_DE_FOTO,
   TAMANHO_MAXIMO_DO_ANEXO_BYTES,
   type MimeDoAgente,
+  ehMimeDeFoto,
   nomeFinalDoAnexo,
   prazoDoEnvio,
+  vagasDeFoto,
   vagasNaCota,
 } from "@/lib/dominio/anexos-agente";
 import { processarFotoDoAgente, type FormatoDeFoto } from "@/lib/imagem/foto-agente";
@@ -27,6 +31,21 @@ type Tx = Prisma.TransactionClient;
 type Contexto = { ip: string | null; agora: Date };
 
 export type EnvioAutorizado = { envioId: string; url: string; metodo: "PUT"; cabecalhos: Record<string, string>; expiraEm: string };
+
+/** Fotos por pedido que o agente pode enviar (Configurações > Integrações; padrão 6). PDF e DWG não contam. */
+async function limiteDeFotos(tx: Tx): Promise<number> {
+  const config = await tx.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { limiteFotosPedido: true } });
+  return config?.limiteFotosPedido ?? LIMITE_DE_FOTOS_PADRAO;
+}
+
+function mensagemDoLimiteDeFotos(limite: number): string {
+  return `Este pedido já tem o máximo de ${limite} fotos. Não envie mais fotos: avise o cliente e siga o atendimento (PDF e DWG não contam).`;
+}
+
+/** Fotos do agente já anexadas e vivas no projeto (só JPEG, PNG e WEBP). */
+function fotosVivasDoProjeto(tx: Tx, projetoId: string): Promise<number> {
+  return tx.anexo.count({ where: { entidadeTipo: "Projeto", entidadeId: projetoId, categoria: CATEGORIA_ANEXO_DO_AGENTE, deletadoEm: null, mime: { in: [...MIMES_DE_FOTO] } } });
+}
 
 async function exigirProjeto(tx: Tx, projetoId: string) {
   const projeto = await tx.projeto.findFirst({ where: { id: projetoId, deletadoEm: null }, select: { id: true } });
@@ -44,6 +63,17 @@ export async function iniciarEnvio(tx: Tx, ator: Ator, projetoId: string, dados:
   if (!chaveApiId) throw new Error("O envio de anexo da API só vale para uma chave de API.");
   await exigirProjeto(tx, projetoId);
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`anexo-agente:${projetoId}`}))`;
+
+  // Limite de FOTOS por pedido (6): só JPEG, PNG e WEBP contam. É conferido aqui (para o agente não subir arquivo à toa) e, de forma
+  // definitiva, na confirmação, sob o mesmo bloqueio do projeto. O teto geral de 30 anexos continua abaixo, como segurança.
+  if (ehMimeDeFoto(dados.mimeType)) {
+    const limite = await limiteDeFotos(tx);
+    const [fotos, fotosPendentes] = await Promise.all([
+      fotosVivasDoProjeto(tx, projetoId),
+      tx.envioAnexoApi.count({ where: { projetoId, confirmadoEm: null, removidoEm: null, expiraEm: { gt: ctx.agora }, mimeDeclarado: { in: [...MIMES_DE_FOTO] } } }),
+    ]);
+    if (vagasDeFoto(fotos, fotosPendentes, limite) < 1) throw new ErroApi("LIMITE_DE_FOTOS", mensagemDoLimiteDeFotos(limite));
+  }
 
   const [vivos, pendentes] = await Promise.all([
     tx.anexo.count({ where: { entidadeTipo: "Projeto", entidadeId: projetoId, categoria: CATEGORIA_ANEXO_DO_AGENTE, deletadoEm: null } }),
@@ -73,7 +103,7 @@ export async function iniciarEnvio(tx: Tx, ator: Ator, projetoId: string, dados:
 }
 
 /** Recusa o arquivo enviado: apaga o objeto do Storage (nada recusado fica guardado) e responde 422. */
-async function recusar(caminho: string, codigo: "TIPO_NAO_ACEITO" | "DADOS_INVALIDOS", mensagem: string): Promise<never> {
+async function recusar(caminho: string, codigo: "TIPO_NAO_ACEITO" | "DADOS_INVALIDOS" | "LIMITE_DE_FOTOS", mensagem: string): Promise<never> {
   await removerObjeto(caminho);
   throw new ErroApi(codigo, mensagem);
 }
@@ -120,6 +150,14 @@ export async function confirmarEnvio(tx: Tx, ator: Ator, projetoId: string, envi
   const ehFoto = real === "JPEG" || real === "PNG" || real === "WEBP";
   if (!ehFoto && info.mime.split(";")[0]!.trim().toLowerCase() !== envio.mimeDeclarado) {
     return recusar(envio.caminho, "DADOS_INVALIDOS", "O Content-Type do PUT não é o declarado no pedido de envio. O arquivo foi apagado: peça um novo envio e faça o PUT com o mesmo Content-Type.");
+  }
+
+  // Barreira DEFINITIVA do limite de fotos: sob o mesmo bloqueio do projeto do passo 1, confirmações simultâneas nunca passam do limite.
+  // (O bloqueio do envio vem antes e o do projeto depois; o passo 1 só toma o do projeto: não há ciclo.)
+  if (ehFoto) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`anexo-agente:${projetoId}`}))`;
+    const limite = await limiteDeFotos(tx);
+    if ((await fotosVivasDoProjeto(tx, projetoId)) >= limite) return recusar(envio.caminho, "LIMITE_DE_FOTOS", mensagemDoLimiteDeFotos(limite));
   }
 
   // Foto: reduz, tira os metadados e grava um objeto novo.

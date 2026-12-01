@@ -421,3 +421,6 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 - [ ] **Envio recusado conta na cota por até 15 minutos:** a recusa lança erro (a transação desfaz), então não dá para marcar o envio como encerrado na hora; ele deixa de contar quando o prazo vence. Baixo impacto (30 vagas).
 - [ ] **I/O de rede dentro da transação da confirmação** (download, sharp, gravação) segura uma conexão por alguns segundos; com limite de 60 req/min por chave não esgota o pool hoje. Se a API crescer, ler e processar antes da transação.
 - [ ] **Nome com acento ou `%` pode sair com codificação dupla no download** (`criarUrlDeDownload`; fora do escopo da 8-A3, vale para todos os anexos do app).
+
+## Fase 8-A4: visitas do agente (da construção; a revisão sênior avalia)
+- [ ] **Duas reservas pendentes do mesmo projeto NÃO são bloqueadas:** `POST /visitas` com chaves diferentes para o mesmo projeto cria duas visitas pendentes (cada uma ocupa o seu horário até o prazo vencer ou alguém recusar). O agente deve usar o PATCH para remarcar, mas um erro dele (ou uma repetição com chave nova) segura dois horários. **A revisão sênior deve avaliar um bloqueio de UMA visita aberta por projeto** (a segunda recebe 409 pedindo remarcar a primeira), com o cuidado de não travar o caso legítimo de visita nova depois de uma recusada ou vencida.

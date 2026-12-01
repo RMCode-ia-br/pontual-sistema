@@ -74,6 +74,8 @@ async function limpar() {
 let sequencia = 0;
 const base = Date.now() % 1_000_000;
 const codigo = () => `P-9999-${base * 100 + sequencia++}`;
+/** Projeto novo só deste teste (o limite de 6 fotos por pedido vale por projeto, então testes que mandam foto recusada não dividem o projeto A). */
+const novoProjetoDeTeste = async (titulo: string) => (await prisma.projeto.create({ data: { codigo: codigo(), titulo: `${PREFIXO} ${titulo}`, clienteId }, select: { id: true } })).id;
 
 beforeAll(async () => {
   await limpar();
@@ -226,8 +228,8 @@ describe("envio em dois passos: foto, PDF e DWG", () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 describe("arquivo recusado: tipo falso, HEIC, tamanho", () => {
-  const recusado = async (envio: Envio, status: number, codigo: string) => {
-    const r = await confirmar(projetoA, envio.envioId);
+  const recusado = async (envio: Envio, status: number, codigo: string, projetoId = projetoA) => {
+    const r = await confirmar(projetoId, envio.envioId);
     const corpo = await r.json();
     expect([r.status, corpo.codigo], JSON.stringify(corpo)).toEqual([status, codigo]);
     expect(conferirContrato("anexarArquivo", status, corpo)).toEqual([]);
@@ -256,15 +258,18 @@ describe("arquivo recusado: tipo falso, HEIC, tamanho", () => {
 
   it("HEIC (foto do iPhone) é recusado com mensagem clara, mesmo declarado como JPEG; declarar image/heic já é 422 na entrada", async () => {
     const heic = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic"), Buffer.alloc(40)]);
-    const corpo = await recusado(await enviar(projetoA, "iphone.jpg", "image/jpeg", heic), 422, "TIPO_NAO_ACEITO");
+    // Projeto próprio: com o limite de 6 fotos por pedido (8-A4), as fotos dos testes anteriores esgotariam o projeto A.
+    const projeto = await novoProjetoDeTeste("HEIC");
+    const corpo = await recusado(await enviar(projeto, "iphone.jpg", "image/jpeg", heic), 422, "TIPO_NAO_ACEITO", projeto);
     expect(corpo.mensagem).toContain("HEIC");
-    const r = await iniciar(projetoA, { nomeArquivo: "iphone.heic", mimeType: "image/heic", tamanhoBytes: 1000 });
+    const r = await iniciar(projeto, { nomeArquivo: "iphone.heic", mimeType: "image/heic", tamanhoBytes: 1000 });
     expect([r.status, (await r.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
   });
 
   it("imagem truncada (assinatura certa, corpo quebrado) é recusada", async () => {
     const inteira = await sharp({ create: { width: 800, height: 600, channels: 3, background: "#abcdef" } }).jpeg().toBuffer();
-    await recusado(await enviar(projetoA, "quebrada.jpg", "image/jpeg", inteira.subarray(0, 150)), 422, "TIPO_NAO_ACEITO");
+    const projeto = await novoProjetoDeTeste("truncada");
+    await recusado(await enviar(projeto, "quebrada.jpg", "image/jpeg", inteira.subarray(0, 150)), 422, "TIPO_NAO_ACEITO", projeto);
   });
 
   it("tamanho acima de 10 MB é recusado na entrada (422); arquivo MAIOR que o declarado é recusado na confirmação e apagado; o bucket também barra 10,5 MB", async () => {
@@ -541,8 +546,9 @@ describe("revisão com pistas (8-A3)", () => {
 
   it("imagem acima de 40 megapixels é recusada com mensagem clara e o objeto sai do Storage", async () => {
     const enorme = await sharp({ create: { width: 7000, height: 7000, channels: 3, background: "#fff" } }).png().toBuffer();
-    const envio = await enviar(projetoA, "enorme.png", "image/png", enorme);
-    const r = await confirmar(projetoA, envio.envioId);
+    const projeto = await novoProjetoDeTeste("40 megapixels");
+    const envio = await enviar(projeto, "enorme.png", "image/png", enorme);
+    const r = await confirmar(projeto, envio.envioId);
     const corpo = await r.json();
     expect([r.status, corpo.codigo]).toEqual([422, "TIPO_NAO_ACEITO"]);
     expect(corpo.mensagem).toMatch(/megapixels/);

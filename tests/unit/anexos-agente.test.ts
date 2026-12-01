@@ -2,7 +2,18 @@ import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 
 import { ErroNegocio } from "@/lib/acoes";
-import { EXTENSAO_DO_MIME, LIMITE_DE_ANEXOS_DO_AGENTE, MIMES_DO_AGENTE, PRAZO_DO_ENVIO_MINUTOS, nomeFinalDoAnexo, prazoDoEnvio, vagasNaCota } from "@/lib/dominio/anexos-agente";
+import {
+  EXTENSAO_DO_MIME,
+  LIMITE_DE_ANEXOS_DO_AGENTE,
+  LIMITE_DE_FOTOS_PADRAO,
+  MIMES_DO_AGENTE,
+  PRAZO_DO_ENVIO_MINUTOS,
+  ehMimeDeFoto,
+  nomeFinalDoAnexo,
+  prazoDoEnvio,
+  vagasDeFoto,
+  vagasNaCota,
+} from "@/lib/dominio/anexos-agente";
 import { processarFotoDoAgente } from "@/lib/imagem/foto-agente";
 import { MIME_DO_TIPO_REAL, tipoRealDoArquivo } from "@/lib/storage/tipo-real";
 
@@ -182,5 +193,22 @@ describe("temCaractereNul (corpo da API)", () => {
     expect(temCaractereNul(fundo)).toBe(false);
     expect(temCaractereNul(JSON.parse("[".repeat(20000) + '"x\\u0000"' + "]".repeat(20000)))).toBe(true);
     expect(temCaractereNul({ texto: "normal \\u0000 escapado como texto literal", n: 1, b: true, z: null })).toBe(false);
+  });
+});
+
+describe("limite de fotos por pedido (8-A4, B6)", () => {
+  it("só JPEG, PNG e WEBP contam; PDF e DWG não", () => {
+    for (const m of ["image/jpeg", "image/png", "image/webp"]) expect(ehMimeDeFoto(m)).toBe(true);
+    for (const m of ["application/pdf", "image/vnd.dwg", "image/heic", "image/gif", ""]) expect(ehMimeDeFoto(m)).toBe(false);
+  });
+
+  it("vagas = limite − fotos vivas − envios de foto pendentes, nunca negativo (padrão 6)", () => {
+    expect(LIMITE_DE_FOTOS_PADRAO).toBe(6);
+    expect(vagasDeFoto(0, 0)).toBe(6);
+    expect(vagasDeFoto(5, 0)).toBe(1); // a 6ª passa
+    expect(vagasDeFoto(6, 0)).toBe(0); // a 7ª não
+    expect(vagasDeFoto(4, 2)).toBe(0); // envios pendentes ocupam vaga
+    expect(vagasDeFoto(9, 3)).toBe(0);
+    expect(vagasDeFoto(1, 1, 3)).toBe(1);
   });
 });

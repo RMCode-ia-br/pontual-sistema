@@ -44,6 +44,21 @@ export function nomeFinalDoAnexo(nomeDeclarado: string, extensaoReal: string): s
   return `${Array.from(base).slice(0, 100).join("")}.${extensaoReal}`;
 }
 
+/** Fotos por pedido (projeto) que o agente pode enviar, por padrão (Marcelo, 2026-11-30). O valor vivo está em Configurações > Integrações. */
+export const LIMITE_DE_FOTOS_PADRAO = 6;
+
+/** Só estes tipos contam no limite de fotos: PDF e DWG ficam de fora (o teto de 30 anexos continua valendo para tudo). */
+export const MIMES_DE_FOTO = ["image/jpeg", "image/png", "image/webp"] as const;
+
+export function ehMimeDeFoto(mime: string): boolean {
+  return (MIMES_DE_FOTO as readonly string[]).includes(mime);
+}
+
+/** Quantas fotos ainda cabem no pedido (as já anexadas mais os envios de foto pendentes). Nunca negativo. */
+export function vagasDeFoto(fotosVivas: number, enviosDeFotoPendentes: number, limite = LIMITE_DE_FOTOS_PADRAO): number {
+  return Math.max(0, limite - fotosVivas - enviosDeFotoPendentes);
+}
+
 /** Quantos envios ainda cabem no projeto. Nunca negativo. */
 export function vagasNaCota(anexosVivos: number, enviosPendentes: number, limite = LIMITE_DE_ANEXOS_DO_AGENTE): number {
   return Math.max(0, limite - anexosVivos - enviosPendentes);
