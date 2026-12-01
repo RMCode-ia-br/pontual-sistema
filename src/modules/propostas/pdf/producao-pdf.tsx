@@ -1,7 +1,7 @@
 import { Document, Image, Page, Text, View } from "@react-pdf/renderer";
 
 import { resolverDesenhoDoItem } from "@/lib/dominio/desenho-item";
-import { textoDoRodape } from "@/lib/dominio/texto-proposta";
+import { itensDoRodape } from "@/lib/dominio/texto-proposta";
 
 import type { ConteudoProposta } from "../conteudo";
 import { COR_PDF, corDaMarca, DesenhoPdf, dataBr, FAMILIA_PDF, ImagemDoDesenhoPdf, NEGRITO, Rodape } from "./comum";
@@ -20,7 +20,7 @@ export function ProducaoPdf({ c, opcaoId, logo = null, imagens = {}, caixas = CA
   return (
     <Document title={`Folha de produção ${c.numero}`} author={c.empresa.nomeFantasia ?? ""} subject="Folha de produção (sem valores)">
       <Page size="A4" style={{ paddingTop: 36, paddingBottom: 56, paddingHorizontal: 36, fontFamily: FAMILIA_PDF, fontSize: 9, color: COR_PDF.texto }}>
-        <Rodape cor={cor} texto={textoDoRodape({ ...c.empresa })} />
+        <Rodape cor={cor} itens={itensDoRodape({ ...c.empresa })} />
         <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             {/* eslint-disable-next-line jsx-a11y/alt-text -- Image do react-pdf (PDF), não é <img> HTML */}

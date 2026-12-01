@@ -2,6 +2,8 @@
  * Textos de impressão da proposta (termos comerciais): linhas de pagamento, prazo e numeração das notas.
  * Puro e testável; o PDF só desenha o que sai daqui.
  */
+import { formatarTelefone } from "@/lib/formatadores";
+
 import { ROTULO_FORMA, ROTULO_GATILHO, type FormaPagamento, type Gatilho } from "./parcelas";
 import { parcelasDoCartao } from "./alternativas-pagamento";
 import { dividirArredondando, PONTOS_BASE_100 } from "./preco";
@@ -92,7 +94,17 @@ export function textoDasMedidas(medidas: { larguraMm: number; alturaMm: number }
 }
 
 /** Endereço do rodapé: "{endereço} — CNPJ {cnpj} — Tel: {telefone} — E-mail: {email}", omitindo o que está vazio. */
-export function textoDoRodape(e: { endereco: string | null; cidade: string | null; uf: string | null; cep: string | null; cnpj: string | null; telefone: string | null; email: string | null }): string {
+export function textoDoRodape(e: DadosDoRodape): string {
+  return itensDoRodape(e).join(" — ");
+}
+
+type DadosDoRodape = { endereco: string | null; cidade: string | null; uf: string | null; cep: string | null; cnpj: string | null; telefone: string | null; email: string | null };
+
+/**
+ * Os itens do rodapé, cada um indivisível (rótulo e valor juntos): o PDF só quebra a linha ENTRE itens. O telefone sai com a máscara
+ * "(22) 99715-3916" (só exibição: o dado guardado não muda); fora do padrão, aparece como está.
+ */
+export function itensDoRodape(e: DadosDoRodape): string[] {
   const local = [e.endereco, [e.cidade, e.uf].filter(Boolean).join("-"), e.cep].filter(Boolean).join(", ");
-  return [local, e.cnpj ? `CNPJ ${e.cnpj}` : null, e.telefone ? `Tel: ${e.telefone}` : null, e.email ? `E-mail: ${e.email}` : null].filter(Boolean).join(" — ");
+  return [local, e.cnpj ? `CNPJ ${e.cnpj}` : null, e.telefone ? `Tel: ${formatarTelefone(e.telefone)}` : null, e.email ? `E-mail: ${e.email}` : null].filter((x): x is string => !!x);
 }

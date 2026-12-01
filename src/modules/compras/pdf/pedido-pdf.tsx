@@ -1,6 +1,6 @@
 import { Document, Image, Page, Text, View } from "@react-pdf/renderer";
 
-import { textoDoRodape } from "@/lib/dominio/texto-proposta";
+import { itensDoRodape } from "@/lib/dominio/texto-proposta";
 import { COR_PDF, corDaMarca, FAMILIA_PDF, NEGRITO, Rodape, dataBr, moeda } from "@/modules/propostas/pdf/comum";
 import type { LogoPdf } from "@/modules/propostas/pdf/proposta-pdf";
 
@@ -24,7 +24,7 @@ export function PedidoPdf({ d, logo }: { d: DadosDoPedidoPdf; logo: LogoPdf }) {
   return (
     <Document title={`Pedido ${d.numero}`} author={d.empresa.nomeFantasia ?? ""} subject="Pedido de compra">
       <Page size="A4" style={{ paddingTop: 36, paddingBottom: 56, paddingHorizontal: 36, fontFamily: FAMILIA_PDF, fontSize: 9, color: COR_PDF.texto }}>
-        <Rodape cor={cor} texto={textoDoRodape({ endereco: d.empresa.endereco, cidade: d.empresa.cidade, uf: d.empresa.uf, cep: d.empresa.cep, cnpj: d.empresa.cnpj, telefone: d.empresa.telefone, email: d.empresa.email })} />
+        <Rodape cor={cor} itens={itensDoRodape({ endereco: d.empresa.endereco, cidade: d.empresa.cidade, uf: d.empresa.uf, cep: d.empresa.cep, cnpj: d.empresa.cnpj, telefone: d.empresa.telefone, email: d.empresa.email })} />
         <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 10 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             {/* eslint-disable-next-line jsx-a11y/alt-text -- Image do react-pdf (PDF), não é <img> HTML */}

@@ -3,7 +3,8 @@ import { Fragment, type ReactNode } from "react";
 
 import type { FormaPagamentoConteudo } from "@/lib/dominio/alternativas-pagamento";
 import { resolverDesenhoDoItem } from "@/lib/dominio/desenho-item";
-import { linhasDaForma, linhasDePagamento, linhasDePrazo, notasNumeradas, textoDoRodape } from "@/lib/dominio/texto-proposta";
+import { itensDoRodape, linhasDaForma, linhasDePagamento, linhasDePrazo, notasNumeradas } from "@/lib/dominio/texto-proposta";
+import { formatarTelefone } from "@/lib/formatadores";
 import { pontosBaseParaPercentual } from "@/lib/dominio/preco";
 import { linhasDoTexto } from "@/lib/validadores/texto-multilinha";
 
@@ -39,7 +40,7 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
   return (
     <Document title={`Proposta ${c.numero}`} author={nomeEmpresa} subject="Proposta comercial">
       <Page size="A4" style={{ paddingTop: 36, paddingBottom: 60, paddingHorizontal: 36, fontFamily: FAMILIA_PDF, fontSize: 9, color: COR_PDF.texto }}>
-        <Rodape cor={cor} texto={textoDoRodape({ ...c.empresa })} />
+        <Rodape cor={cor} itens={itensDoRodape({ ...c.empresa })} />
         {aviso ? (
           <Text fixed style={{ position: "absolute", top: 14, left: 36, right: 36, fontSize: 8, ...NEGRITO, color: COR_PDF.alerta, textAlign: "center" }}>
             {aviso}
@@ -71,7 +72,7 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
             <Direita rotulo="DATA DA PROPOSTA" valor={dataBr(c.data)} />
             {c.consultor.nome ? <Direita rotulo="CONSULTOR RESPONSÁVEL" valor={c.consultor.nome.toUpperCase()} /> : null}
             {c.empresa.email ? <Direita rotulo="E-MAIL" valor={c.empresa.email} /> : null}
-            {c.empresa.telefone ? <Direita rotulo="TELEFONE" valor={c.empresa.telefone} /> : null}
+            {c.empresa.telefone ? <Direita rotulo="TELEFONE" valor={formatarTelefone(c.empresa.telefone)} /> : null}
           </View>
         </View>
 

@@ -87,10 +87,17 @@ export function CaixaTitulo({ texto }: { texto: string }) {
 }
 
 /** Rodapé fixo em TODAS as páginas: endereço, CNPJ, telefone, e-mail e numeração. */
-export function Rodape({ texto, cor }: { texto: string; cor: string }) {
+export function Rodape({ itens, cor }: { itens: string[]; cor: string }) {
   return (
     <View fixed style={{ position: "absolute", left: 36, right: 36, bottom: 18, borderTopWidth: 1, borderTopColor: cor, paddingTop: 4 }}>
-      <Text style={{ fontSize: 7, color: COR_PDF.textoForte, textAlign: "center" }}>{texto}</Text>
+      {/* Um Text por item (rótulo e valor juntos): a linha só quebra ENTRE itens; o travessão fica colado ao fim do item. */}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center" }}>
+        {itens.map((item, i) => (
+          <Text key={i} style={{ fontSize: 7, color: COR_PDF.textoForte, marginHorizontal: 2 }}>
+            {i < itens.length - 1 ? `${item} —` : item}
+          </Text>
+        ))}
+      </View>
       <Text style={{ fontSize: 7, color: COR_PDF.suave, textAlign: "center", marginTop: 1 }} render={({ pageNumber, totalPages }) => `Página ${pageNumber} de ${totalPages}`} />
     </View>
   );
