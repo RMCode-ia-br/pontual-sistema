@@ -80,7 +80,7 @@ A visita que o agente cria **nasce `PENDENTE_CONFIRMACAO`**: o horário fica res
 1. `GET /agenda/disponibilidade` → janelas livres (segunda a sexta, almoço 11h30–13h30, só a partir do dia útil seguinte, com ao menos 2 h de expediente até o início, sem feriado nem bloqueio de agenda como o Carnaval).
 2. `POST /visitas` → devolve a visita pendente com `codigoConfirmacao` (5 caracteres) e `expiraEm`.
 3. O agente manda o resumo ao Marcelo com o código. Se `lembreteConfirmacaoApos` chegar e ele ainda não respondeu, manda o lembrete e marca com `POST /visitas/{id}/lembrete-confirmacao-enviado`.
-4. O Marcelo responde "OK <código>" ou "NAO <código>": o agente chama `POST /visitas/{id}/confirmar` ou `/recusar` com `{codigo, remetenteTelefone}` (telefone do Marcelo, só dígitos, com 55; o número do agente é recusado). Recusar aceita `motivo`: `HORARIO_INDISPONIVEL` (padrão; o projeto não muda; reoferecer horários) ou `NAO_ATENDEMOS` (**encerra o pedido**: o projeto vai para "Perdido" com o motivo "Não atendemos", só se estiver no início do funil e sem proposta; na visão do agente o projeto passa a `CANCELADO`; não reoferecer horário; a equipe pode reabrir pela tela).
+4. O Marcelo responde "OK <código>" ou "NAO <código>": o agente chama `POST /visitas/{id}/confirmar` ou `/recusar` com `{codigo, remetenteTelefone}` (telefone do Marcelo, só dígitos, com 55; o número do agente é recusado). Recusar aceita `motivo`: `HORARIO_INDISPONIVEL` (padrão; o projeto não muda; reoferecer horários) ou `NAO_ATENDEMOS` (**encerra o pedido**: o projeto vai para "Perdido" com o motivo "Não atendemos", só se estiver no início do funil, sem proposta e sem outra visita aberta; na visão do agente o projeto passa a `CANCELADO`; não reoferecer horário; a equipe pode reabrir pela tela).
 5. O Marcelo também pode confirmar ou recusar pela tela do Pontual. O agente descobre **por consulta**: `GET /visitas?origem=AGENTE_WHATSAPP&atualizadasDesde=<data e hora>` mostra o que mudou (confirmada, recusada, vencida) e o agente avisa o cliente. Não há webhook.
 
 | Estado | Significado |
@@ -90,6 +90,10 @@ A visita que o agente cria **nasce `PENDENTE_CONFIRMACAO`**: o horário fica res
 | `RECUSADA` | o Marcelo recusou (`motivoRecusa`) |
 | `EXPIRADA` | o prazo venceu; calculado na leitura, nunca bloqueia horário |
 | `CANCELADA` / `REALIZADA` | como o nome diz |
+
+**O que cada operação faz em cada estado:** `confirmar` numa visita já `CONFIRMADA` (por qualquer via, com código e remetente certos) devolve **200 com a mesma visita**; `confirmar` em visita recusada, cancelada ou realizada é 409 `VISITA_NAO_PENDENTE`, e em visita expirada é 409 `VISITA_EXPIRADA`; `recusar` em visita já confirmada, cancelada ou realizada é 409 `VISITA_NAO_PENDENTE` (e `recusar` de novo uma já recusada devolve a mesma visita). Remetente e código errados vêm antes (403 e 422). Atenção: `HORARIO_INDISPONIVEL` aparece em dois lugares diferentes: como **código de erro** 409 do `POST /visitas` (o horário foi ocupado) e como **valor do `motivo`** da recusa (o Marcelo não pode nesse horário).
+
+**Acompanhamento sem webhook:** `GET /visitas?atualizadasDesde=` devolve até 200 visitas em ordem de `statusAtualizadoEm`. O agente avança a marca d'água até o último `statusAtualizadoEm` recebido e consulta de novo (o filtro é inclusivo: a última visita volta; trate por `id` e `status`).
 
 A reserva dura até o **fim do expediente do dia útil seguinte** ao pedido e **nunca passa do início da visita**. `PATCH /visitas/{id}`: `REMARCAR` volta a visita a pendente com **novo código e novo prazo** (a confirmação anterior deixa de valer), `CANCELAR` libera o horário, `CONFIRMAR_PRESENCA` registra a confirmação de presença **do cliente** (não é a confirmação do Marcelo). Erros novos: `CODIGO_INVALIDO` (422), `VISITA_NAO_PENDENTE` (409), `VISITA_EXPIRADA` (409), `REMETENTE_NAO_AUTORIZADO` (403). Só visitas criadas pela chave do agente (outra visita = 403).
 

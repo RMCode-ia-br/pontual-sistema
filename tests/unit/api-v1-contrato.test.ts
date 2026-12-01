@@ -247,7 +247,7 @@ describe("compatibilidade com o contrato provisório", () => {
     expect(oficial.components.schemas.StatusVisita.enum).not.toContain("AGENDADA");
     expect(oficial.components.schemas.StatusVisita.enum).toEqual(["PENDENTE_CONFIRMACAO", "CONFIRMADA", "RECUSADA", "EXPIRADA", "CANCELADA", "REALIZADA"]);
     expect(oficial.components.schemas.AlteracaoVisita.properties.acao.enum).toEqual(["REMARCAR", "CANCELAR", "CONFIRMAR_PRESENCA"]);
-    for (const trecho of ["CONFIRMAR_PRESENCA", "PENDENTE_CONFIRMACAO", "confirmarVisita", "recusarVisita", "marcarLembreteDeConfirmacaoEnviado", "LIMITE_DE_FOTOS", "atualizadasDesde", "NAO_ATENDEMOS", "o pedido é ENCERRADO"]) {
+    for (const trecho of ["CONFIRMAR_PRESENCA", "PENDENTE_CONFIRMACAO", "confirmarVisita", "recusarVisita", "marcarLembreteDeConfirmacaoEnviado", "LIMITE_DE_FOTOS", "atualizadasDesde", "NAO_ATENDEMOS", "o pedido é ENCERRADO", "a mesma visita", "Marca d'água", "é o código de ERRO"]) {
       expect(descricao, trecho).toContain(trecho);
     }
     const api = readFileSync(join(RAIZ, "docs/API.md"), "utf8");
@@ -436,6 +436,11 @@ describe("o simulador segue o contrato", () => {
     expect([recusada.status, recusada.motivoRecusa]).toEqual(["RECUSADA", "NAO_ATENDEMOS"]);
     expect(conferirContrato("recusarVisita", 200, recusada)).toEqual([]);
     expect(await janelas()).toContain(hora(dia, "10:00"));
+    // Visita recusada: confirmar é 409 (não pendente); recusar de novo, com código e remetente certos, devolve a mesma visita.
+    const confirmaRecusada = await confirmar(b.id, codigoDe(b.codigoConfirmacao));
+    expect([confirmaRecusada.status, (await confirmaRecusada.json()).codigo]).toEqual([409, "VISITA_NAO_PENDENTE"]);
+    const recusaDeNovo = await post(`/visitas/${b.id}/recusar`, { ...codigoDe(b.codigoConfirmacao), motivo: "NAO_ATENDEMOS" });
+    expect([recusaDeNovo.status, await recusaDeNovo.json()]).toEqual([200, recusada]);
 
     // Prazo vencido: nunca bloqueia, confirmar é 409 e o lembrete também; aparece como EXPIRADA.
     const c = await agendar("13:30");
@@ -449,8 +454,13 @@ describe("o simulador segue o contrato", () => {
     expect(await janelas()).toContain(hora(dia, "13:30"));
 
     // Descobrir por consulta (sem webhook): confirmada, recusada e vencida aparecem em atualizadasDesde.
-    const lista = (await (await get(`/visitas?origem=AGENTE_WHATSAPP&atualizadasDesde=${encodeURIComponent(antes)}`)).json()) as { visitas: { id: string; status: string }[] };
+    const lista = (await (await get(`/visitas?origem=AGENTE_WHATSAPP&atualizadasDesde=${encodeURIComponent(antes)}`)).json()) as { visitas: { id: string; status: string; statusAtualizadoEm: string }[] };
     expect(conferirContrato("listarVisitas", 200, lista)).toEqual([]);
+    // Em ordem de statusAtualizadoEm (a marca d'água do agente avança pelo último recebido); o filtro é inclusivo (>=).
+    const marcas = lista.visitas.map((v) => Date.parse(v.statusAtualizadoEm));
+    expect(marcas).toEqual([...marcas].sort((x, y) => x - y));
+    const daUltima = (await (await get(`/visitas?origem=AGENTE_WHATSAPP&atualizadasDesde=${encodeURIComponent(lista.visitas.at(-1)!.statusAtualizadoEm)}`)).json()) as { visitas: { id: string }[] };
+    expect(daUltima.visitas.map((v) => v.id)).toContain(lista.visitas.at(-1)!.id);
     const porId = new Map(lista.visitas.map((v) => [v.id, v.status]));
     expect([porId.get(a.id), porId.get(b.id), porId.get(c.id)]).toEqual(["CONFIRMADA", "RECUSADA", "EXPIRADA"]);
     const soVencidas = (await (await get(`/visitas?status=EXPIRADA&data=${dia}`)).json()) as { visitas: { id: string }[] };
@@ -461,6 +471,9 @@ describe("o simulador segue o contrato", () => {
     const d = await agendar("14:30");
     const pelaTela = await (await simulador(`/simulador/visitas/${d.id}/confirmar-pela-tela`)).json();
     expect(pelaTela.status).toBe("CONFIRMADA");
+    // Já confirmada (aqui pela tela), confirmar de novo com código e remetente certos devolve 200 com a mesma visita.
+    const aposTela = await confirmar(d.id, codigoDe(d.codigoConfirmacao));
+    expect([aposTela.status, await aposTela.json()]).toEqual([200, pelaTela]);
     const presenca = await (await patch(d.id, { acao: "CONFIRMAR_PRESENCA" })).json();
     expect([presenca.status, typeof presenca.presencaConfirmadaEm]).toEqual(["CONFIRMADA", "string"]);
     const remarcada = await (await patch(d.id, { acao: "REMARCAR", novoInicio: hora(dia, "15:30"), novoFim: hora(dia, "16:30") })).json();
@@ -474,6 +487,11 @@ describe("o simulador segue o contrato", () => {
     const cancelada = await (await patch(d.id, { acao: "CANCELAR" })).json();
     expect(cancelada.status).toBe("CANCELADA");
     expect((await patch(d.id, { acao: "CANCELAR" })).status).toBe(409);
+    // Visita cancelada: confirmar e recusar são 409 (não pendente).
+    const confirmaCancelada = await confirmar(d.id, codigoDe(remarcada.codigoConfirmacao));
+    expect([confirmaCancelada.status, (await confirmaCancelada.json()).codigo]).toEqual([409, "VISITA_NAO_PENDENTE"]);
+    const recusaCancelada = await post(`/visitas/${d.id}/recusar`, codigoDe(remarcada.codigoConfirmacao));
+    expect([recusaCancelada.status, (await recusaCancelada.json()).codigo]).toEqual([409, "VISITA_NAO_PENDENTE"]);
   });
 
   it("corpo acima de 64 KB: 413", async () => {
