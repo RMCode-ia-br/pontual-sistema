@@ -9,7 +9,7 @@ import { registrarAuditoria } from "@/lib/auditoria";
 import { limitesDoDia, type Intervalo } from "@/lib/dominio/agenda";
 import { diferencaEmDias } from "@/lib/dominio/calendario";
 import { janelasDeVisita, LIMITE_DE_DIAS_DA_CONSULTA, mesmaCidade, motivoDoInicioRecusado, type MotivoDoInicioRecusado } from "@/lib/dominio/janelas-visita";
-import { calcularReserva, gerarCodigoDeConfirmacao, statusAtualizadoVisivel, statusVisitaParaAgente, visitaEmAberto, type StatusDaVisita } from "@/lib/dominio/reserva-visita";
+import { calcularReserva, gerarCodigoDeConfirmacao, statusVisitaParaAgente, visitaEmAberto, type StatusDaVisita } from "@/lib/dominio/reserva-visita";
 import { formatarDataHora } from "@/lib/formatadores";
 import { registrarInteracao } from "@/modules/interacoes/registrar";
 import { criarNotificacoes } from "@/modules/notificacoes/criar";
@@ -20,6 +20,7 @@ import {
   isoDeSaoPaulo,
   ocupacoesDaAgenda,
   SELECIONAR_VISITA,
+  statusAtualizadoDaVisita,
   travarAgendaDeVisitas,
   travarVisita,
   visitaParaAgente,
@@ -192,18 +193,20 @@ function ondeDoStatus(status: StatusDaVisita, agora: Date): Prisma.EventoAgendaW
 export async function listarVisitas(tx: Tx, consulta: ConsultaVisitas, ctx: { agora?: Date } = {}): Promise<{ visitas: VisitaDoContrato[] }> {
   const agora = ctx.agora ?? new Date();
   const desde = consulta.atualizadasDesde ? new Date(consulta.atualizadasDesde) : null;
-  const e: Prisma.EventoAgendaWhereInput[] = [{ tipo: "VISITA_TECNICA", deletadoEm: null }];
+  // A visita do agente EXCLUÍDA continua na lista, como CANCELADA (ele precisa ser avisado); a excluída de outra origem some, como sempre.
+  const e: Prisma.EventoAgendaWhereInput[] = [{ tipo: "VISITA_TECNICA", OR: [{ deletadoEm: null }, { origem: "AGENTE_WHATSAPP" }] }];
   if (consulta.origem) e.push({ origem: consulta.origem });
   if (consulta.data) {
     const dia = limitesDoDia(consulta.data);
     e.push({ inicio: { gte: dia.inicio, lt: dia.fim } });
   }
-  if (consulta.status) e.push(ondeDoStatus(consulta.status, agora));
+  if (consulta.status) e.push(consulta.status === "CANCELADA" ? { OR: [ondeDoStatus("CANCELADA", agora), { deletadoEm: { not: null } }] } : { AND: [{ deletadoEm: null }, ondeDoStatus(consulta.status, agora)] });
   if (desde) {
     e.push({
       OR: [
         { statusAtualizadoEm: { gte: desde } },
         { statusAtualizadoEm: null, atualizadoEm: { gte: desde } },
+        { deletadoEm: { gte: desde } },
         { confirmacao: "PENDENTE", status: { in: [...ABERTOS] }, expiraEm: { gte: desde, lte: agora } },
       ],
     });
@@ -211,7 +214,7 @@ export async function listarVisitas(tx: Tx, consulta: ConsultaVisitas, ctx: { ag
   const candidatas = await tx.eventoAgenda.findMany({ where: { AND: e }, select: SELECIONAR_VISITA, orderBy: [{ inicio: "asc" }, { id: "asc" }], take: LIMITE_DE_CANDIDATAS });
 
   const lidas = candidatas
-    .map((v) => ({ v, status: statusVisitaParaAgente(estadoDaVisita(v), agora), quando: statusAtualizadoVisivel({ ...estadoDaVisita(v), statusAtualizadoEm: v.statusAtualizadoEm, atualizadoEm: v.atualizadoEm }, agora) }))
+    .map((v) => ({ v, status: statusVisitaParaAgente(estadoDaVisita(v), agora), quando: statusAtualizadoDaVisita(v, agora) }))
     .filter((x) => (consulta.status ? x.status === consulta.status : true))
     .filter((x) => (desde ? x.quando.getTime() >= desde.getTime() : true));
   if (desde) lidas.sort((a, b) => a.quando.getTime() - b.quando.getTime() || a.v.id.localeCompare(b.v.id));

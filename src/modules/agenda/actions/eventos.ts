@@ -8,7 +8,7 @@ import { registrarAuditoria } from "@/lib/auditoria";
 import { extrairIp } from "@/lib/auth/autenticar";
 import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
-import { podeMudarSituacao, vinculoExigido } from "@/lib/dominio/agenda";
+import { marcasDaEdicaoDeHorario, podeMudarSituacao, vinculoExigido } from "@/lib/dominio/agenda";
 import { faseAposAgendarVisita, faseSugeridaAposVisitaRealizada, type StatusProjeto } from "@/lib/dominio/funil";
 import { formatarDataHora, inputDataHoraParaInstante } from "@/lib/formatadores";
 import { can } from "@/lib/permissoes";
@@ -222,8 +222,9 @@ export async function editarEvento(_anterior: ResultadoAcao<{ id: string }> | nu
           local,
           lembreteMin: dados.lembreteMin ?? null,
           observacoes: dados.observacoes ?? null,
-          // Remarcar muda o horário que o agente (visita dele) tem guardado: `statusAtualizadoEm` faz a visita aparecer em `atualizadasDesde`.
-          ...(remarcou ? { status: "REMARCADO" as const, statusAtualizadoEm: new Date() } : {}),
+          // Mudar o horário (o início ou só a duração) de um compromisso em aberto: o agente tem o horário da visita dele guardado, e `statusAtualizadoEm`
+          // faz a visita aparecer em `atualizadasDesde`. Mudar o início é remarcar (REMARCADO).
+          ...marcasDaEdicaoDeHorario(antes, { inicio, fim }, new Date()),
           // Trocar a obra ou o cliente do compromisso desliga a etapa e o chamado que ele cumpria (eram de outra obra/cliente).
           ...(antes.projetoId !== (projeto?.id ?? null) ? { etapaProjetoId: null } : {}),
           ...(antes.clienteId !== clienteId ? { chamadoId: null } : {}),
@@ -303,7 +304,9 @@ export async function excluirEvento(idBruto: string): Promise<ResultadoAcao> {
     const projetoId = await prisma.$transaction(async (tx) => {
       const antes = await tx.eventoAgenda.findFirst({ where: { id: id.data, deletadoEm: null }, select: campos });
       if (!antes) throw new ErroNegocio("Compromisso não encontrado.");
-      await tx.eventoAgenda.update({ where: { id: id.data }, data: { deletadoEm: new Date(), atualizadoPorId: sessao.id } });
+      // `statusAtualizadoEm`: a visita do agente excluída aparece para ele como CANCELADA em `atualizadasDesde` (o horário também se libera).
+      const agora = new Date();
+      await tx.eventoAgenda.update({ where: { id: id.data }, data: { deletadoEm: agora, statusAtualizadoEm: agora, atualizadoPorId: sessao.id } });
       await registrarAuditoria(tx, { usuario: sessao, entidade: "EventoAgenda", entidadeId: id.data, acao: "EXCLUIR", antes, ip });
       return antes.projetoId;
     });

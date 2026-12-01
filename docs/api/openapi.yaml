@@ -346,7 +346,7 @@ paths:
       description: |
         O `telefone` só vai nas visitas criadas pelo agente (para os lembretes); nas demais, nunca. Informe ao menos um entre
         `data`, `status` e `atualizadasDesde` (senão 422). `atualizadasDesde` devolve as visitas cujo estado mudou desde então
-        (inclui a pendente cujo prazo venceu depois, como `EXPIRADA`), em ordem de `statusAtualizadoEm`, **no máximo 200**: o
+        (inclui a pendente cujo prazo venceu depois, como `EXPIRADA`, e a visita que a equipe EXCLUIU pela agenda, como `CANCELADA`), em ordem de `statusAtualizadoEm`, **no máximo 200**: o
         agente avança a marca d'água até o último `statusAtualizadoEm` recebido e consulta de novo (o filtro é inclusivo, `>=`,
         e a última visita volta; trate por `id` e `status`). O estado
         `PENDENTE_CONFIRMACAO` é calculado na leitura: prazo vencido nunca aparece como pendente. Enquanto pendente a visita traz

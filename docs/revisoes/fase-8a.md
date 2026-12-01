@@ -333,3 +333,37 @@ COMMIT;
 #### Aplicação
 
 `npm run db:deploy` aplicou a migração; `prisma migrate diff` banco × schema ficou vazio. Conferência no banco: 75 `FERIADO` e 14 `OUTRO` (os 10 Carnavais de segunda e terça que já existiam mais os 4 novos) com a marca ligada, motivo "Não atendemos" ativo (ordem 9), almoço 11:30–13:30, passo 60, folga 120, 6 fotos, os 4 eventos existentes como MANUAL. Consumidores de feriado conferidos antes: só o tipo `FERIADO` desconta dia útil (`datasDeFeriado`, `ehDiaUtil`, `horariosLivresDoDia`, `anosSemCalendario`); o Carnaval como `OUTRO` só gera um aviso de texto na agenda interna (`avisosDoAgendamento`), então nenhum prazo de obra, dia útil ou instalação mudou.
+
+### Estado atual da 8-A4 (para a retomada; atualizado em 02/12/2026)
+
+**CONSTRUÍDA, SEM REVISÃO SÊNIOR.** O Régis está em 84% do limite semanal: a revisão em três passes, a suíte completa e o relatório final ficam para depois do reinício (**domingo 06/12/2026, 5h**). O `verificar` e a Vercel de cada commit são conferidos pelo Régis.
+
+#### O que está feito (commits em `main`, do mais antigo ao mais novo)
+
+| Bloco | Commit | O que entregou |
+|---|---|---|
+| Contrato e simulador | `09c3c7a`, `b2bffca`, `79a7fe1` | YAML (diferenças 12 a 22), `docs/API.md`, simulador com visitas em memória, regra de confirmar/recusar por estado, marca d'água do `atualizadasDesde`; decisões 208 a 214 |
+| B1, catch do PDF | `56ccbe1` | o 503 do PDF do desenho registra motivo, tipo do erro e status HTTP (pendência (a) da 8-A3) |
+| M4b | `55a5adb` | migração `20261201000000_api_visitas` APLICADA (24 colunas, 4 tipos, índice único parcial do código, 8 CHECK; feriados e Carnaval 2027 a 2030 com a marca de bloqueio; motivo de perda "Não atendemos"); SQL de volta e validação na seção M4b acima |
+| B2, domínio puro | `339b3f5` | `janelas-visita.ts`, `reserva-visita.ts`: janelas (almoço, dia útil seguinte, folga de 2 h, bloqueios, ano sem calendário), prazo e lembrete da reserva, código, estado visto pelo agente |
+| B3, serviços | `fe6cfce` | `servico-visitas.ts` (disponibilidade, reservar sob bloqueio, listar, alterar, lembrete) e `confirmacao-visita.ts` (confirmar e recusar, comum à API e à tela; `NAO_ATENDEMOS` encerra o pedido nas condições da decisão 213/214) |
+| B4, rotas | `e0f236d` | as 7 rotas de `/api/v1`, varredura de dado mínimo, teste de integração `api-visitas.test.ts`; decisão 215 |
+| B6, fotos | `5bb5a58` | `LIMITE_DE_FOTOS` (6, configurável) nos dois passos; PENDENCIAS: uma visita aberta por projeto |
+| B7, expiração | `c87642f` | `/api/cron/visitas` + `.github/workflows/visitas-pendentes.yml` (de hora em hora, seg a sex, 07:07 a 19:07 de Brasília) + rede de segurança no cron diário; bloco `src/lib/cron` |
+| B5, telas | `7d029a3` | ficha da visita (código, prazo, Confirmar visita, Horário indisponível, Não vamos atender; só Dono e Escritório), "Vencida" na hora, `.ics` provisório, Integrações (celular do responsável, agenda e fotos do agente), Feriados e bloqueios de agenda; decisão 216 |
+| Ajuste de consumo | (este commit) | exclusão lógica da visita do agente e edição de horário pelo formulário comum atualizam `statusAtualizadoEm`; a excluída aparece como CANCELADA em `atualizadasDesde`; decisão 217 |
+
+**Verificações já rodadas (sem a suíte completa):** unitários 2.423 de 2.423 (122 arquivos), typecheck e lint limpos, build de produção, integração da área da API e das visitas (`api-visitas` 23, `api-fotos-limite` 6, `visitas-expiracao` 5, `visitas-tela-e-config` 7, `visitas-edicao-exclusao` 5, `api-anexos` 32, `api-v1-conformidade` e `api-v1-nucleo` verdes) e E2E das telas tocadas (`integracoes`, `agenda`, feriados, `visita-confirmacao`: 8 de 8). Todos limpam o banco depois e devolvem a configuração do dono (conferido: nenhuma sobra "Int Vis", "E2E Vis" nem chave de teste; responsáveis do agente intactos).
+
+#### O que FALTA (nesta ordem, depois do reinício)
+
+1. **Revisão sênior em três passes** (padrão da RM Code: cópia congelada, passada às cegas, passada com pistas, passada final sobre as correções), sobre os commits `09c3c7a` a este. Pontos para pôr nas pistas: (a) **uma visita aberta por projeto** (PENDENCIAS: duas reservas pendentes do mesmo projeto não são bloqueadas); (b) a **edição de horário pelo formulário comum não reabre a confirmação** nem renova o prazo (PENDENCIAS); (c) o **fuso e a virada do dia** na folga de expediente e no prazo da reserva; (d) **concorrência**: ordem das travas (`agenda-visitas` depois a visita; confirmar só a visita; foto: envio depois projeto), confirmar x expirar, `atualizadasDesde` com mais de 200 e empates na marca d'água; (e) `NAO_ATENDEMOS` (condições, tarefas do agente canceladas, motivo reativado) e o reflexo nos indicadores do funil (não foram tocados: o lead encerrado conta como perdido); (f) dado mínimo (`telefone` só em visita do agente, nada de valor, documento ou endereço) e o log sem dado de cliente; (g) a regra de papel `DECISOES_SEM_CAMPO` e a matriz de ações; (h) o workflow do GitHub e os segredos.
+2. **Suíte completa** (build, unitários, integração, E2E), **só quando o Régis avisar** que o Marcelo e o Luan estão fora do sistema, sobre o commit já revisado; registrar o resultado de forma aberta (como na 8-A2 + 8-A3), inclusive falhas transitórias do desenho da proposta e da rede da máquina de teste.
+3. **Relatório final da 8-A4** nesta seção: diferenças em relação ao plano aprovado, a revisão (achados e correções por passada, cada defeito com teste que falha sem a correção), a suíte e as pendências que sobrarem; conferir que `docs/DECISOES.md`, `docs/PENDENCIAS.md`, `docs/APRENDIZADOS.md` (seção da 8-A: Vitest só pelo PowerShell, mock de `next/cache` com `unstable_cache`, E2E: `alertdialog`, índice único parcial e códigos únicos nos testes) e o CLAUDE.md estão em dia.
+
+#### O que depende do Régis ou do Marcelo (não bloqueia a revisão)
+
+- **Segredos do GitHub** (nunca por chat nem em arquivo): `PONTUAL_URL` (endereço público do Pontual, sem barra no fim) e `CRON_SECRET` (o MESMO valor da Vercel). Sem eles o workflow só avisa e sai; o sistema continua correto (a reserva vencida nunca bloqueia horário).
+- **Celular do Marcelo** em Configurações > Integrações (o número do WhatsApp do agente é recusado); o agente só consegue confirmar por WhatsApp depois disso.
+- Ao Marcelo: feriados bloqueiam o agente por padrão; conferir o Carnaval de 2028 a 2030; a folga de 2 h de expediente.
+- O agente precisa se ajustar ao contrato (lista em PENDENCIAS, "Agente"): estados novos, `CONFIRMAR_PRESENCA`, confirmar e recusar com o código, `atualizadasDesde`, lembrete, `LIMITE_DE_FOTOS`.

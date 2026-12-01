@@ -5,7 +5,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import type { Prisma } from "@/generated/prisma/client";
 import type { Intervalo } from "@/lib/dominio/agenda";
 import type { ConfigVisita, PeriodoDeBloqueio } from "@/lib/dominio/janelas-visita";
-import { ocupaNoMomento, statusAtualizadoVisivel, statusVisitaParaAgente, type StatusDaVisita } from "@/lib/dominio/reserva-visita";
+import { estadoParaLeitura, ocupaNoMomento, statusAtualizadoParaLeitura, statusVisitaParaAgente, type StatusDaVisita } from "@/lib/dominio/reserva-visita";
 import { telefoneBrasileiroParaAgente } from "@/lib/dominio/telefone-agente";
 import { FUSO_PADRAO } from "@/lib/formatadores";
 import { responsaveisDoAgente } from "@/modules/leads/servico";
@@ -131,6 +131,7 @@ export const SELECIONAR_VISITA = {
   statusAtualizadoEm: true,
   presencaConfirmadaEm: true,
   atualizadoEm: true,
+  deletadoEm: true,
   projeto: { select: { id: true, codigo: true, titulo: true, status: true, clienteId: true } },
   cliente: { select: { telefone: true, whatsapp: true } },
 } satisfies Prisma.EventoAgendaSelect;
@@ -164,7 +165,11 @@ function telefoneDoCliente(cliente: { telefone: string | null; whatsapp: string 
   return undefined;
 }
 
-export const estadoDaVisita = (v: Pick<VisitaLida, "status" | "confirmacao" | "expiraEm">) => ({ status: v.status, confirmacao: v.confirmacao, expiraEm: v.expiraEm });
+/** O estado para leitura (a exclusão lógica vale como cancelamento: ver `estadoParaLeitura`). */
+export const estadoDaVisita = (v: Pick<VisitaLida, "status" | "confirmacao" | "expiraEm"> & { deletadoEm?: Date | null }) => estadoParaLeitura(v);
+
+/** Quando o estado visível da visita mudou pela última vez (a exclusão conta). */
+export const statusAtualizadoDaVisita = (v: VisitaLida, agora: Date): Date => statusAtualizadoParaLeitura(v, agora);
 
 /**
  * O contrato nunca devolve valor, custo, documento nem endereço: só ids, horários, estado e, nas visitas do agente, o telefone
@@ -184,7 +189,7 @@ export function visitaParaAgente(v: VisitaLida, agora: Date): VisitaDoContrato {
     fim: isoDeSaoPaulo(v.fim),
     status,
     origem: v.origem,
-    statusAtualizadoEm: isoDeSaoPaulo(statusAtualizadoVisivel({ ...estado, statusAtualizadoEm: v.statusAtualizadoEm, atualizadoEm: v.atualizadoEm }, agora)),
+    statusAtualizadoEm: isoDeSaoPaulo(statusAtualizadoDaVisita(v, agora)),
     ...(status === "PENDENTE_CONFIRMACAO" && v.codigoConfirmacao ? { codigoConfirmacao: v.codigoConfirmacao } : {}),
     ...(status === "PENDENTE_CONFIRMACAO" && v.expiraEm ? { expiraEm: isoDeSaoPaulo(v.expiraEm) } : {}),
     ...(status === "PENDENTE_CONFIRMACAO" && v.lembreteConfirmacaoApos ? { lembreteConfirmacaoApos: isoDeSaoPaulo(v.lembreteConfirmacaoApos) } : {}),

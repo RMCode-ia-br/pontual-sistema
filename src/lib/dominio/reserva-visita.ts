@@ -134,6 +134,20 @@ export type EstadoDoEvento = {
   expiraEm: Date | null;
 };
 
+/**
+ * O estado que vale para ler a visita: a EXCLUSÃO LÓGICA (`deletadoEm`) vale como CANCELADA para o agente (a visita some das agendas, mas ele
+ * precisa ser avisado), qualquer que fosse o estado gravado. Sem exclusão, o estado gravado.
+ */
+export function estadoParaLeitura(e: EstadoDoEvento & { deletadoEm?: Date | null }): EstadoDoEvento {
+  return e.deletadoEm ? { status: "CANCELADO", confirmacao: null, expiraEm: null } : { status: e.status, confirmacao: e.confirmacao, expiraEm: e.expiraEm };
+}
+
+/** Quando o estado visível mudou pela última vez, contando a exclusão (o instante em que a visita foi excluída, se for depois). */
+export function statusAtualizadoParaLeitura(e: EstadoDoEvento & { deletadoEm?: Date | null; statusAtualizadoEm: Date | null; atualizadoEm: Date }, agora: Date): Date {
+  const base = statusAtualizadoVisivel({ ...estadoParaLeitura(e), statusAtualizadoEm: e.statusAtualizadoEm, atualizadoEm: e.atualizadoEm }, agora);
+  return e.deletadoEm && e.deletadoEm.getTime() > base.getTime() ? e.deletadoEm : base;
+}
+
 export type StatusDaVisita = "PENDENTE_CONFIRMACAO" | "CONFIRMADA" | "RECUSADA" | "EXPIRADA" | "CANCELADA" | "REALIZADA";
 
 /** Reserva pendente cujo prazo já venceu (o job pode ainda não ter rodado): nunca bloqueia horário. */

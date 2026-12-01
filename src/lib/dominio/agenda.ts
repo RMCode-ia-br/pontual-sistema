@@ -25,6 +25,22 @@ export type SituacaoDoEvento = "AGENDADO" | "CONFIRMADO" | "REALIZADO" | "REMARC
 /** Situações em que o compromisso ainda vai acontecer (aceita confirmar, realizar, cancelar...). */
 export const SITUACOES_EM_ABERTO: readonly SituacaoDoEvento[] = ["AGENDADO", "CONFIRMADO", "REMARCADO"];
 
+/**
+ * O que a edição do HORÁRIO de um compromisso em aberto grava para o agente enxergar a mudança (`statusAtualizadoEm`, lido por
+ * `atualizadasDesde`): mudar o início é remarcar (situação REMARCADO); mudar só a duração (o fim) também é mudança de horário, mas a situação
+ * não muda. Compromisso encerrado ou sem mudança de horário: nada.
+ */
+export function marcasDaEdicaoDeHorario(
+  antes: { inicio: Date; fim: Date; status: SituacaoDoEvento },
+  novo: { inicio: Date; fim: Date },
+  agora: Date,
+): { status?: "REMARCADO"; statusAtualizadoEm?: Date } {
+  if (!SITUACOES_EM_ABERTO.includes(antes.status)) return {};
+  if (antes.inicio.getTime() !== novo.inicio.getTime()) return { status: "REMARCADO", statusAtualizadoEm: agora };
+  if (antes.fim.getTime() !== novo.fim.getTime()) return { statusAtualizadoEm: agora };
+  return {};
+}
+
 /** Só compromissos em aberto mudam de situação; o resto é histórico (para refazer, agende de novo). */
 export function podeMudarSituacao(de: SituacaoDoEvento, para: SituacaoDoEvento): boolean {
   if (!SITUACOES_EM_ABERTO.includes(de)) return false;
