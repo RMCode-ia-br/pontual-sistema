@@ -441,6 +441,12 @@ describe("o simulador segue o contrato", () => {
     expect([confirmaRecusada.status, (await confirmaRecusada.json()).codigo]).toEqual([409, "VISITA_NAO_PENDENTE"]);
     const recusaDeNovo = await post(`/visitas/${b.id}/recusar`, { ...codigoDe(b.codigoConfirmacao), motivo: "NAO_ATENDEMOS" });
     expect([recusaDeNovo.status, await recusaDeNovo.json()]).toEqual([200, recusada]);
+    // Com motivo DIFERENTE do original (aqui, o padrão HORARIO_INDISPONIVEL) não é a mesma recusa: 409, e a visita não muda.
+    for (const outro of [{}, { motivo: "HORARIO_INDISPONIVEL" }]) {
+      const diferente = await post(`/visitas/${b.id}/recusar`, { ...codigoDe(b.codigoConfirmacao), ...outro });
+      expect([diferente.status, (await diferente.json()).codigo]).toEqual([409, "VISITA_NAO_PENDENTE"]);
+    }
+    expect(((await (await get(`/visitas?status=RECUSADA&data=${dia}`)).json()) as { visitas: { id: string; motivoRecusa: string }[] }).visitas.find((v) => v.id === b.id)?.motivoRecusa).toBe("NAO_ATENDEMOS");
 
     // Prazo vencido: nunca bloqueia, confirmar é 409 e o lembrete também; aparece como EXPIRADA.
     const c = await agendar("13:30");

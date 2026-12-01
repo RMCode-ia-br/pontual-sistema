@@ -190,10 +190,14 @@ export function criarVisitasSimuladas(agora: () => number = Date.now) {
   }
 
   /** Conferência comum de confirmar e recusar: remetente, código e estado. Devolve `repetida` quando já estava feita. */
-  function conferirResposta(v: Visita, corpo: { codigo: string; remetenteTelefone: string }, estadoFinal: Estado, now: number): ErroVisita | "repetida" | null {
+  function conferirResposta(v: Visita, corpo: { codigo: string; remetenteTelefone: string }, estadoFinal: Estado, now: number, motivo?: string): ErroVisita | "repetida" | null {
     if (telefoneCanonico(corpo.remetenteTelefone) !== REMETENTE_AUTORIZADO) return erro(403, "REMETENTE_NAO_AUTORIZADO", "Este telefone não é o de um responsável.");
     if ((v.codigo ?? "").toUpperCase() !== corpo.codigo.trim().toUpperCase()) return erro(422, "CODIGO_INVALIDO", "O código não é o desta visita.");
-    if (v.estado === estadoFinal) return "repetida";
+    if (v.estado === estadoFinal) {
+      // Recusar de novo só devolve a mesma visita com o MESMO motivo da recusa original (omitido vale HORARIO_INDISPONIVEL).
+      if (estadoFinal === "RECUSADA" && (motivo ?? "HORARIO_INDISPONIVEL") !== v.motivo) return erro(409, "VISITA_NAO_PENDENTE", "Esta visita já foi recusada por outro motivo.");
+      return "repetida";
+    }
     if (v.estado === "EXPIRADA" || (v.estado === "PENDENTE" && !vigente(v, now))) return erro(409, "VISITA_EXPIRADA", "O prazo de confirmação desta visita venceu.");
     if (v.estado !== "PENDENTE") return erro(409, "VISITA_NAO_PENDENTE", "Esta visita não está mais pendente.");
     return null;
@@ -233,7 +237,7 @@ export function criarVisitasSimuladas(agora: () => number = Date.now) {
     if (operacao === "confirmarVisita" || operacao === "recusarVisita") {
       const confirmar = operacao === "confirmarVisita";
       const c = corpo as { codigo: string; remetenteTelefone: string; motivo?: string };
-      const problema = conferirResposta(v, c, confirmar ? "CONFIRMADA" : "RECUSADA", now);
+      const problema = conferirResposta(v, c, confirmar ? "CONFIRMADA" : "RECUSADA", now, c.motivo);
       if (problema && problema !== "repetida") return problema;
       if (problema !== "repetida") {
         v.estado = confirmar ? "CONFIRMADA" : "RECUSADA";

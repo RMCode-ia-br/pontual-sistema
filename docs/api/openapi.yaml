@@ -49,7 +49,7 @@ info:
     | 404 | `NAO_ENCONTRADO` | Projeto, visita ou envio inexistente; ou caminho/método que não existe em `/api/v1` (a resposta é a mesma, sem chave). |
     | 409 | `HORARIO_INDISPONIVEL` | O horário foi ocupado por outra visita (`POST /visitas` e remarcar). **Atenção:** é o código de ERRO; o valor `HORARIO_INDISPONIVEL` do `motivo` de `recusarVisita` (e de `motivoRecusa`) é outro campo, que significa "o Marcelo não pode nesse horário". Os dois nunca aparecem no mesmo lugar. |
     | 409 | `VISITA_ENCERRADA` | A visita já foi realizada, cancelada, recusada ou expirou (alteração pelo PATCH). |
-    | 409 | `VISITA_NAO_PENDENTE` | A operação não cabe no estado da visita: recusar visita já confirmada; confirmar visita recusada, cancelada ou realizada; recusar visita cancelada ou realizada; marcar lembrete em visita que não está pendente. **Não é erro:** confirmar visita já `CONFIRMADA` (código e remetente certos) devolve 200 com a mesma visita, e recusar visita já `RECUSADA` também (tabela em `confirmarVisita` e `recusarVisita`). Visita expirada é `VISITA_EXPIRADA`. |
+    | 409 | `VISITA_NAO_PENDENTE` | A operação não cabe no estado da visita: recusar visita já confirmada; confirmar visita recusada, cancelada ou realizada; recusar visita cancelada ou realizada; marcar lembrete em visita que não está pendente. **Não é erro:** confirmar visita já `CONFIRMADA` (código e remetente certos) devolve 200 com a mesma visita, e recusar visita já `RECUSADA` com o MESMO motivo da recusa original também (com motivo diferente é 409 `VISITA_NAO_PENDENTE`; tabela em `confirmarVisita` e `recusarVisita`). Visita expirada é `VISITA_EXPIRADA`. |
     | 409 | `VISITA_EXPIRADA` | O prazo de confirmação da visita venceu (a reserva já foi liberada). |
     | 413 | `CORPO_GRANDE` | Corpo acima de 64 KB. |
     | 422 | `DADOS_INVALIDOS` | Campo desconhecido, tipo errado ou valor fora da regra. |
@@ -112,7 +112,7 @@ info:
         |---|---|---|
         | `PENDENTE_CONFIRMACAO` | 200, vira `CONFIRMADA` | 200, vira `RECUSADA` |
         | `CONFIRMADA` (por qualquer via: WhatsApp ou tela) | **200, a mesma visita** (código e remetente corretos) | 409 `VISITA_NAO_PENDENTE` |
-        | `RECUSADA` | 409 `VISITA_NAO_PENDENTE` | **200, a mesma visita** (código e remetente corretos) |
+        | `RECUSADA` | 409 `VISITA_NAO_PENDENTE` | **200, a mesma visita**, só se o `motivo` for o da recusa original (código e remetente corretos); com motivo diferente, 409 `VISITA_NAO_PENDENTE` |
         | `EXPIRADA` (prazo vencido, calculado ou gravado) | 409 `VISITA_EXPIRADA` | 409 `VISITA_EXPIRADA` |
         | `CANCELADA` ou `REALIZADA` | 409 `VISITA_NAO_PENDENTE` | 409 `VISITA_NAO_PENDENTE` |
 
@@ -568,7 +568,9 @@ paths:
         projeto NÃO muda e o agente reoferece horários) ou `NAO_ATENDEMOS` (o horário é liberado e **o pedido é encerrado**: o
         projeto vai para "Perdido" com o motivo "Não atendemos", só quando está no início do funil, sem proposta e sem outra visita
         aberta; na visão do agente o projeto passa a `CANCELADO`; o agente não reoferece horário). Qualquer outro valor de `motivo` é 422. A visita
-        passa a `RECUSADA` e o horário volta a aparecer na disponibilidade. Repetir a mesma recusa devolve a mesma visita.
+        passa a `RECUSADA` e o horário volta a aparecer na disponibilidade. Recusar de novo uma visita já recusada devolve a mesma visita (200) **só quando o
+        `motivo` é o mesmo da recusa original** (motivo omitido vale `HORARIO_INDISPONIVEL`); com motivo diferente, 409
+        `VISITA_NAO_PENDENTE` (a recusa original, e o que ela fez com o pedido, não muda).
       parameters:
         - { name: visitaId, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 }, example: cm3x9k2a70009abcd1234efgh }
         - { $ref: '#/components/parameters/IdempotencyKey' }
