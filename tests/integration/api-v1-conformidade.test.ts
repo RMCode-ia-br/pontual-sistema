@@ -28,7 +28,22 @@ const dono = atorDeUsuario({ id: `int-api-${randomUUID()}`, nome: "Int Api Dono"
 let chave = "";
 
 /** Operações com rota real já cobertas pela varredura de dado mínimo (cada subfase acrescenta as suas; buscarClientes e registrarLead: api-leads.test.ts; iniciarEnvioAnexo, anexarArquivo e registrarNaLinhaDoTempo: api-anexos.test.ts). */
-const COBERTAS = new Set(["verificarConexao", "buscarClientes", "registrarLead", "iniciarEnvioAnexo", "anexarArquivo", "registrarNaLinhaDoTempo"]);
+const COBERTAS = new Set([
+  "verificarConexao",
+  "buscarClientes",
+  "registrarLead",
+  "iniciarEnvioAnexo",
+  "anexarArquivo",
+  "registrarNaLinhaDoTempo",
+  // 8-A4 (api-visitas.test.ts): agenda e visitas.
+  "consultarDisponibilidade",
+  "agendarVisita",
+  "listarVisitas",
+  "alterarVisita",
+  "confirmarVisita",
+  "recusarVisita",
+  "marcarLembreteDeConfirmacaoEnviado",
+]);
 
 async function limpar() {
   await comConexao(async (c) => {

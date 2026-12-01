@@ -392,8 +392,11 @@ paths:
       description: |
         A visita nasce `PENDENTE_CONFIRMACAO`: o horário fica reservado até o Marcelo confirmar (`confirmarVisita`) ou recusar
         (`recusarVisita`), ou até `expiraEm`. Revalida o conflito na hora de gravar, com bloqueio: duas chamadas para o mesmo
-        horário geram uma visita e um 409. Sábado, domingo, feriado e bloqueio de agenda recebem 422 `DIA_SEM_VISITA`. Antes do
-        dia útil seguinte, ou com menos de 2 horas de expediente até o início, recebe 422 `DADOS_INVALIDOS`.
+        horário geram uma visita e um 409. Sábado, domingo, feriado, bloqueio de agenda e ano sem calendário de feriados recebem 422
+        `DIA_SEM_VISITA`. Antes do dia útil seguinte, com menos de 2 horas de expediente até o início, fora de um horário de visita
+        (expediente, almoço, passo de uma hora) ou com `fim` diferente de `inicio` mais a duração, recebe 422 `DADOS_INVALIDOS`.
+        O pedido (projeto) precisa estar no início do funil (novo lead ou visita agendada): projeto encerrado, com proposta ou com
+        obra também recebe 422 `DADOS_INVALIDOS`. O projeto só avança para "Visita agendada" quando o Marcelo confirma.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:

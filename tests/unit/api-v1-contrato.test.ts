@@ -16,15 +16,7 @@ const RAIZ = process.cwd();
 const operacoes = operacoesDoContrato();
 
 /** Operações do contrato cuja rota real ainda não foi escrita (cada subfase tira as suas daqui; o teste confere a lista). */
-const AINDA_NAO_IMPLEMENTADAS = new Set([
-  "consultarDisponibilidade",
-  "agendarVisita",
-  "listarVisitas",
-  "alterarVisita",
-  "confirmarVisita",
-  "recusarVisita",
-  "marcarLembreteDeConfirmacaoEnviado",
-]);
+const AINDA_NAO_IMPLEMENTADAS = new Set<string>(); // 8-A4: todas as operações do contrato têm rota real
 
 function arquivoDaRota(caminho: string): string {
   return join(RAIZ, "src/app/api/v1", caminho.replace(/\{([^}]+)\}/g, "[$1]"), "route.ts");
