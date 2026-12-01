@@ -45,16 +45,21 @@ info:
     | 401 | `NAO_AUTENTICADO` | Chave ausente, inválida, expirada ou desligada (a mesma resposta para todas). |
     | 403 | `SEM_ESCOPO` | A chave não abre esta operação. |
     | 403 | `VISITA_DE_OUTRA_ORIGEM` | A visita não foi criada pelo agente. |
+    | 403 | `REMETENTE_NAO_AUTORIZADO` | O telefone informado em `remetenteTelefone` não é o de um responsável configurado (o número do próprio agente ou da empresa também é recusado). |
     | 404 | `NAO_ENCONTRADO` | Projeto, visita ou envio inexistente; ou caminho/método que não existe em `/api/v1` (a resposta é a mesma, sem chave). |
     | 409 | `HORARIO_INDISPONIVEL` | O horário foi ocupado por outra visita. |
-    | 409 | `VISITA_ENCERRADA` | A visita já foi realizada ou cancelada. |
+    | 409 | `VISITA_ENCERRADA` | A visita já foi realizada, cancelada, recusada ou expirou (alteração pelo PATCH). |
+    | 409 | `VISITA_NAO_PENDENTE` | Confirmar, recusar ou marcar lembrete numa visita que não está mais pendente (já confirmada por outro caminho, recusada ou cancelada). |
+    | 409 | `VISITA_EXPIRADA` | O prazo de confirmação da visita venceu (a reserva já foi liberada). |
     | 413 | `CORPO_GRANDE` | Corpo acima de 64 KB. |
     | 422 | `DADOS_INVALIDOS` | Campo desconhecido, tipo errado ou valor fora da regra. |
     | 422 | `CHAVE_IDEMPOTENCIA_REUTILIZADA` | Mesma `Idempotency-Key` com corpo diferente. |
     | 422 | `TELEFONE_INVALIDO` | Telefone que não é brasileiro (lead). |
-    | 422 | `DIA_SEM_VISITA` | Visita em sábado, domingo ou feriado. |
+    | 422 | `DIA_SEM_VISITA` | Visita em sábado, domingo, feriado ou bloqueio de agenda do Pontual (Carnaval, por exemplo). |
     | 422 | `TIPO_NAO_ACEITO` | Arquivo de tipo não aceito (HEIC, por exemplo) ou conteúdo diferente do tipo declarado. |
     | 422 | `LIMITE_DE_ANEXOS` | O projeto já tem o máximo de anexos do agente (30). |
+    | 422 | `LIMITE_DE_FOTOS` | O pedido já tem o máximo de fotos (6, configurável no Pontual). **Definitivo:** o agente não reenvia, avisa o cliente e segue. PDF e DWG não contam. |
+    | 422 | `CODIGO_INVALIDO` | O `codigo` não é o da visita (por exemplo, o de uma reserva antiga que foi remarcada). |
     | 422 | `ENVIO_NAO_CONCLUIDO` | A confirmação veio antes de o arquivo chegar ao Storage, ou o prazo do envio acabou. |
     | 429 | `LIMITE_EXCEDIDO` | Passou do limite de requisições (`Retry-After` diz quantos segundos esperar). |
     | 500 | `ERRO_INTERNO` | Falha inesperada. |
@@ -80,6 +85,60 @@ info:
        `CANCELADO` no contrato significa "pedido novo". O lead perdido no Pontual aparece como `CANCELADO`.
     10. **Operação nova `GET /ping` (`verificarConexao`)**, opcional: confere chave, URL e relógio antes de operar.
     11. **Esquemas de entrada fechados** (`additionalProperties: false`) e com tamanhos máximos.
+
+    ### Confirmação da visita pelo Marcelo, limite de fotos e disponibilidade (Fase 8-A4)
+    12. **Estados da visita (`StatusVisita`).** `AGENDADA` deixa de existir. Os estados são `PENDENTE_CONFIRMACAO`,
+        `CONFIRMADA`, `RECUSADA`, `EXPIRADA`, `CANCELADA` e `REALIZADA`. `CONFIRMADA` **muda de sentido**: antes era "o cliente
+        confirmou presença"; agora é "o Marcelo confirmou" (ou a equipe marcou a visita à mão, que já nasce firme).
+    13. **A ação `CONFIRMAR` do PATCH virou `CONFIRMAR_PRESENCA`** (o cliente confirmou presença no lembrete de 24 h): grava
+        `presencaConfirmadaEm` e **não muda o estado**; vale em visita em aberto. "Confirmação" fica reservada ao Marcelo.
+    14. **A visita criada pelo agente nasce `PENDENTE_CONFIRMACAO`.** O horário fica **reservado** (some da disponibilidade para
+        qualquer outra conversa) até o Marcelo responder. `POST /visitas` devolve `codigoConfirmacao` (5 caracteres, maiúsculas e
+        dígitos sem 0, O, 1, I, L; nunca começa com `OK`, `NAO` ou `SEM`; comparado sem diferenciar maiúscula; único entre as
+        pendentes abertas) e `expiraEm`. O agente manda o resumo ao Marcelo com o código; quando ele responde "OK <código>" ou
+        "NAO <código>" no WhatsApp, o agente chama as duas operações novas abaixo.
+    15. **Operações novas, só para visita criada pela chave do agente** (outra visita = 403 `VISITA_DE_OUTRA_ORIGEM`), com
+        `Idempotency-Key`: `confirmarVisita` (`POST /visitas/{visitaId}/confirmar`), `recusarVisita`
+        (`POST /visitas/{visitaId}/recusar`) e `marcarLembreteDeConfirmacaoEnviado`
+        (`POST /visitas/{visitaId}/lembrete-confirmacao-enviado`, corpo `{}`). Corpo de confirmar e recusar:
+        `{codigo, remetenteTelefone}`; recusar aceita `motivo`: `HORARIO_INDISPONIVEL` (padrão se omitido) ou `NAO_ATENDEMOS`;
+        qualquer outro valor é 422. O servidor confere, nesta ordem: a visita é do agente; `remetenteTelefone` (telefone só com
+        dígitos, com 55) é o celular de um dos responsáveis configurados no Pontual (o número do próprio agente ou da empresa e
+        qualquer outro são recusados: `REMETENTE_NAO_AUTORIZADO`, 403); o código bate (`CODIGO_INVALIDO`, 422); a visita ainda
+        está pendente (`VISITA_NAO_PENDENTE`, 409) e o prazo não venceu (`VISITA_EXPIRADA`, 409). Repetir a mesma confirmação
+        (mesma `Idempotency-Key`, ou outra chave com o mesmo código e telefone depois de já confirmada) devolve a mesma visita.
+        A mesma confirmação e recusa existem na tela da Agenda do Pontual e no sino de notificações.
+    16. **Recusa.** `HORARIO_INDISPONIVEL`: o horário é liberado, **o projeto não muda** e o agente reoferece horários.
+        `NAO_ATENDEMOS` (decisão do Marcelo, 2026-12-01): o horário é liberado e **o pedido é ENCERRADO**: o projeto vai para
+        "Perdido" no Pontual com o motivo de perda "Não atendemos". **Na visão do agente o projeto passa a `CANCELADO`** (pedido
+        novo numa próxima conversa; `GET /clientes` já mostra assim) e o agente não reoferece horário. O encerramento só acontece
+        sozinho quando o projeto está no início do funil (novo lead ou visita agendada) e **sem proposta**; com proposta ou obra
+        só a visita é recusada e o fato fica na linha do tempo (o projeto não muda). A equipe pode reabrir o pedido pela tela.
+        Recusa e expiração liberam o horário.
+    17. **Expiração.** A reserva dura até o fim do expediente do dia útil seguinte ao do pedido e nunca passa do início da visita.
+        O estado é calculado na leitura: visita pendente com prazo vencido nunca bloqueia horário e aparece como `EXPIRADA`.
+        No meio do prazo há um lembrete: `lembreteConfirmacaoApos` diz a hora (nulo quando não há como lembrar antes do prazo);
+        **quem manda o lembrete ao Marcelo é o agente**, pelo WhatsApp, e depois marca com
+        `marcarLembreteDeConfirmacaoEnviado` (idempotente). Visita já confirmada, recusada ou vencida não tem lembrete.
+    18. **`Visita` ganha campos:** `statusAtualizadoEm` (sempre), `codigoConfirmacao`, `expiraEm`, `lembreteConfirmacaoApos` e
+        `lembreteConfirmacaoEnviadoEm` (só enquanto pendente), `motivoRecusa` (só recusada) e `presencaConfirmadaEm`.
+    19. **`GET /visitas`:** `data` deixa de ser obrigatória; é preciso informar ao menos um entre `data`, `status` e
+        `atualizadasDesde` (senão 422). Filtros novos: `status=` e `atualizadasDesde=` (data e hora ISO). **Não há webhook:** o
+        agente descobre por consulta (`GET /visitas?origem=AGENTE_WHATSAPP&atualizadasDesde=...`) que o Marcelo confirmou pela
+        tela, recusou ou deixou vencer o prazo, e avisa o cliente. Visita pendente cujo prazo venceu depois de `atualizadasDesde`
+        entra na lista com `status: EXPIRADA`.
+    20. **Disponibilidade e `POST /visitas` (só para a chave do agente):** a visita só pode ser a partir do **dia útil seguinte**
+        (sexta à tarde pede segunda; feriado e bloqueio contam como dia não útil), com **folga mínima de 2 horas de expediente**
+        entre o pedido e o início (pedido de noite para as 8h do dia seguinte: o primeiro horário oferecido é 10h), fora de
+        feriado e de **bloqueio de agenda** (por exemplo, Carnaval) e fora de horário já ocupado ou reservado por qualquer conversa.
+        Essas regras não valem para o Marcelo e a equipe, que marcam à mão a qualquer momento. As janelas respeitam o almoço
+        (11h30 às 13h30).
+    21. **Limite de fotos por pedido: 6** (`LIMITE_DE_FOTOS`, 422, definitivo). Vale por projeto, só para fotos (JPEG, PNG,
+        WEBP) enviadas pela chave do agente; PDF e DWG não contam. É conferido no passo 1 (`iniciarEnvioAnexo`) e, de forma
+        definitiva, no passo 2 (`anexarArquivo`). O teto geral de 30 anexos continua.
+    22. **Erros novos:** `CODIGO_INVALIDO` (422), `VISITA_NAO_PENDENTE` (409), `VISITA_EXPIRADA` (409),
+        `REMETENTE_NAO_AUTORIZADO` (403) e `LIMITE_DE_FOTOS` (422). `AGENDA_EXTERNA_INDISPONIVEL` (503) entra depois, com o
+        Google Agenda.
 
     ## Simulador
     `npm run api:simulada` sobe um servidor local (porta 4010) com os exemplos deste arquivo, sem tocar em banco algum. Chave de
@@ -231,9 +290,12 @@ paths:
       operationId: consultarDisponibilidade
       summary: Horários livres para visita, segundo o horário comercial configurado no Pontual.
       description: |
-        Janelas de 60 minutos de segunda a sexta (08:00, 09:00, 10:00, 13:30, 14:30, 15:30 e 16:30 na configuração atual), sem
-        feriado cadastrado e sem horário ocupado. As férias coletivas da equipe de instalação não bloqueiam visita (decisão do Marcelo). Cidade diferente da cidade da empresa (Macaé) devolve
-        lista vazia: o agente trata como consulta. `de` a `ate` com no máximo 31 dias.
+        Janelas de 60 minutos de segunda a sexta (08:00, 09:00, 10:00, 13:30, 14:30, 15:30 e 16:30 na configuração atual, com
+        almoço das 11:30 às 13:30), sem feriado cadastrado, sem bloqueio de agenda (Carnaval, por exemplo) e sem horário ocupado
+        **ou reservado por visita pendente de qualquer conversa**. Só a partir do dia útil seguinte e com pelo menos 2 horas de
+        expediente entre o pedido e o início (ver diferença 20). As férias coletivas da equipe de instalação não bloqueiam visita
+        (decisão do Marcelo). Cidade diferente da cidade da empresa (Macaé) devolve lista vazia: o agente trata como consulta.
+        `de` a `ate` com no máximo 31 dias. Ano sem calendário de feriados cadastrado devolve lista vazia.
       parameters:
         - { name: de, in: query, required: true, schema: { type: string, format: date }, example: '2026-12-02' }
         - { name: ate, in: query, required: true, schema: { type: string, format: date }, example: '2026-12-03' }
@@ -265,11 +327,18 @@ paths:
   /visitas:
     get:
       operationId: listarVisitas
-      summary: Visitas de um dia, opcionalmente só as criadas pelo agente (usado nos lembretes).
-      description: O `telefone` só vai nas visitas criadas pelo agente (para os lembretes); nas demais, nunca.
+      summary: Visitas de um dia ou com mudança recente, opcionalmente só as criadas pelo agente (lembretes e acompanhamento).
+      description: |
+        O `telefone` só vai nas visitas criadas pelo agente (para os lembretes); nas demais, nunca. Informe ao menos um entre
+        `data`, `status` e `atualizadasDesde` (senão 422). `atualizadasDesde` devolve as visitas cujo estado mudou desde então
+        (inclui a pendente cujo prazo venceu depois, como `EXPIRADA`), em ordem de mudança, no máximo 200. O estado
+        `PENDENTE_CONFIRMACAO` é calculado na leitura: prazo vencido nunca aparece como pendente. Enquanto pendente a visita traz
+        `codigoConfirmacao`, `expiraEm` e as marcas do lembrete.
       parameters:
-        - { name: data, in: query, required: true, schema: { type: string, format: date }, example: '2026-12-02' }
+        - { name: data, in: query, required: false, schema: { type: string, format: date }, example: '2026-12-02' }
         - { name: origem, in: query, required: false, schema: { type: string, enum: [AGENTE_WHATSAPP] } }
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/StatusVisita' } }
+        - { name: atualizadasDesde, in: query, required: false, schema: { type: string, format: date-time }, example: '2026-12-01T12:00:00-03:00' }
       responses:
         '200':
           description: Visitas do dia.
@@ -287,8 +356,12 @@ paths:
                         telefone: '5522999990000'
                         inicio: '2026-12-02T09:00:00-03:00'
                         fim: '2026-12-02T10:00:00-03:00'
-                        status: AGENDADA
+                        status: PENDENTE_CONFIRMACAO
                         origem: AGENTE_WHATSAPP
+                        statusAtualizadoEm: '2026-12-01T21:00:00-03:00'
+                        codigoConfirmacao: K7M2P
+                        expiraEm: '2026-12-02T10:00:00-03:00'
+                        lembreteConfirmacaoApos: '2026-12-02T08:00:00-03:00'
         '400': { $ref: '#/components/responses/Erro400' }
         '401': { $ref: '#/components/responses/Erro401' }
         '403': { $ref: '#/components/responses/Erro403' }
@@ -298,10 +371,12 @@ paths:
         '503': { $ref: '#/components/responses/Erro503' }
     post:
       operationId: agendarVisita
-      summary: Agenda a visita técnica (idempotente pela chave).
+      summary: Reserva a visita técnica como PENDENTE_CONFIRMACAO (idempotente pela chave).
       description: |
-        Revalida o conflito na hora de gravar, com bloqueio: duas chamadas para o mesmo horário geram uma visita e um 409.
-        Sábado, domingo e feriado cadastrado recebem 422 `DIA_SEM_VISITA`.
+        A visita nasce `PENDENTE_CONFIRMACAO`: o horário fica reservado até o Marcelo confirmar (`confirmarVisita`) ou recusar
+        (`recusarVisita`), ou até `expiraEm`. Revalida o conflito na hora de gravar, com bloqueio: duas chamadas para o mesmo
+        horário geram uma visita e um 409. Sábado, domingo, feriado e bloqueio de agenda recebem 422 `DIA_SEM_VISITA`. Antes do
+        dia útil seguinte, ou com menos de 2 horas de expediente até o início, recebe 422 `DADOS_INVALIDOS`.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
@@ -336,8 +411,12 @@ paths:
                     telefone: '5522999990000'
                     inicio: '2026-12-02T09:00:00-03:00'
                     fim: '2026-12-02T10:00:00-03:00'
-                    status: AGENDADA
+                    status: PENDENTE_CONFIRMACAO
                     origem: AGENTE_WHATSAPP
+                    statusAtualizadoEm: '2026-12-01T21:00:00-03:00'
+                    codigoConfirmacao: K7M2P
+                    expiraEm: '2026-12-02T10:00:00-03:00'
+                    lembreteConfirmacaoApos: '2026-12-02T08:00:00-03:00'
         '400': { $ref: '#/components/responses/Erro400' }
         '401': { $ref: '#/components/responses/Erro401' }
         '403': { $ref: '#/components/responses/Erro403' }
@@ -351,12 +430,17 @@ paths:
   /visitas/{visitaId}:
     patch:
       operationId: alterarVisita
-      summary: Remarca, cancela ou confirma uma visita criada pelo agente.
+      summary: Remarca, cancela ou registra a confirmação de presença do cliente numa visita criada pelo agente.
       description: |
-        `REMARCAR` exige `novoInicio` e `novoFim`. Só vale para visitas criadas pelo agente (outra visita recebe 403
-        `VISITA_DE_OUTRA_ORIGEM`) e ainda em aberto (visita realizada ou cancelada recebe 409 `VISITA_ENCERRADA`).
+        `REMARCAR` exige `novoInicio` e `novoFim`, libera o horário antigo e **volta a visita a `PENDENTE_CONFIRMACAO`** com novo
+        código e novo prazo (a confirmação anterior do Marcelo deixa de valer). `CANCELAR` libera o horário. `CONFIRMAR_PRESENCA`
+        registra que o **cliente** confirmou presença no lembrete de 24 h (grava `presencaConfirmadaEm`, não muda o estado; não
+        confunda com a confirmação do Marcelo, que é `confirmarVisita`). Só vale para visitas criadas pelo agente (outra visita
+        recebe 403 `VISITA_DE_OUTRA_ORIGEM`) e ainda em aberto (visita realizada, cancelada, recusada ou expirada recebe 409
+        `VISITA_ENCERRADA`). Remarcar para horário ocupado ou reservado é 409 `HORARIO_INDISPONIVEL`; para sábado, domingo,
+        feriado ou bloqueio, 422 `DIA_SEM_VISITA`.
       parameters:
-        - { $ref: '#/components/parameters/VisitaId' }
+        - { name: visitaId, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 }, example: cm3x9k2a70010abcd1234efgh }
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
         required: true
@@ -368,6 +452,8 @@ paths:
                 value: { acao: REMARCAR, novoInicio: '2026-12-03T14:30:00-03:00', novoFim: '2026-12-03T15:30:00-03:00' }
               cancelar:
                 value: { acao: CANCELAR }
+              confirmarPresenca:
+                value: { acao: CONFIRMAR_PRESENCA }
       responses:
         '200':
           description: Visita alterada.
@@ -386,8 +472,174 @@ paths:
                     telefone: '5522999990000'
                     inicio: '2026-12-03T14:30:00-03:00'
                     fim: '2026-12-03T15:30:00-03:00'
-                    status: AGENDADA
+                    status: PENDENTE_CONFIRMACAO
                     origem: AGENTE_WHATSAPP
+                    statusAtualizadoEm: '2026-12-01T21:10:00-03:00'
+                    codigoConfirmacao: W3N8D
+                    expiraEm: '2026-12-02T18:00:00-03:00'
+                    lembreteConfirmacaoApos: '2026-12-02T08:00:00-03:00'
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '409': { $ref: '#/components/responses/Erro409' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /visitas/{visitaId}/confirmar:
+    post:
+      operationId: confirmarVisita
+      summary: Confirma a visita pendente depois que o Marcelo respondeu "OK <código>" no WhatsApp.
+      description: |
+        Só para visita criada pela chave do agente (outra = 403 `VISITA_DE_OUTRA_ORIGEM`). O servidor confere, nesta ordem:
+        `remetenteTelefone` é o celular de um responsável configurado no Pontual (o número do agente ou da empresa é recusado:
+        403 `REMETENTE_NAO_AUTORIZADO`); o código bate (422 `CODIGO_INVALIDO`); a visita ainda está pendente (409
+        `VISITA_NAO_PENDENTE`) e o prazo não venceu (409 `VISITA_EXPIRADA`). Repetir a mesma confirmação devolve a mesma
+        visita. Grava quem confirmou, por qual via (`AGENTE_WHATSAPP`), quando e o telefone informado. A visita passa a
+        `CONFIRMADA`; o agente avisa o cliente.
+      parameters:
+        - { name: visitaId, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 }, example: cm3x9k2a70005abcd1234efgh }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RespostaDoResponsavel' }
+            examples:
+              sucesso:
+                value: { codigo: K7M2P, remetenteTelefone: '5522900000001' }
+      responses:
+        '200':
+          description: Visita confirmada (ou repetição da mesma confirmação).
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Visita' }
+              examples:
+                confirmada:
+                  value:
+                    id: cm3x9k2a70005abcd1234efgh
+                    projetoId: cm3x9k2a70004abcd1234efgh
+                    clienteId: cm3x9k2a70001abcd1234efgh
+                    telefone: '5522999990000'
+                    inicio: '2026-12-02T09:00:00-03:00'
+                    fim: '2026-12-02T10:00:00-03:00'
+                    status: CONFIRMADA
+                    origem: AGENTE_WHATSAPP
+                    statusAtualizadoEm: '2026-12-02T07:45:00-03:00'
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '409': { $ref: '#/components/responses/Erro409' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /visitas/{visitaId}/recusar:
+    post:
+      operationId: recusarVisita
+      summary: Recusa a visita pendente depois que o Marcelo respondeu "NAO <código>" no WhatsApp.
+      description: |
+        Mesmas conferências de `confirmarVisita`. `motivo`: `HORARIO_INDISPONIVEL` (padrão se omitido; o horário é liberado, o
+        projeto NÃO muda e o agente reoferece horários) ou `NAO_ATENDEMOS` (o horário é liberado e **o pedido é encerrado**: o
+        projeto vai para "Perdido" com o motivo "Não atendemos", só quando está no início do funil e sem proposta; na visão do
+        agente o projeto passa a `CANCELADO`; o agente não reoferece horário). Qualquer outro valor de `motivo` é 422. A visita
+        passa a `RECUSADA` e o horário volta a aparecer na disponibilidade. Repetir a mesma recusa devolve a mesma visita.
+      parameters:
+        - { name: visitaId, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 }, example: cm3x9k2a70009abcd1234efgh }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecusaDoResponsavel' }
+            examples:
+              horarioIndisponivel:
+                value: { codigo: R4T9W, remetenteTelefone: '5522900000001', motivo: HORARIO_INDISPONIVEL }
+              naoAtendemos:
+                value: { codigo: R4T9W, remetenteTelefone: '5522900000001', motivo: NAO_ATENDEMOS }
+      responses:
+        '200':
+          description: Visita recusada (ou repetição da mesma recusa).
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Visita' }
+              examples:
+                recusada:
+                  value:
+                    id: cm3x9k2a70009abcd1234efgh
+                    projetoId: cm3x9k2a70004abcd1234efgh
+                    clienteId: cm3x9k2a70001abcd1234efgh
+                    telefone: '5522999990000'
+                    inicio: '2026-12-02T10:00:00-03:00'
+                    fim: '2026-12-02T11:00:00-03:00'
+                    status: RECUSADA
+                    origem: AGENTE_WHATSAPP
+                    statusAtualizadoEm: '2026-12-02T07:50:00-03:00'
+                    motivoRecusa: HORARIO_INDISPONIVEL
+        '400': { $ref: '#/components/responses/Erro400' }
+        '401': { $ref: '#/components/responses/Erro401' }
+        '403': { $ref: '#/components/responses/Erro403' }
+        '404': { $ref: '#/components/responses/Erro404' }
+        '409': { $ref: '#/components/responses/Erro409' }
+        '413': { $ref: '#/components/responses/Erro413' }
+        '422': { $ref: '#/components/responses/Erro422' }
+        '429': { $ref: '#/components/responses/Erro429' }
+        '500': { $ref: '#/components/responses/Erro500' }
+        '503': { $ref: '#/components/responses/Erro503' }
+  /visitas/{visitaId}/lembrete-confirmacao-enviado:
+    post:
+      operationId: marcarLembreteDeConfirmacaoEnviado
+      summary: Marca que o agente já mandou ao Marcelo o lembrete da visita pendente.
+      description: |
+        Idempotente. Só para visita criada pela chave do agente e ainda pendente (confirmada, recusada ou vencida: 409
+        `VISITA_NAO_PENDENTE` ou `VISITA_EXPIRADA`). A hora do lembrete está em `lembreteConfirmacaoApos`; o sistema só diz a hora
+        e se já foi enviado, quem manda é o agente. Corpo: `{}`.
+      parameters:
+        - { name: visitaId, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 }, example: cm3x9k2a70012abcd1234efgh }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorpoVazio' }
+            examples:
+              sucesso:
+                value: {}
+      responses:
+        '200':
+          description: Lembrete marcado como enviado (ou já estava).
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Visita' }
+              examples:
+                marcada:
+                  value:
+                    id: cm3x9k2a70012abcd1234efgh
+                    projetoId: cm3x9k2a70004abcd1234efgh
+                    clienteId: cm3x9k2a70001abcd1234efgh
+                    telefone: '5522999990000'
+                    inicio: '2026-12-04T10:00:00-03:00'
+                    fim: '2026-12-04T11:00:00-03:00'
+                    status: PENDENTE_CONFIRMACAO
+                    origem: AGENTE_WHATSAPP
+                    statusAtualizadoEm: '2026-12-01T21:00:00-03:00'
+                    codigoConfirmacao: H6B3Q
+                    expiraEm: '2026-12-02T18:00:00-03:00'
+                    lembreteConfirmacaoApos: '2026-12-02T08:00:00-03:00'
+                    lembreteConfirmacaoEnviadoEm: '2026-12-02T08:05:00-03:00'
         '400': { $ref: '#/components/responses/Erro400' }
         '401': { $ref: '#/components/responses/Erro401' }
         '403': { $ref: '#/components/responses/Erro403' }
@@ -406,6 +658,9 @@ paths:
         Informa nome, tipo e tamanho (até 10 MB). Devolve uma URL de envio de uso único, direto no Storage. O agente faz o `PUT`
         do arquivo nessa URL com os `cabecalhos` devolvidos e, em até 15 minutos, confirma em `anexarArquivo`. Tipos aceitos:
         JPEG, PNG, WEBP, PDF e DWG (HEIC não). O tipo real é conferido pelo conteúdo, não só pelo `mimeType` declarado.
+        Limites por pedido (projeto): **6 fotos** (JPEG, PNG, WEBP; 422 `LIMITE_DE_FOTOS`, definitivo: o agente não reenvia, avisa
+        o cliente e segue; PDF e DWG não contam) e 30 anexos do agente no total (422 `LIMITE_DE_ANEXOS`). O limite de fotos é
+        conferido de novo, de forma definitiva, na confirmação (`anexarArquivo`).
       parameters:
         - { $ref: '#/components/parameters/ProjetoId' }
         - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -653,6 +908,11 @@ components:
         - DIA_SEM_VISITA
         - TIPO_NAO_ACEITO
         - LIMITE_DE_ANEXOS
+        - LIMITE_DE_FOTOS
+        - CODIGO_INVALIDO
+        - VISITA_NAO_PENDENTE
+        - VISITA_EXPIRADA
+        - REMETENTE_NAO_AUTORIZADO
         - ENVIO_NAO_CONCLUIDO
         - LIMITE_EXCEDIDO
         - ERRO_INTERNO
@@ -792,11 +1052,25 @@ components:
         origem: { type: string, enum: [AGENTE_WHATSAPP] }
     StatusVisita:
       type: string
-      enum: [AGENDADA, CONFIRMADA, CANCELADA, REALIZADA]
+      description: |
+        `PENDENTE_CONFIRMACAO`: horário reservado, aguardando o Marcelo. `CONFIRMADA`: o Marcelo confirmou (ou a equipe marcou à
+        mão). `RECUSADA`: o Marcelo recusou (veja `motivoRecusa`). `EXPIRADA`: o prazo de confirmação venceu. `CANCELADA` e
+        `REALIZADA`. Recusada e expirada liberam o horário.
+      enum: [PENDENTE_CONFIRMACAO, CONFIRMADA, RECUSADA, EXPIRADA, CANCELADA, REALIZADA]
+    MotivoRecusa:
+      type: string
+      description: '`HORARIO_INDISPONIVEL` não muda o projeto; `NAO_ATENDEMOS` encerra o pedido (projeto perdido, `CANCELADO` para o agente) quando está no início do funil e sem proposta.'
+      enum: [HORARIO_INDISPONIVEL, NAO_ATENDEMOS]
+    CodigoDeConfirmacao:
+      type: string
+      description: |
+        5 caracteres: maiúsculas e dígitos sem 0, O, 1, I, L; nunca começa com `OK`, `NAO` ou `SEM`. Comparado sem diferenciar
+        maiúscula (o agente aceita "ok k7m2p" e "nao k7m2p"). Único entre as visitas pendentes abertas.
+      pattern: '^[A-HJ-KM-NP-Z2-9]{5}$'
     Visita:
       type: object
       additionalProperties: false
-      required: [id, projetoId, inicio, fim, status, origem]
+      required: [id, projetoId, inicio, fim, status, origem, statusAtualizadoEm]
       properties:
         id: { type: string }
         projetoId: { type: string }
@@ -806,6 +1080,32 @@ components:
         fim: { type: string, format: date-time }
         status: { $ref: '#/components/schemas/StatusVisita' }
         origem: { type: string, enum: [AGENTE_WHATSAPP, MANUAL] }
+        statusAtualizadoEm: { type: string, format: date-time, description: 'Quando o estado mudou pela última vez (a expiração calculada conta a partir de `expiraEm`).' }
+        codigoConfirmacao: { $ref: '#/components/schemas/CodigoDeConfirmacao' }
+        expiraEm: { type: string, format: date-time, description: 'Fim da reserva; só enquanto pendente.' }
+        lembreteConfirmacaoApos: { type: string, format: date-time, description: 'Hora a partir da qual o agente deve lembrar o Marcelo; ausente quando não há como lembrar antes do prazo. Só enquanto pendente.' }
+        lembreteConfirmacaoEnviadoEm: { type: string, format: date-time, description: 'Quando o agente marcou o lembrete como enviado. Só enquanto pendente.' }
+        motivoRecusa: { $ref: '#/components/schemas/MotivoRecusa' }
+        presencaConfirmadaEm: { type: string, format: date-time, description: 'Quando o cliente confirmou presença (`CONFIRMAR_PRESENCA`).' }
+    RespostaDoResponsavel:
+      type: object
+      additionalProperties: false
+      required: [codigo, remetenteTelefone]
+      properties:
+        codigo: { type: string, minLength: 1, maxLength: 16, description: 'O código que o Marcelo digitou (sem "OK").' }
+        remetenteTelefone: { type: string, pattern: '^[0-9]{10,15}$', description: 'Telefone de quem respondeu, só dígitos, com 55. Tem de ser o de um responsável configurado.' }
+    RecusaDoResponsavel:
+      type: object
+      additionalProperties: false
+      required: [codigo, remetenteTelefone]
+      properties:
+        codigo: { type: string, minLength: 1, maxLength: 16 }
+        remetenteTelefone: { type: string, pattern: '^[0-9]{10,15}$' }
+        motivo: { $ref: '#/components/schemas/MotivoRecusa' }
+    CorpoVazio:
+      type: object
+      additionalProperties: false
+      properties: {}
     VisitasDoDia:
       type: object
       additionalProperties: false
@@ -817,7 +1117,7 @@ components:
       additionalProperties: false
       required: [acao]
       properties:
-        acao: { type: string, enum: [REMARCAR, CANCELAR, CONFIRMAR] }
+        acao: { type: string, enum: [REMARCAR, CANCELAR, CONFIRMAR_PRESENCA] }
         novoInicio: { type: string, format: date-time }
         novoFim: { type: string, format: date-time }
     NovoEnvioAnexo:

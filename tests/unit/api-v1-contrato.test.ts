@@ -21,6 +21,9 @@ const AINDA_NAO_IMPLEMENTADAS = new Set([
   "agendarVisita",
   "listarVisitas",
   "alterarVisita",
+  "confirmarVisita",
+  "recusarVisita",
+  "marcarLembreteDeConfirmacaoEnviado",
 ]);
 
 function arquivoDaRota(caminho: string): string {
@@ -203,6 +206,12 @@ describe("compatibilidade com o contrato provisório", () => {
   const oficial = contrato();
   /** Esquemas renomeados ou removidos de propósito (listados nas diferenças do YAML). */
   const RENOMEADOS: Record<string, string | null> = { Cliente: "ClienteEncontrado", NovoAnexo: null, ErroApi: "ErroApi" };
+  /** Valores de enum do provisório que saíram de propósito (diferenças 12 e 13 do YAML), com o que os substitui. */
+  const VALORES_SUBSTITUIDOS: Record<string, string> = {
+    "StatusVisita.AGENDADA": "PENDENTE_CONFIRMACAO ou CONFIRMADA (a visita do agente nasce pendente; a da equipe nasce firme)",
+    "AlteracaoVisita.acao.CONFIRMAR": "CONFIRMAR_PRESENCA",
+  };
+  const substituido = (chave: string) => chave in VALORES_SUBSTITUIDOS;
 
   it("todo caminho e método do provisório continua existindo, com o mesmo operationId", () => {
     for (const [caminho, metodos] of Object.entries<Contrato>(provisorio.paths)) {
@@ -218,10 +227,10 @@ describe("compatibilidade com o contrato provisório", () => {
       if (nomeNovo === null) continue;
       const novo = oficial.components.schemas[nomeNovo!];
       expect(novo, `${nome} → ${nomeNovo}`).toBeDefined();
-      if (esquema.enum) for (const v of esquema.enum) expect(novo.enum, `${nome}`).toContain(v);
+      if (esquema.enum) for (const v of esquema.enum) if (!substituido(`${nome}.${v}`)) expect(novo.enum, `${nome}`).toContain(v);
       for (const [campo, def] of Object.entries<Contrato>(esquema.properties ?? {})) {
         expect(novo.properties?.[campo], `${nome}.${campo}`).toBeDefined();
-        if (def.enum) for (const v of def.enum) expect(novo.properties[campo].enum, `${nome}.${campo}`).toContain(v);
+        if (def.enum) for (const v of def.enum) if (!substituido(`${nome}.${campo}.${v}`)) expect(novo.properties[campo].enum, `${nome}.${campo}`).toContain(v);
       }
       for (const obrigatorio of esquema.required ?? []) expect(novo.required, `${nome} obrigatório ${obrigatorio}`).toContain(obrigatorio);
     }
@@ -234,6 +243,13 @@ describe("compatibilidade com o contrato provisório", () => {
       expect(descricao, trecho).toContain(trecho);
     }
     expect(oficial.components.schemas.StatusProjeto.enum).toContain("OBRA_CANCELADA");
+    // As substituições de propósito existem de fato no oficial e estão explicadas no YAML (a lista não apodrece).
+    expect(oficial.components.schemas.StatusVisita.enum).not.toContain("AGENDADA");
+    expect(oficial.components.schemas.StatusVisita.enum).toEqual(["PENDENTE_CONFIRMACAO", "CONFIRMADA", "RECUSADA", "EXPIRADA", "CANCELADA", "REALIZADA"]);
+    expect(oficial.components.schemas.AlteracaoVisita.properties.acao.enum).toEqual(["REMARCAR", "CANCELAR", "CONFIRMAR_PRESENCA"]);
+    for (const trecho of ["CONFIRMAR_PRESENCA", "PENDENTE_CONFIRMACAO", "confirmarVisita", "recusarVisita", "marcarLembreteDeConfirmacaoEnviado", "LIMITE_DE_FOTOS", "atualizadasDesde", "NAO_ATENDEMOS", "o pedido é ENCERRADO"]) {
+      expect(descricao, trecho).toContain(trecho);
+    }
     const api = readFileSync(join(RAIZ, "docs/API.md"), "utf8");
     expect(api).toContain("OBRA_CANCELADA");
     expect(api).toMatch(/antes de a API ser ligada/);
@@ -343,6 +359,121 @@ describe("o simulador segue o contrato", () => {
     const outro = await fetch(url, { ...init, headers: { ...h, "idempotency-key": k }, body: JSON.stringify({ ...exemplo, nome: "Outra Pessoa" }) });
     expect(outro.status).toBe(422);
     expect((await outro.json()).codigo).toBe("CHAVE_IDEMPOTENCIA_REUTILIZADA");
+  });
+
+  it("visitas pendentes: reserva, segunda conversa sem o horário, confirmação, recusa, prazo vencido, tela e atualizadasDesde", async () => {
+    const antes = new Date(Date.now() - 2000).toISOString();
+    const FUSO = 3 * 3_600_000;
+    let t = Date.now() + 8 * 86_400_000;
+    while (new Date(t - FUSO).getUTCDay() !== 3) t += 86_400_000; // uma quarta-feira daqui a mais de uma semana
+    const dia = new Date(t - FUSO).toISOString().slice(0, 10);
+    const sabado = new Date(t - FUSO + 3 * 86_400_000).toISOString().slice(0, 10);
+    const hora = (d: string, h: string, mais = 0) => {
+      const [hh, mm] = h.split(":").map(Number);
+      const total = hh! * 60 + mm! + mais;
+      return `${d}T${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}:00-03:00`;
+    };
+    const REMETENTE = "5522900000001";
+    const post = (caminho: string, corpo: unknown, chave = chaveNova()) =>
+      fetch(`${base}${caminho}`, { method: "POST", headers: { ...auth, "content-type": "application/json", "idempotency-key": chave }, body: JSON.stringify(corpo) });
+    const patch = (id: string, corpo: unknown) => fetch(`${base}/visitas/${id}`, { method: "PATCH", headers: { ...auth, "content-type": "application/json", "idempotency-key": chaveNova() }, body: JSON.stringify(corpo) });
+    const get = (caminho: string) => fetch(`${base}${caminho}`, { headers: auth });
+    /** Rotas só do simulador (fora de /api/v1): forçam a expiração e a confirmação pela tela. */
+    const simulador = (caminho: string) => fetch(`${base.slice(0, -PREFIXO_DA_API.length)}${caminho}`, { method: "POST", headers: auth });
+    const janelas = async () => ((await (await get(`/agenda/disponibilidade?de=${dia}&ate=${dia}&cidade=${encodeURIComponent("Macaé")}`)).json()) as { janelas: { inicio: string }[] }).janelas.map((j) => j.inicio);
+    const agendar = async (h: string) => {
+      const r = await post("/visitas", { projetoId: "cm3x9k2a70004abcd1234efgh", inicio: hora(dia, h), fim: hora(dia, h, 60), origem: "AGENTE_WHATSAPP" });
+      const json = await r.json();
+      expect(r.status, JSON.stringify(json)).toBe(200);
+      expect(conferirContrato("agendarVisita", 200, json), h).toEqual([]);
+      return json as { id: string; status: string; codigoConfirmacao: string };
+    };
+    const codigoDe = (cod: string) => ({ codigo: cod, remetenteTelefone: REMETENTE });
+
+    // Reserva: nasce pendente com código do alfabeto certo; o horário some da oferta (outra conversa não o recebe).
+    expect(await janelas()).toContain(hora(dia, "09:00"));
+    expect(await janelas()).not.toContain(hora(dia, "11:00")); // o almoço começa às 11h30
+    const a = await agendar("09:00");
+    expect(a.status).toBe("PENDENTE_CONFIRMACAO");
+    expect(a.codigoConfirmacao).toMatch(/^[A-HJ-KM-NP-Z2-9]{5}$/);
+    expect(a.codigoConfirmacao).not.toMatch(/^(OK|NAO|SEM)/);
+    expect(await janelas()).not.toContain(hora(dia, "09:00"));
+    const segunda = await post("/visitas", { projetoId: "cm3x9k2a70004abcd1234efgh", inicio: hora(dia, "09:00"), fim: hora(dia, "10:00"), origem: "AGENTE_WHATSAPP" });
+    expect(segunda.status).toBe(409);
+    expect((await segunda.json()).codigo).toBe("HORARIO_INDISPONIVEL");
+    const sab = await post("/visitas", { projetoId: "cm3x9k2a70004abcd1234efgh", inicio: hora(sabado, "09:00"), fim: hora(sabado, "10:00"), origem: "AGENTE_WHATSAPP" });
+    expect((await sab.json()).codigo).toBe("DIA_SEM_VISITA");
+
+    // Confirmação: código errado, remetente fora dos responsáveis e o número do próprio agente são recusados.
+    const confirmar = (id: string, corpo: unknown, chave?: string) => post(`/visitas/${id}/confirmar`, corpo, chave);
+    const errado = await confirmar(a.id, codigoDe("ZZZZZ"));
+    expect([errado.status, (await errado.json()).codigo]).toEqual([422, "CODIGO_INVALIDO"]);
+    for (const tel of ["5522988887777", "5522900000002"]) {
+      const r = await confirmar(a.id, { codigo: a.codigoConfirmacao, remetenteTelefone: tel });
+      expect([r.status, (await r.json()).codigo]).toEqual([403, "REMETENTE_NAO_AUTORIZADO"]);
+    }
+    const chave = chaveNova();
+    const corpoCerto = { codigo: a.codigoConfirmacao.toLowerCase(), remetenteTelefone: REMETENTE }; // minúscula: não diferencia caixa
+    const certa = await confirmar(a.id, corpoCerto, chave);
+    // Telefone com máscara não é aceito: o contrato pede só dígitos, com 55.
+    expect((await confirmar(a.id, { codigo: a.codigoConfirmacao, remetenteTelefone: "+55 (22) 90000-0001" })).status).toBe(422);
+    const confirmada = await certa.json();
+    expect([certa.status, confirmada.status]).toEqual([200, "CONFIRMADA"]);
+    expect(conferirContrato("confirmarVisita", 200, confirmada)).toEqual([]);
+    expect(confirmada.codigoConfirmacao).toBeUndefined();
+    const igual = await confirmar(a.id, corpoCerto, chave);
+    expect(igual.headers.get("idempotent-replayed")).toBe("true");
+    expect(await igual.json()).toEqual(confirmada);
+    expect((await (await confirmar(a.id, codigoDe(a.codigoConfirmacao))).json()).status).toBe("CONFIRMADA"); // outra chave, mesma confirmação
+    const aposConfirmar = await post(`/visitas/${a.id}/recusar`, codigoDe(a.codigoConfirmacao));
+    expect([aposConfirmar.status, (await aposConfirmar.json()).codigo]).toEqual([409, "VISITA_NAO_PENDENTE"]);
+
+    // Recusa devolve o horário; motivo fora do enum é 422.
+    const b = await agendar("10:00");
+    const motivoRuim = await post(`/visitas/${b.id}/recusar`, { ...codigoDe(b.codigoConfirmacao), motivo: "QUALQUER" });
+    expect(motivoRuim.status).toBe(422);
+    const recusada = await (await post(`/visitas/${b.id}/recusar`, { ...codigoDe(b.codigoConfirmacao), motivo: "NAO_ATENDEMOS" })).json();
+    expect([recusada.status, recusada.motivoRecusa]).toEqual(["RECUSADA", "NAO_ATENDEMOS"]);
+    expect(conferirContrato("recusarVisita", 200, recusada)).toEqual([]);
+    expect(await janelas()).toContain(hora(dia, "10:00"));
+
+    // Prazo vencido: nunca bloqueia, confirmar é 409 e o lembrete também; aparece como EXPIRADA.
+    const c = await agendar("13:30");
+    const lembrete = await (await post(`/visitas/${c.id}/lembrete-confirmacao-enviado`, {})).json();
+    expect(typeof lembrete.lembreteConfirmacaoEnviadoEm).toBe("string");
+    expect(conferirContrato("marcarLembreteDeConfirmacaoEnviado", 200, lembrete)).toEqual([]);
+    expect((await simulador(`/simulador/visitas/${c.id}/expirar`)).status).toBe(200);
+    const vencida = await confirmar(c.id, codigoDe(c.codigoConfirmacao));
+    expect([vencida.status, (await vencida.json()).codigo]).toEqual([409, "VISITA_EXPIRADA"]);
+    expect((await post(`/visitas/${c.id}/lembrete-confirmacao-enviado`, {})).status).toBe(409);
+    expect(await janelas()).toContain(hora(dia, "13:30"));
+
+    // Descobrir por consulta (sem webhook): confirmada, recusada e vencida aparecem em atualizadasDesde.
+    const lista = (await (await get(`/visitas?origem=AGENTE_WHATSAPP&atualizadasDesde=${encodeURIComponent(antes)}`)).json()) as { visitas: { id: string; status: string }[] };
+    expect(conferirContrato("listarVisitas", 200, lista)).toEqual([]);
+    const porId = new Map(lista.visitas.map((v) => [v.id, v.status]));
+    expect([porId.get(a.id), porId.get(b.id), porId.get(c.id)]).toEqual(["CONFIRMADA", "RECUSADA", "EXPIRADA"]);
+    const soVencidas = (await (await get(`/visitas?status=EXPIRADA&data=${dia}`)).json()) as { visitas: { id: string }[] };
+    expect(soVencidas.visitas.map((v) => v.id)).toEqual([c.id]);
+    expect((await get("/visitas")).status).toBe(422);
+
+    // Confirmação pela tela, presença do cliente, remarcar (novo código, a confirmação antiga deixa de valer) e visita de outra origem.
+    const d = await agendar("14:30");
+    const pelaTela = await (await simulador(`/simulador/visitas/${d.id}/confirmar-pela-tela`)).json();
+    expect(pelaTela.status).toBe("CONFIRMADA");
+    const presenca = await (await patch(d.id, { acao: "CONFIRMAR_PRESENCA" })).json();
+    expect([presenca.status, typeof presenca.presencaConfirmadaEm]).toEqual(["CONFIRMADA", "string"]);
+    const remarcada = await (await patch(d.id, { acao: "REMARCAR", novoInicio: hora(dia, "15:30"), novoFim: hora(dia, "16:30") })).json();
+    expect(remarcada.status).toBe("PENDENTE_CONFIRMACAO");
+    expect(remarcada.codigoConfirmacao).not.toBe(d.codigoConfirmacao);
+    const velho = await confirmar(d.id, codigoDe(d.codigoConfirmacao));
+    expect((await velho.json()).codigo).toBe("CODIGO_INVALIDO");
+    const outraOrigem = await patch("cm3x9k2a70013abcd1234efgh", { acao: "CANCELAR" });
+    expect([outraOrigem.status, (await outraOrigem.json()).codigo]).toEqual([403, "VISITA_DE_OUTRA_ORIGEM"]);
+    expect((await confirmar("cm3x9k2a70013abcd1234efgh", codigoDe("K7M2P"))).status).toBe(403);
+    const cancelada = await (await patch(d.id, { acao: "CANCELAR" })).json();
+    expect(cancelada.status).toBe("CANCELADA");
+    expect((await patch(d.id, { acao: "CANCELAR" })).status).toBe(409);
   });
 
   it("corpo acima de 64 KB: 413", async () => {

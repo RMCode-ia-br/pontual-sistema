@@ -21,6 +21,7 @@ import addFormats from "ajv-formats";
 import { parse } from "yaml";
 
 import { resumoDoCorpo } from "../src/lib/api-v1/canonico";
+import { criarVisitasSimuladas, type SaidaVisita } from "./api-simulada-visitas";
 
 export const CHAVE_DE_TESTE = `pnt_simtest2_${"S".repeat(43)}`;
 export const PREFIXO_DA_API = "/api/v1";
@@ -69,6 +70,11 @@ export function criarSimulador(doc: Doc = lerContrato()): Server {
 
   const guardadas = new Map<string, { resumo: string; status: number; corpo: unknown }>();
   const envios = new Map<string, { enviado: boolean }>();
+  const visitas = criarVisitasSimuladas();
+  const responderVisita = (res: ServerResponse, saida: SaidaVisita, requisicaoId: string) =>
+    "erro" in saida
+      ? responder(res, saida.erro.status, { codigo: saida.erro.codigo, mensagem: saida.erro.mensagem, requisicaoId }, requisicaoId)
+      : responder(res, 200, saida.ok, requisicaoId);
 
   function exemplo200(op: Operacao): unknown {
     const conteudo = op.responses["200"]?.content?.["application/json"];
@@ -113,6 +119,14 @@ export function criarSimulador(doc: Doc = lerContrato()): Server {
       return responder(res, 200, { ok: true }, requisicaoId);
     }
 
+    // Rotas SÓ do simulador (não existem na API real): forçam a expiração e a confirmação pela tela do Pontual.
+    const forcar = /^\/simulador\/visitas\/([^/]+)\/(expirar|confirmar-pela-tela)$/.exec(url.pathname);
+    if (forcar && metodo === "POST") {
+      if (req.headers.authorization !== `Bearer ${CHAVE_DE_TESTE}`) return responder(res, 401, erro(401, requisicaoId).corpo, requisicaoId);
+      const id = decodeURIComponent(forcar[1]!);
+      return responderVisita(res, forcar[2] === "expirar" ? visitas.expirar(id) : visitas.confirmarPelaTela(id), requisicaoId);
+    }
+
     if (!url.pathname.startsWith(PREFIXO_DA_API)) {
       return responder(res, 404, erro(404, requisicaoId).corpo, requisicaoId);
     }
@@ -150,6 +164,8 @@ export function criarSimulador(doc: Doc = lerContrato()): Server {
       if (faltando.length > 0 || sobrando.length > 0) {
         return responder(res, 422, { codigo: "DADOS_INVALIDOS", mensagem: `Dados inválidos. ${[...faltando.map((n) => `${n}: obrigatório`), ...sobrando.map((n) => `${n}: parâmetro desconhecido`)].join("; ")}`, requisicaoId }, requisicaoId);
       }
+      if (rota.operacao.operationId === "consultarDisponibilidade") return responderVisita(res, visitas.disponibilidade(url.searchParams), requisicaoId);
+      if (rota.operacao.operationId === "listarVisitas") return responderVisita(res, visitas.listar(url.searchParams), requisicaoId);
       return responder(res, 200, exemplo200(rota.operacao), requisicaoId);
     }
 
@@ -186,6 +202,12 @@ export function criarSimulador(doc: Doc = lerContrato()): Server {
     }
 
     let resposta = exemplo200(rota.operacao) as Record<string, unknown>;
+    const daVisita = visitas.executar(rota.operacao.operationId, params, corpo as Record<string, unknown>);
+    if (daVisita) {
+      // Erro de regra não fica guardado (como na API real): a mesma Idempotency-Key pode ser repetida.
+      if ("erro" in daVisita) return responderVisita(res, daVisita, requisicaoId);
+      resposta = daVisita.ok;
+    }
     if (rota.operacao.operationId === "iniciarEnvioAnexo") {
       const envioId = `sim${randomUUID().replace(/-/g, "").slice(0, 21)}`;
       envios.set(envioId, { enviado: false });

@@ -14,6 +14,9 @@ export const OPERACOES = [
   "agendarVisita",
   "listarVisitas",
   "alterarVisita",
+  "confirmarVisita",
+  "recusarVisita",
+  "marcarLembreteDeConfirmacaoEnviado",
 ] as const;
 
 export type Operacao = (typeof OPERACOES)[number];

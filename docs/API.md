@@ -71,13 +71,35 @@ A Vercel aceita no máximo 4,5 MB de corpo por requisição, e o base64 de um ar
 
 Use uma `Idempotency-Key` diferente em cada passo. O tipo real é conferido pelo conteúdo (JPEG, PNG, WEBP, PDF, DWG; HEIC não é aceito). Até 10 MB por arquivo e 30 anexos do agente por projeto.
 
+Limite de fotos por pedido: **6** (só JPEG, PNG e WEBP da chave do agente; PDF e DWG não contam). Passou: 422 `LIMITE_DE_FOTOS`, **definitivo** (o agente não reenvia, avisa o cliente e segue). Conferido no passo 1 e, de forma definitiva, no passo 3.
+
+## Visitas: reserva pendente e confirmação pelo Marcelo (8-A4)
+
+A visita que o agente cria **nasce `PENDENTE_CONFIRMACAO`**: o horário fica reservado (some da disponibilidade para qualquer outra conversa) até o Marcelo confirmar ou recusar, ou até `expiraEm`. Fluxo do agente:
+
+1. `GET /agenda/disponibilidade` → janelas livres (segunda a sexta, almoço 11h30–13h30, só a partir do dia útil seguinte, com ao menos 2 h de expediente até o início, sem feriado nem bloqueio de agenda como o Carnaval).
+2. `POST /visitas` → devolve a visita pendente com `codigoConfirmacao` (5 caracteres) e `expiraEm`.
+3. O agente manda o resumo ao Marcelo com o código. Se `lembreteConfirmacaoApos` chegar e ele ainda não respondeu, manda o lembrete e marca com `POST /visitas/{id}/lembrete-confirmacao-enviado`.
+4. O Marcelo responde "OK <código>" ou "NAO <código>": o agente chama `POST /visitas/{id}/confirmar` ou `/recusar` com `{codigo, remetenteTelefone}` (telefone do Marcelo, só dígitos, com 55; o número do agente é recusado). Recusar aceita `motivo`: `HORARIO_INDISPONIVEL` (padrão; o projeto não muda; reoferecer horários) ou `NAO_ATENDEMOS` (**encerra o pedido**: o projeto vai para "Perdido" com o motivo "Não atendemos", só se estiver no início do funil e sem proposta; na visão do agente o projeto passa a `CANCELADO`; não reoferecer horário; a equipe pode reabrir pela tela).
+5. O Marcelo também pode confirmar ou recusar pela tela do Pontual. O agente descobre **por consulta**: `GET /visitas?origem=AGENTE_WHATSAPP&atualizadasDesde=<data e hora>` mostra o que mudou (confirmada, recusada, vencida) e o agente avisa o cliente. Não há webhook.
+
+| Estado | Significado |
+|---|---|
+| `PENDENTE_CONFIRMACAO` | horário reservado, aguardando o Marcelo |
+| `CONFIRMADA` | o Marcelo confirmou (ou a equipe marcou à mão) |
+| `RECUSADA` | o Marcelo recusou (`motivoRecusa`) |
+| `EXPIRADA` | o prazo venceu; calculado na leitura, nunca bloqueia horário |
+| `CANCELADA` / `REALIZADA` | como o nome diz |
+
+A reserva dura até o **fim do expediente do dia útil seguinte** ao pedido e **nunca passa do início da visita**. `PATCH /visitas/{id}`: `REMARCAR` volta a visita a pendente com **novo código e novo prazo** (a confirmação anterior deixa de valer), `CANCELAR` libera o horário, `CONFIRMAR_PRESENCA` registra a confirmação de presença **do cliente** (não é a confirmação do Marcelo). Erros novos: `CODIGO_INVALIDO` (422), `VISITA_NAO_PENDENTE` (409), `VISITA_EXPIRADA` (409), `REMETENTE_NAO_AUTORIZADO` (403). Só visitas criadas pela chave do agente (outra visita = 403).
+
 ## Simulador (para o teste de integração do agente)
 
 ```
 npm run api:simulada
 ```
 
-Sobe `http://localhost:4010/api/v1` com os exemplos do YAML, **sem tocar em banco algum**. Chave de teste: `pnt_simtest2_SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`. Ele aplica as mesmas regras gerais (Bearer, corpo estrito, `Idempotency-Key`, limite de 64 KB, erros no formato do contrato). `X-Simular-Erro: <status>` força o erro correspondente (400, 401, 403, 404, 409, 413, 422, 429, 500, 503). O envio de anexo em dois passos aponta a URL de envio para o próprio simulador.
+Sobe `http://localhost:4010/api/v1` com os exemplos do YAML, **sem tocar em banco algum**. Chave de teste: `pnt_simtest2_SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`. Ele aplica as mesmas regras gerais (Bearer, corpo estrito, `Idempotency-Key`, limite de 64 KB, erros no formato do contrato). `X-Simular-Erro: <status>` força o erro correspondente (400, 401, 403, 404, 409, 413, 422, 429, 500, 503). O envio de anexo em dois passos aponta a URL de envio para o próprio simulador. **Visitas:** o simulador guarda as visitas em memória e segue o fluxo pendente → confirmar/recusar/vencer. Responsável fictício autorizado: `5522900000001`; `5522900000002` faz o papel do número do agente (recusado). Visitas semeadas: `cm3x9k2a70005abcd1234efgh` (pendente, código `K7M2P`), `cm3x9k2a70009abcd1234efgh` (pendente, `R4T9W`), `...0010` (confirmada), `...0012` (pendente, `H6B3Q`) e `...0013` (da equipe: 403 para o agente). Rotas só do simulador (com a chave de teste): `POST /simulador/visitas/{id}/expirar` (vence o prazo agora) e `POST /simulador/visitas/{id}/confirmar-pela-tela`. Diferenças assumidas: a reserva vale 24 h corridas e o simulador não aplica feriados, bloqueios, antecedência nem folga no `POST /visitas`.
 
 Um teste (`tests/unit/api-v1-contrato.test.ts`) mantém o YAML, as rotas reais e o simulador sem divergência.
 
@@ -88,7 +110,9 @@ Um teste (`tests/unit/api-v1-contrato.test.ts`) mantém o YAML, as rotas reais e
 3. Tratar 413 como definitivo, e usar `requisicaoId` nos relatos de erro.
 4. Usar uma `Idempotency-Key` nova para cada pedido novo.
 5. Opcional: chamar `GET /ping` ao iniciar para conferir chave, URL e relógio.
+6. **Visitas (8-A4):** a visita nasce `PENDENTE_CONFIRMACAO` (textos ao cliente: "pré-agendada, aguardando confirmação"); `AGENDADA` não existe mais; `CONFIRMAR` do PATCH virou `CONFIRMAR_PRESENCA`; repassar "OK <código>" e "NAO <código>" do Marcelo para `confirmar` e `recusar`; consultar `GET /visitas?atualizadasDesde=` para avisar o cliente; mandar o lembrete ao Marcelo na hora de `lembreteConfirmacaoApos` e marcar; `recusar` com `NAO_ATENDEMOS` = pedido encerrado (o projeto aparece como `CANCELADO` em `GET /clientes`), não reoferecer horário.
+7. **Fotos:** 6 por pedido; `LIMITE_DE_FOTOS` (422) é definitivo.
 
 ## Antes de ligar a API ao agente
 
-Ver `docs/PENDENCIAS.md` (seção "Fase 8-A"): escolher na tela de Integrações quem recebe os pedidos do agente (o Marcelo), ajustar o agente ao contrato e criar a chave de produção. A antecedência mínima da visita, o limite de anexos por pedido e o Carnaval são perguntas abertas ao Marcelo (a API funciona sem a resposta, com um padrão seguro). Férias coletivas NÃO bloqueiam visita: só a equipe de instalação para; o Marcelo e o Luan seguem visitando.
+Ver `docs/PENDENCIAS.md` (seção "Fase 8-A"): escolher na tela de Integrações quem recebe os pedidos do agente (o Marcelo), ajustar o agente ao contrato e criar a chave de produção. O Marcelo já respondeu: antecedência = dia útil seguinte, 6 fotos por pedido, Carnaval bloqueia o agente (decisão 208). O Régis também cadastra, na tela de Integrações, o celular de cada responsável (o número que confirma visita; nunca o do agente). Férias coletivas NÃO bloqueiam visita: só a equipe de instalação para; o Marcelo e o Luan seguem visitando.
