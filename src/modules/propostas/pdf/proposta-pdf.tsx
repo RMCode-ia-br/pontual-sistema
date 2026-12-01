@@ -9,6 +9,7 @@ import { linhasDoTexto } from "@/lib/validadores/texto-multilinha";
 
 import type { ConteudoProposta } from "../conteudo";
 import { CaixaTitulo, COR_PDF, corDaMarca, DesenhoPdf, dataBr, FAMILIA_PDF, ImagemDoDesenhoPdf, moeda, NEGRITO, Rodape } from "./comum";
+import { notasIndivisiveis } from "./notas";
 import { CAIXAS_DA_IMAGEM, CAIXAS_DO_DESENHO_AUTOMATICO, imagemParaPdf, type CaixasPorTamanho, type ImagensDoDesenho } from "./imagens";
 
 export type LogoPdf = { data: Buffer; format: "png" | "jpg" } | null;
@@ -139,7 +140,8 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
 
         {/* Notas importantes */}
         {c.notas.length > 0 ? (
-          <View style={{ marginTop: 8 }}>
+          // Indivisível (título + todos os itens juntos) quando as notas são curtas; acima do limite quebra, para nunca cortar texto.
+          <View style={{ marginTop: 8 }} wrap={!notasIndivisiveis(c.notas)}>
             <CaixaTitulo texto="NOTAS IMPORTANTES" />
             {notasNumeradas(c.notas).map((n, i) => (
               <Text key={i} style={{ fontSize: 8.5, marginBottom: 3, textAlign: "justify" }}>
