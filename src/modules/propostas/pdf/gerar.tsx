@@ -10,6 +10,7 @@ import { criarUrlDeDownload, criarUrlsDeDownload } from "@/lib/storage";
 import type { ConteudoProposta } from "../conteudo";
 import { construirConteudo } from "../servico-ciclo";
 import { CAIXAS_DA_IMAGEM, ErroDesenhoIndisponivel, type CaixasPorTamanho, type ImagemCarregada, type ImagensDoDesenho } from "./imagens";
+import { motivoDaFalhaDeTransporte, registrarFalhaDoDesenho, tipoDoErro } from "./falha-desenho";
 import { formatoDaImagem } from "./logo";
 import { ProducaoPdf } from "./producao-pdf";
 import { PropostaPdf, type LogoPdf } from "./proposta-pdf";
@@ -68,23 +69,39 @@ export async function carregarImagensDoDesenho(conteudo: ConteudoProposta, opcao
       lista.map((u) => u.referencia.caminho),
       300,
     );
-  } catch {
-    throw new ErroDesenhoIndisponivel(Math.min(...lista.map((u) => u.numero)));
+  } catch (erro) {
+    const primeiro = Math.min(...lista.map((u) => u.numero));
+    registrarFalhaDoDesenho({ motivo: "url_assinada", tipo: tipoDoErro(erro), numeroDoItem: primeiro });
+    throw new ErroDesenhoIndisponivel(primeiro);
   }
 
   async function baixar(u: (typeof lista)[number]): Promise<ImagemCarregada> {
     const url = links.get(u.referencia.caminho);
-    if (!url) throw new ErroDesenhoIndisponivel(u.numero); // o arquivo sumiu do Storage
+    if (!url) {
+      registrarFalhaDoDesenho({ motivo: "arquivo_sumiu", numeroDoItem: u.numero });
+      throw new ErroDesenhoIndisponivel(u.numero); // o arquivo sumiu do Storage
+    }
     for (let tentativa = 1; tentativa <= TENTATIVAS_DA_IMAGEM; tentativa++) {
       try {
         const resposta = await fetch(url, { signal: AbortSignal.timeout(ESPERA_MAXIMA_DA_IMAGEM_MS), cache: "no-store" });
-        if (!resposta.ok) continue;
+        if (!resposta.ok) {
+          registrarFalhaDoDesenho({ motivo: "http", status: resposta.status, numeroDoItem: u.numero, tentativa });
+          continue;
+        }
         const data = Buffer.from(await resposta.arrayBuffer());
         const format = formatoDaImagem(data);
-        if (!format || createHash("sha256").update(data).digest("hex") !== u.referencia.sha256) break; // mexeram no arquivo: repetir não adianta
+        if (!format) {
+          registrarFalhaDoDesenho({ motivo: "formato", numeroDoItem: u.numero, tentativa });
+          break;
+        }
+        if (createHash("sha256").update(data).digest("hex") !== u.referencia.sha256) {
+          registrarFalhaDoDesenho({ motivo: "sha", numeroDoItem: u.numero, tentativa });
+          break; // mexeram no arquivo: repetir não adianta
+        }
         return { data, format };
-      } catch {
-        // tempo esgotado ou rede: tenta de novo
+      } catch (erro) {
+        // tempo esgotado ou rede: registra a causa e tenta de novo
+        registrarFalhaDoDesenho({ motivo: motivoDaFalhaDeTransporte(erro), tipo: tipoDoErro(erro), numeroDoItem: u.numero, tentativa });
       }
     }
     throw new ErroDesenhoIndisponivel(u.numero);
