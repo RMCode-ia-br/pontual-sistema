@@ -401,13 +401,17 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 - [ ] **Dívida técnica (com rede de proteção): dois caminhos de criação de cliente e de projeto.** `criarCliente` e `criarProjeto` (Server Actions, caminho manual) e `registrarLead` (API do agente) gravam por dentro, cada um à sua maneira. **Regra nova de criação de cliente ou de projeto (um padrão novo, uma coluna preenchida, um efeito colateral) precisa entrar TAMBÉM no `registrarLead`.** A rede de proteção é `tests/integration/criacao-manual-vs-lead.test.ts`: chama as Server Actions reais e o `registrarLead` e compara TODAS as colunas do cliente e do projeto, o formato do código, o estágio inicial, o histórico de fase, a auditoria, a linha do tempo, a origem e o responsável; uma regra que entre só em um dos caminhos faz o teste falhar (as únicas diferenças permitidas estão listadas no teste, cada uma com o motivo). A evolução definitiva é um serviço com ator, usado pelas Server Actions, pelo lead e pelo futuro formulário do site (9.1).
 
 ## Fase 8-A3: anexos e linha do tempo (da revisão sênior; nenhum item bloqueia)
-- [ ] **Suíte completa da 8-A2 + 8-A3 junta:** NÃO rodada; aguarda o aviso do Régis (à noite, com o Marcelo e o Luan fora).
+- [x] **Suíte completa da 8-A2 + 8-A3 junta:** rodada em 30/11/2026 sobre `5444d6d` (ver `docs/revisoes/fase-8a.md`): duas falhas transitórias no desenho da proposta, reexecutadas e verdes.
 - [ ] **Objeto órfão se a transação falhar depois da gravação da foto reduzida:** o anexo é desfeito, mas o objeto novo (sem metadados) fica no bucket sem ninguém para limpar (o cron só olha o caminho do envio). Raro (timeout ou deadlock depois do processamento). Solução futura: registrar o caminho final no envio antes de gravar.
 - [ ] **I/O do Storage dentro da transação idempotente:** leitura, sharp e gravação (até 10 MB) rodam dentro dos 30 s da transação, sem `AbortSignal.timeout` no `fetch` e sem `maxDuration` nas rotas. Se a Vercel cortar, o agente repete o passo 2 (idempotente). Avaliar na Fase 8.
 - [ ] **PUT tardio:** a URL assinada do Supabase vale cerca de 2 h, o envio vale 15 minutos. Um PUT depois de o cron marcar o envio como removido deixa um objeto sem dono. Baixo risco.
 - [ ] **Cota consumida de fora da API:** a ação manual de anexos aceita categoria livre; quem digitar `agente-whatsapp` ocupa vagas do agente.
 - [ ] **`Projeto.resumoAtendimento` é substituído a cada resumo** (o histórico fica na linha do tempo). Confirmar com o Marcelo se é isso mesmo que ele quer.
 - [ ] **DWG:** a conferência cobre o cabeçalho das versões comuns; um arquivo que só imita o cabeçalho passa. Não há interpretação do conteúdo (fica como chegou).
+
+## Rodada completa de 30/11/2026 (desenho da proposta e rede da máquina de teste)
+- [ ] **(a) PDF do desenho devolve 503 sem dizer por quê:** `carregarImagensDoDesenho` (`src/modules/propostas/pdf/gerar.tsx`) engole o erro; uma vez a imagem não carregou (integração e E2E, reexecutados e verdes). Fazer o `catch` registrar o **tipo do erro e o status HTTP**, sem URL assinada nem dado de cliente, e SÓ DEPOIS avaliar uma nova tentativa. **Será feito na 8-A4, em commit próprio e com teste.**
+- [ ] **(b) Instabilidade de rede da máquina de teste:** a suíte completa (cerca de 2 h) sofre com quedas curtas de rede; falha rápida que passa isolada é suspeita de rede, não de código. Hipótese não provada. Considerar registrar a causa das falhas de rede nos testes que dependem do Storage.
 
 ## Feriados: horizonte do calendário (8-A3, pedido do Régis)
 - [ ] **Hoje os feriados cobrem 2026 a 2030.** Antes de 2030, rodar o seed de feriados de novo (ou cadastrar na tela) para estender o horizonte. A tela Feriados já avisa quando o ano atual ou o próximo ficar sem calendário.

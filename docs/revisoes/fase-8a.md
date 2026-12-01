@@ -247,4 +247,22 @@ Bucket `anexos` (o único do projeto), criado em 11/11/2026, **privado**, limite
 
 ### Estado atual
 
-Código da 8-A3 commitado e enviado. **A suíte completa (8-A2 + 8-A3 juntas) NÃO foi rodada**: aguarda o aviso do Régis. A 8-A4 (agenda e visitas, migração M4b) não foi iniciada e precisa do OK do dono.
+**8-A3 CONCLUÍDA e revisada** (três passadas: às cegas, com pistas e final; decisões 200–207). Código, M3 e bucket aplicados com o OK do Régis, tudo commitado e enviado (CI e Vercel verdes até `5444d6d`). **A suíte completa (8-A2 + 8-A3) foi rodada em 30/11/2026 sobre `5444d6d`** (19:47 a 21:58, Marcelo e Luan fora do sistema). A 8-A4 (agenda e visitas, migração M4b) não foi iniciada.
+
+#### Suíte completa da 8-A2 + 8-A3 (rodada registrada de forma aberta)
+
+| Camada | Aprovados | Falhas | Ignorados | Não rodados |
+|---|---|---|---|---|
+| Build | ok | — | — | — |
+| Unitários | 2.302 (114 arquivos) | 0 | 0 | 0 |
+| Integração | 704 | 1 | 0 | 0 |
+| E2E | 786 | 1 | 19 | 4 |
+
+**As duas falhas, as duas na área do desenho da proposta (3.6b), que a 8-A2 e a 8-A3 não tocam:**
+- Integração: `propostas-desenho-pdf.test.ts`, "depois de enviar, mudar o tamanho do item NÃO muda o PDF da enviada": `ErroDesenhoIndisponivel` (imagem do desenho não carregou ao gerar o PDF).
+- E2E (desktop): `propostas-desenho-ciclo.spec.ts:119`, "enviar: o PDF da enviada e a folha de produção…": a rota de produção respondeu 503 (mesma causa).
+- Os 4 "não rodados" são as linhas 308–311 do log, as quatro seguintes do mesmo spec serial (revisão, comparação, comparação sem mudança, "a mexida na revisão…"); não rodaram por causa da falha anterior.
+
+**Reexecução, sem editar nada (conexão conferida antes):** integração `propostas-desenho-pdf.test.ts` 13 de 13; E2E `propostas-desenho-ciclo.spec.ts` inteiro, desktop e celular, 12 de 12, **inclusive os 4 que não tinham rodado**. Totais finais, somando as reexecuções às falhas: unitários 2.302 de 2.302, integração 705 de 705, E2E 791 de 791 (mais 19 ignorados de propósito).
+
+**Causa: não determinada: o código descarta o erro.** `carregarImagensDoDesenho` (`src/modules/propostas/pdf/gerar.tsx`) tenta duas vezes (10 s cada) e engole qualquer erro no `catch`; tempo esgotado, 404, 403, SHA diferente e falha ao gerar a URL assinada viram o mesmo 503. Indício: o E2E falhou em 13,1 s (o teste passa em 12 a 16 s), então **não foi tempo esgotado** (duas tentativas assim passariam de 20 s); foi falha rápida. Hipótese, **não provada**: queda curta de rede na máquina de teste (a suíte inteira levou 2 h 10 min). A mudança da 8-A3 no bucket foi só acréscimo (DWG em `TIPOS_EXTRAS_DO_BUCKET` e `removerObjetoOuFalhar`) e não recusa PNG nem JPG; a reexecução passou, o que torna um defeito determinístico improvável, mas não descarta causa intermitente. Pendências (a) e (b) abertas em `docs/PENDENCIAS.md`; o registro do tipo de erro entra na 8-A4 como commit próprio, com teste.
