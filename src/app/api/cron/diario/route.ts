@@ -1,9 +1,9 @@
-import { timingSafeEqual } from "node:crypto";
-
 import { NextResponse, type NextRequest } from "next/server";
 
+import { recusarSeNaoForCron } from "@/lib/cron/autenticar";
 import { prisma } from "@/lib/db";
 import { dataLocalDoInstante } from "@/lib/formatadores";
+import { expirarVisitasVencidas } from "@/modules/agenda/expiracao-visitas";
 import { estenderRecorrencias } from "@/modules/financeiro/servico-pagar";
 import { removerEnviosVencidosDeAnexo } from "@/modules/agente/limpeza";
 import { limparDadosVencidosDaApi } from "@/modules/integracoes/manutencao";
@@ -11,13 +11,6 @@ import { limparDadosVencidosDaApi } from "@/modules/integracoes/manutencao";
 export const dynamic = "force-dynamic";
 
 const DIAS_DE_RETENCAO_TENTATIVAS = 30;
-
-function segredoConfere(recebido: string | null, esperado: string): boolean {
-  if (!recebido) return false;
-  const a = Buffer.from(recebido);
-  const b = Buffer.from(esperado);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 /**
  * Rotina diária (Vercel Cron). Protegida por CRON_SECRET: a Vercel envia
@@ -28,16 +21,8 @@ function segredoConfere(recebido: string | null, esperado: string): boolean {
  * as recorrências ainda não geradas); ela só faz manutenção e gera as recorrências do financeiro (notificações: Fase 8).
  */
 export async function GET(requisicao: NextRequest) {
-  const segredo = process.env.CRON_SECRET;
-  if (!segredo) {
-    // Sem segredo configurado, recusa: nunca deixar a rotina aberta.
-    return NextResponse.json({ erro: "Rotina desabilitada (CRON_SECRET não configurado)." }, { status: 503 });
-  }
-
-  const autorizacao = requisicao.headers.get("authorization");
-  if (!segredoConfere(autorizacao?.replace(/^Bearer\s+/i, "") ?? null, segredo)) {
-    return NextResponse.json({ erro: "Não autorizado." }, { status: 401 });
-  }
+  const negada = recusarSeNaoForCron(requisicao);
+  if (negada) return negada;
 
   const limite = new Date(Date.now() - DIAS_DE_RETENCAO_TENTATIVAS * 24 * 60 * 60 * 1000);
   const { count: tentativasRemovidas } = await prisma.tentativaLogin.deleteMany({ where: { criadoEm: { lt: limite } } });
@@ -62,10 +47,20 @@ export async function GET(requisicao: NextRequest) {
     console.error(JSON.stringify({ evento: "cron.diario.limpeza-anexos-api", tipo: anexosApi.erro }));
   }
 
+  // Visitas pendentes do agente (Fase 8-A4): rede de segurança do job de hora em hora (GitHub Actions). A verdade da expiração é calculada na
+  // leitura; isto só arruma o estado gravado e avisa. Idempotente e isolado: se falhar, as recorrências do financeiro AINDA são estendidas hoje.
+  let visitas: Awaited<ReturnType<typeof expirarVisitasVencidas>> | { erro: string };
+  try {
+    visitas = await expirarVisitasVencidas(prisma);
+  } catch (erro) {
+    visitas = { erro: erro instanceof Error ? erro.name : "Erro" };
+    console.error(JSON.stringify({ evento: "cron.diario.expirar-visitas", tipo: visitas.erro }));
+  }
+
   // Recorrências do financeiro (aluguel, energia, DAS, salários): estende até o horizonte configurado. Idempotente:
   // a chave única (recorrência + competência) impede duplicar mesmo que a rotina rode atrasada ou duas vezes.
   const recorrencias = await prisma.$transaction((tx) => estenderRecorrencias(tx, dataLocalDoInstante(new Date())), { timeout: 60_000 });
 
-  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, api, anexosApi, ...recorrencias }));
-  return NextResponse.json({ ok: true, tentativasRemovidas, api, anexosApi, recorrencias }, { headers: { "Cache-Control": "no-store" } });
+  console.log(JSON.stringify({ evento: "cron.diario", tentativasRemovidas, api, anexosApi, visitas, ...recorrencias }));
+  return NextResponse.json({ ok: true, tentativasRemovidas, api, anexosApi, visitas, recorrencias }, { headers: { "Cache-Control": "no-store" } });
 }

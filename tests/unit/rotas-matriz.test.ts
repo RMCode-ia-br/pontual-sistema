@@ -45,6 +45,7 @@ const ROTAS_FORA_DA_MATRIZ: Record<string, string> = {
   "/src/app/api/auth/[...nextauth]/route.ts": "Auth.js (login)",
   "/src/app/api/health/route.ts": "verificação de saúde, não expõe dados",
   "/src/app/api/cron/diario/route.ts": "protegida por CRON_SECRET",
+  "/src/app/api/cron/visitas/route.ts": "protegida por CRON_SECRET (expiração das reservas de visita do agente)",
   "/src/app/api/public/agenda/[token]/route.ts": "feed público por token; confere a Agenda do DONO do token (teste estático abaixo)",
 };
 

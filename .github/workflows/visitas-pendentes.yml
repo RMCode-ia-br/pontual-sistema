@@ -1,0 +1,41 @@
+name: Visitas pendentes (expirar reservas vencidas)
+
+# Segredos necessários no repositório (Settings > Secrets and variables > Actions > New repository secret):
+#   PONTUAL_URL  endereço público do Pontual em produção, sem barra no fim (ex.: https://o-endereco-do-pontual)
+#   CRON_SECRET  o MESMO valor da variável CRON_SECRET cadastrada na Vercel
+# Nunca coloque estes valores em arquivo do repositório, em chat ou em log. O workflow só manda `Authorization: Bearer` à rota
+# /api/cron/visitas e imprime a contagem devolvida (sem dado de cliente). Sem os segredos ele avisa e sai: o sistema continua correto,
+# porque a reserva vencida nunca bloqueia horário (a verdade é calculada na leitura); o cron diário da Vercel também repete a rotina.
+
+on:
+  schedule:
+    # De hora em hora, segunda a sexta, das 07:07 às 19:07 em Brasília (UTC-3, sem horário de verão): 10:07 a 22:07 UTC.
+    # O minuto 7 foge do horário cheio, quando o GitHub concentra os agendamentos e atrasa mais.
+    - cron: "7 10-22 * * 1-5"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: visitas-pendentes
+  cancel-in-progress: false
+
+jobs:
+  expirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Chamar a rota de expiração
+        env:
+          PONTUAL_URL: ${{ secrets.PONTUAL_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$PONTUAL_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::warning::Segredos PONTUAL_URL e CRON_SECRET não cadastrados: nada a fazer (a expiração segue calculada na leitura)."
+            exit 0
+          fi
+          codigo=$(curl -sS --max-time 60 --retry 2 --retry-delay 5 -o resposta.json -w "%{http_code}" -H "Authorization: Bearer $CRON_SECRET" "$PONTUAL_URL/api/cron/visitas")
+          echo "HTTP $codigo"
+          cat resposta.json
+          echo
+          test "$codigo" = "200"
