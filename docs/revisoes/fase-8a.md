@@ -266,3 +266,70 @@ Bucket `anexos` (o único do projeto), criado em 11/11/2026, **privado**, limite
 **Reexecução, sem editar nada (conexão conferida antes):** integração `propostas-desenho-pdf.test.ts` 13 de 13; E2E `propostas-desenho-ciclo.spec.ts` inteiro, desktop e celular, 12 de 12, **inclusive os 4 que não tinham rodado**. Totais finais, somando as reexecuções às falhas: unitários 2.302 de 2.302, integração 705 de 705, E2E 791 de 791 (mais 19 ignorados de propósito).
 
 **Causa: não determinada: o código descarta o erro.** `carregarImagensDoDesenho` (`src/modules/propostas/pdf/gerar.tsx`) tenta duas vezes (10 s cada) e engole qualquer erro no `catch`; tempo esgotado, 404, 403, SHA diferente e falha ao gerar a URL assinada viram o mesmo 503. Indício: o E2E falhou em 13,1 s (o teste passa em 12 a 16 s), então **não foi tempo esgotado** (duas tentativas assim passariam de 20 s); foi falha rápida. Hipótese, **não provada**: queda curta de rede na máquina de teste (a suíte inteira levou 2 h 10 min). A mudança da 8-A3 no bucket foi só acréscimo (DWG em `TIPOS_EXTRAS_DO_BUCKET` e `removerObjetoOuFalhar`) e não recusa PNG nem JPG; a reexecução passou, o que torna um defeito determinístico improvável, mas não descarta causa intermitente. Pendências (a) e (b) abertas em `docs/PENDENCIAS.md`; o registro do tipo de erro entra na 8-A4 como commit próprio, com teste.
+
+## 8-A4: agenda, visitas, confirmação pelo Marcelo e limite de fotos
+
+### M4b `20261201000000_api_visitas` (APLICADA em 01/12/2026 com o OK do Régis; `migrate diff` vazio depois)
+
+**Aditiva.** 24 colunas novas (anuláveis ou com padrão; só 5 são `NOT NULL`, todas com padrão), 4 tipos novos por `CREATE TYPE` (nenhum `ALTER TYPE ... ADD VALUE`: o `MotivoPerda` é uma TABELA de catálogo, não um enum, e o estado da confirmação é uma coluna própria, então o problema de usar o valor na mesma transação em que nasce não existe), 3 índices comuns, 2 chaves estrangeiras `RESTRICT`, 1 índice único PARCIAL e 8 `CHECK` (esses dois últimos só existem no SQL; o `prisma migrate diff` não os mostra). Nenhuma tabela nova (RLS e privilégios já cobrem as existentes).
+
+- `EventoAgenda`: `origem` (padrão MANUAL), `chaveApiId`, `confirmacao`, `codigoConfirmacao`, `expiraEm`, `lembreteConfirmacaoApos`, `lembreteConfirmacaoEnviadoEm`, `confirmadaEm`, `confirmadaVia`, `decididaPorId` (quem confirmou ou recusou: o usuário da tela, ou o dono do telefone informado pelo agente), `decididaTelefone`, `motivoRecusa`, `statusAtualizadoEm`, `presencaConfirmadaEm` e a preparação do Google (`eventoExternoId`, `eventoExternoSincronizadoEm`). Único parcial: `codigoConfirmacao` entre as `PENDENTE` vivas. `CHECK`: confirmação só em evento do agente; pendente exige código e prazo; código com 4 a 8 caracteres de `[A-HJ-KM-NP-Z2-9]` (sem 0, O, 1, I, L, maiúsculas); motivo de recusa só em visita recusada.
+- `Feriado.bloqueiaVisitaAgente` (padrão false): a migração liga em todo `FERIADO` (75 linhas) e no Carnaval, deixa as férias de fornecedores desligadas (decisão 193) e insere 4 linhas de Carnaval (sábado a quarta de cinzas): 2027 06/02 a 10/02 (dito pelo Marcelo); 2028 26/02 a 01/03, 2029 10/02 a 14/02 e 2030 02/03 a 06/03 (calculados: sábado = Páscoa − 50 dias, quarta de cinzas = Páscoa − 46; para o Marcelo conferir).
+- `Usuario.telefone` (celular do responsável; hoje não existe campo de telefone de usuário).
+- `ConfiguracaoEmpresa`: `almocoInicio`/`almocoFim` (UPDATE para 11:30 e 13:30 só onde vazio), `visitaPassoMin` 60, `visitaAntecedenciaMin` (vazio = dia útil seguinte), `visitaFolgaMinimaMin` 120, `limiteFotosPedido` 6; `CHECK` de faixa (fotos 1 a 30, folga 0 a 1440, passo 15 a 480, antecedência ≥ 0).
+- `MotivoPerda`: `INSERT ... ON CONFLICT (nome) DO NOTHING` de "Não atendemos" (ativo, no fim da lista); nenhum motivo atual é apagado nem renomeado.
+
+#### SQL de volta
+
+Arquivo `m4b-volta.sql` (cópia abaixo). Só desfaz a estrutura e as linhas que a migração criou; os dados que o sistema gravar depois nas colunas novas (visitas pendentes, telefones, configurações) se perdem. O "Não atendemos" só sai se nenhum projeto ou proposta o usou. O último `DELETE` só vale se a migração tiver sido aplicada por `db:deploy`.
+
+```sql
+BEGIN;
+DELETE FROM "Feriado" WHERE "nome" = 'Carnaval (sábado a quarta-feira de cinzas)' AND "tipo" = 'OUTRO' AND "data" IN (DATE '2027-02-06', DATE '2028-02-26', DATE '2029-02-10', DATE '2030-03-02');
+DELETE FROM "MotivoPerda" m WHERE m."nome" = 'Não atendemos'
+  AND NOT EXISTS (SELECT 1 FROM "Projeto" p WHERE p."motivoPerdaId" = m."id")
+  AND NOT EXISTS (SELECT 1 FROM "Proposta" q WHERE q."motivoPerdaId" = m."id");
+ALTER TABLE "ConfiguracaoEmpresa" DROP CONSTRAINT "ConfiguracaoEmpresa_antecedencia_visita_ck";
+ALTER TABLE "ConfiguracaoEmpresa" DROP CONSTRAINT "ConfiguracaoEmpresa_passo_visita_ck";
+ALTER TABLE "ConfiguracaoEmpresa" DROP CONSTRAINT "ConfiguracaoEmpresa_folga_visita_ck";
+ALTER TABLE "ConfiguracaoEmpresa" DROP CONSTRAINT "ConfiguracaoEmpresa_limite_fotos_ck";
+ALTER TABLE "EventoAgenda" DROP CONSTRAINT "EventoAgenda_motivo_recusa_ck";
+ALTER TABLE "EventoAgenda" DROP CONSTRAINT "EventoAgenda_codigo_formato_ck";
+ALTER TABLE "EventoAgenda" DROP CONSTRAINT "EventoAgenda_pendente_tem_codigo_e_prazo_ck";
+ALTER TABLE "EventoAgenda" DROP CONSTRAINT "EventoAgenda_confirmacao_so_do_agente_ck";
+DROP INDEX "EventoAgenda_codigoConfirmacao_pendente_key";
+ALTER TABLE "EventoAgenda" DROP CONSTRAINT "EventoAgenda_decididaPorId_fkey";
+ALTER TABLE "EventoAgenda" DROP CONSTRAINT "EventoAgenda_chaveApiId_fkey";
+DROP INDEX "EventoAgenda_statusAtualizadoEm_idx";
+DROP INDEX "EventoAgenda_confirmacao_expiraEm_idx";
+DROP INDEX "EventoAgenda_origem_inicio_idx";
+ALTER TABLE "Usuario" DROP COLUMN "telefone";
+ALTER TABLE "Feriado" DROP COLUMN "bloqueiaVisitaAgente";
+ALTER TABLE "EventoAgenda"
+  DROP COLUMN "statusAtualizadoEm", DROP COLUMN "presencaConfirmadaEm", DROP COLUMN "origem", DROP COLUMN "motivoRecusa",
+  DROP COLUMN "lembreteConfirmacaoEnviadoEm", DROP COLUMN "lembreteConfirmacaoApos", DROP COLUMN "expiraEm",
+  DROP COLUMN "eventoExternoSincronizadoEm", DROP COLUMN "eventoExternoId", DROP COLUMN "decididaTelefone",
+  DROP COLUMN "decididaPorId", DROP COLUMN "confirmadaVia", DROP COLUMN "confirmadaEm", DROP COLUMN "confirmacao",
+  DROP COLUMN "codigoConfirmacao", DROP COLUMN "chaveApiId";
+ALTER TABLE "ConfiguracaoEmpresa"
+  DROP COLUMN "visitaPassoMin", DROP COLUMN "visitaFolgaMinimaMin", DROP COLUMN "visitaAntecedenciaMin",
+  DROP COLUMN "limiteFotosPedido", DROP COLUMN "almocoInicio", DROP COLUMN "almocoFim";
+DROP TYPE "MotivoRecusaVisita";
+DROP TYPE "ViaConfirmacaoVisita";
+DROP TYPE "SituacaoConfirmacaoVisita";
+DROP TYPE "OrigemEventoAgenda";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261201000000_api_visitas';
+COMMIT;
+```
+
+#### Validação BEGIN/ROLLBACK no banco compartilhado (01/12/2026)
+
+- `prisma migrate diff` somente leitura: banco × schema ANTIGO = migração vazia; banco × schema NOVO = só `CREATE TYPE`, `ADD COLUMN`, `CREATE INDEX` e `ADD CONSTRAINT` (33 instruções, nenhum `DROP`, nenhum dado tocado); o SQL da migração é esse mais as regras só do SQL e os dados.
+- Aplicou sem erro (32 a 150 ms). 24 colunas novas; só 5 `NOT NULL`, todas com padrão. Os 4 eventos existentes viram MANUAL, sem confirmação nem chave; contagens iguais. 75 feriados `FERIADO` bloqueiam o agente, férias de fornecedores não; 4 linhas de Carnaval entraram (sábado a quarta, conferido por dia da semana); o motivo "Não atendemos" existe uma vez e nenhum motivo atual mudou; a configuração ficou com almoço 11:30–13:30, passo 60, antecedência vazia, folga 120 e 6 fotos.
+- Regras testadas dentro da transação (cada uma com `SAVEPOINT`): pendente do agente com código e prazo aceita; confirmação em evento MANUAL, pendente sem código ou sem prazo e motivo de recusa em pendente recusados (23514); códigos com 0, O, 1, I, L, minúscula, curto demais ou longo demais recusados (23514); segundo pendente com o mesmo código recusado (23505), mas o mesmo código em visita confirmada, em pendente excluída ou outro código aceitos; chave de API e usuário inexistentes recusados (23503); as duas chaves estrangeiras novas são `RESTRICT`; limites de fotos (0 e 31), folga (−1), passo (5) e antecedência (−5) recusados (23514).
+- RLS ligado em todas as tabelas (zero sem RLS); `anon` e `authenticated` sem privilégio em nenhuma tabela.
+- Aplicar e desfazer com o SQL de volta deixa colunas, índices, restrições, tipos e contagens IDÊNTICOS aos de antes; depois do ROLLBACK o banco está exatamente como estava e sem sobras de teste.
+
+#### Aplicação
+
+`npm run db:deploy` aplicou a migração; `prisma migrate diff` banco × schema ficou vazio. Conferência no banco: 75 `FERIADO` e 14 `OUTRO` (os 10 Carnavais de segunda e terça que já existiam mais os 4 novos) com a marca ligada, motivo "Não atendemos" ativo (ordem 9), almoço 11:30–13:30, passo 60, folga 120, 6 fotos, os 4 eventos existentes como MANUAL. Consumidores de feriado conferidos antes: só o tipo `FERIADO` desconta dia útil (`datasDeFeriado`, `ehDiaUtil`, `horariosLivresDoDia`, `anosSemCalendario`); o Carnaval como `OUTRO` só gera um aviso de texto na agenda interna (`avisosDoAgendamento`), então nenhum prazo de obra, dia útil ou instalação mudou.

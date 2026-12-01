@@ -169,8 +169,12 @@ model Usuario {
   versaoSessao       Int              @default(1)
   ultimoLoginEm      DateTime?
   funcionario        Funcionario?
+  /// Fase 8-A4: celular do responsável (o número que confirma visita pelo WhatsApp; nunca o do agente). Só dígitos, com 55.
+  telefone           String?
   projetos           Projeto[]
-  eventosAgenda      EventoAgenda[]
+  eventosAgenda      EventoAgenda[]     @relation("ResponsavelDoEvento")
+  /// Fase 8-A4: visitas que este usuário confirmou ou recusou (pela tela ou, pelo agente, como dono do telefone informado).
+  visitasDecididas   EventoAgenda[]     @relation("DecididaPor")
   feedsAgenda        FeedAgenda[]
   sessoesRevogadas   SessaoRevogada[]
   etapasProjeto      EtapaProjeto[]
@@ -247,6 +251,18 @@ model ConfiguracaoEmpresa {
   /// responsável do projeto). Vazio = todos os administradores ativos. Hoje só o Marcelo; o Luan entra depois, pela tela.
   agenteResponsaveisIds String[] @default([])
 
+  /// Fase 8-A4: almoço (sem visita do agente neste intervalo; "HH:MM"). Vazio = sem pausa de almoço.
+  almocoInicio          String?
+  almocoFim             String?
+  /// Passo entre horários de visita oferecidos, contado do início de cada período (minutos).
+  visitaPassoMin        Int     @default(60)
+  /// Antecedência mínima da visita do AGENTE, em minutos. Vazio = a partir do dia útil seguinte (regra do Marcelo).
+  visitaAntecedenciaMin Int?
+  /// Folga mínima, em minutos de EXPEDIENTE (descontado o almoço), entre o pedido do agente e o início da visita.
+  visitaFolgaMinimaMin  Int     @default(120)
+  /// Fotos por pedido (projeto) que o agente pode enviar; PDF e DWG não contam.
+  limiteFotosPedido     Int     @default(6)
+
   // Parâmetros de negócio. Alíquota e margens ficam VAZIAS até o gestor definir.
   aliquotaImpostoPercentual     Decimal? @db.Decimal(5, 2)
   margemPadraoPercentual        Decimal? @db.Decimal(5, 2)
@@ -311,6 +327,9 @@ model Feriado {
   /// Fim do período, para férias coletivas (vazio = só um dia).
   dataFim DateTime?   @db.Date
   ativo   Boolean     @default(true)
+  /// Fase 8-A4: o agente de atendimento não oferece nem marca visita neste dia/período (vale só para o AGENTE; o Marcelo e a
+  /// equipe marcam à mão). A migração liga em todo feriado e no Carnaval; férias coletivas de fornecedores seguem desligadas.
+  bloqueiaVisitaAgente Boolean @default(false)
 
   criadoEm        DateTime  @default(now())
   atualizadoEm    DateTime  @updatedAt
@@ -1020,6 +1039,32 @@ enum StatusEventoAgenda {
   NAO_COMPARECEU
 }
 
+/// Fase 8-A4: quem criou o evento. `AGENTE_WHATSAPP` = criado pela chave de API do agente de atendimento.
+enum OrigemEventoAgenda {
+  MANUAL
+  AGENTE_WHATSAPP
+}
+
+/// Fase 8-A4: confirmação da visita criada pelo agente (nasce PENDENTE até o Marcelo responder). Recusada e expirada são
+/// gravadas com `status = CANCELADO` (o horário se libera em tudo que já existe) e distinguidas por esta coluna. A verdade da
+/// expiração é calculada na leitura (`expiraEm <= agora`); o job só arruma o estado gravado.
+enum SituacaoConfirmacaoVisita {
+  PENDENTE
+  CONFIRMADA
+  RECUSADA
+  EXPIRADA
+}
+
+enum ViaConfirmacaoVisita {
+  AGENTE_WHATSAPP
+  TELA
+}
+
+enum MotivoRecusaVisita {
+  HORARIO_INDISPONIVEL
+  NAO_ATENDEMOS
+}
+
 /// `Projeto` é a entidade única do ciclo inteiro (comercial → obra). Dinheiro em centavos.
 /// Os campos de prazo (Fase 4) são preenchidos na aprovação (copiados da proposta aprovada) e ajustáveis na obra.
 model Projeto {
@@ -1150,7 +1195,7 @@ model EventoAgenda {
   inicio         DateTime
   fim            DateTime
   responsavelId  String?
-  responsavel    Usuario?           @relation(fields: [responsavelId], references: [id], onDelete: Restrict)
+  responsavel    Usuario?           @relation("ResponsavelDoEvento", fields: [responsavelId], references: [id], onDelete: Restrict)
   equipeId       String?
   equipe         Equipe?            @relation(fields: [equipeId], references: [id], onDelete: Restrict)
   clienteId      String?
@@ -1174,6 +1219,36 @@ model EventoAgenda {
   chamado        Chamado?           @relation(fields: [chamadoId], references: [id], onDelete: Restrict)
   medidas        MedidaRascunho[]
 
+  // ---- Fase 8-A4: visita criada pelo agente (reserva pendente até o Marcelo confirmar). Tudo nasce vazio/MANUAL. ----
+  origem                       OrigemEventoAgenda         @default(MANUAL)
+  /// A chave de API que criou o evento (nunca se apaga uma chave com vínculos: ela só é desligada).
+  chaveApiId                   String?
+  chaveApi                     ChaveApi?                  @relation(fields: [chaveApiId], references: [id], onDelete: Restrict)
+  /// Vazio = visita da equipe (nasce firme, não passa por confirmação).
+  confirmacao                  SituacaoConfirmacaoVisita?
+  /// 4 a 8 caracteres, maiúsculas e dígitos sem 0/O/1/I/L. Único entre as pendentes abertas (índice parcial só no SQL).
+  codigoConfirmacao            String?
+  /// Fim da reserva. A pendente com `expiraEm <= agora` NUNCA bloqueia horário (calculado na leitura).
+  expiraEm                     DateTime?
+  /// A partir de quando o agente deve lembrar o Marcelo (vazio = não há como lembrar antes do prazo).
+  lembreteConfirmacaoApos      DateTime?
+  lembreteConfirmacaoEnviadoEm DateTime?
+  confirmadaEm                 DateTime?
+  confirmadaVia                ViaConfirmacaoVisita?
+  /// Quem decidiu: o usuário da tela, ou o dono do telefone informado quando veio pelo agente.
+  decididaPorId                String?
+  decididaPor                  Usuario?                   @relation("DecididaPor", fields: [decididaPorId], references: [id], onDelete: Restrict)
+  /// Telefone normalizado informado pelo agente (só dígitos, com 55).
+  decididaTelefone             String?
+  motivoRecusa                 MotivoRecusaVisita?
+  /// Quando o estado visível mudou pela última vez. Vazio = nunca mudou desde a criação (a leitura usa `atualizadoEm`).
+  statusAtualizadoEm           DateTime?
+  /// O cliente confirmou presença no lembrete de 24 h (não muda o estado).
+  presencaConfirmadaEm         DateTime?
+  /// Preparação do espelho do Google Agenda (8-A5): vazios até lá.
+  eventoExternoId              String?
+  eventoExternoSincronizadoEm  DateTime?
+
   criadoEm        DateTime  @default(now())
   atualizadoEm    DateTime  @updatedAt
   criadoPorId     String?
@@ -1188,6 +1263,9 @@ model EventoAgenda {
   @@index([projetoId])
   @@index([clienteId])
   @@index([status, inicio])
+  @@index([origem, inicio])
+  @@index([confirmacao, expiraEm])
+  @@index([statusAtualizadoEm])
 }
 
 /// Medidas anotadas na visita (R9). Fotos ficam em `Anexo` (entidadeTipo = "MedidaRascunho").
@@ -1266,6 +1344,8 @@ model ChaveApi {
   /// Fase 8-A3: anexos e envios feitos por esta chave.
   anexosCriados     Anexo[]
   enviosAnexo       EnvioAnexoApi[]
+  /// Fase 8-A4: visitas criadas por esta chave.
+  visitasCriadas    EventoAgenda[]
 
   criadoEm        DateTime  @default(now())
   atualizadoEm    DateTime  @updatedAt
