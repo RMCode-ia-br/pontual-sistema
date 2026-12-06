@@ -34,7 +34,7 @@ jobs:
             echo "::warning::Segredos PONTUAL_URL e CRON_SECRET não cadastrados: nada a fazer (a expiração segue calculada na leitura)."
             exit 0
           fi
-          codigo=$(curl -sS --max-time 60 --retry 2 --retry-delay 5 -o resposta.json -w "%{http_code}" -H "Authorization: Bearer $CRON_SECRET" "$PONTUAL_URL/api/cron/visitas")
+          codigo=$(curl -s --max-time 60 --retry 2 --retry-delay 5 -o resposta.json -w "%{http_code}" -H "Authorization: Bearer $CRON_SECRET" "$PONTUAL_URL/api/cron/visitas" 2>/dev/null || echo "falha")
           echo "HTTP $codigo"
           cat resposta.json
           echo

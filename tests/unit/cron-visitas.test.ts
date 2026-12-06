@@ -71,6 +71,11 @@ describe("o job de hora em hora e o cron diário", () => {
     expect(semComentarios).not.toMatch(/Bearer [A-Za-z0-9_-]{16,}/);
   });
 
+  it("o curl é silencioso: a mensagem de erro dele traria o endereço do Pontual para o log de um repositório público", () => {
+    expect(workflow).not.toMatch(/curl -sS/);
+    expect(workflow).toMatch(/curl -s .*2>\/dev\/null/);
+  });
+
   it("sem os segredos o workflow avisa e sai sem falhar (o sistema segue correto pela leitura)", () => {
     expect(workflow).toContain("::warning::");
     expect(workflow).toMatch(/exit 0/);

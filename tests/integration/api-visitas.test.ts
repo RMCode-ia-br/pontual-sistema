@@ -276,6 +276,36 @@ describe("POST /visitas: a reserva pendente", () => {
     expect([r.status, (await r.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
     expect(await prisma.eventoAgenda.count({ where: { projetoId: { in: [projeto, encerrado] } } })).toBe(0);
   });
+
+  it("horário com segundos é recusado (hora marcada, como a disponibilidade oferece)", async () => {
+    const projeto = await novoProjeto("segundos");
+    const janela = (await janelas(dias[4]!))[0]!;
+    const comSegundos = (t: string) => new Date(new Date(t).getTime() + 30_000).toISOString();
+    const r = await agendar({ projetoId: projeto, inicio: comSegundos(janela.inicio), fim: comSegundos(janela.fim) });
+    expect([r.status, (await r.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
+    expect(await prisma.eventoAgenda.count({ where: { projetoId: projeto } })).toBe(0);
+  });
+
+  it("uma só visita aberta por pedido: a segunda é 409 VISITA_JA_ABERTA (outra visita, mesmo horário livre); depois de recusada ou vencida, outra pode ser marcada", async () => {
+    const projeto = await novoProjeto("visita dupla");
+    const primeira = await reservar(projeto, dias[5]!, 0);
+    const outra = (await janelas(dias[5]!))[1]!;
+    const r = await agendar({ projetoId: projeto, inicio: outra.inicio, fim: outra.fim });
+    const corpo = await r.json();
+    expect([r.status, corpo.codigo]).toEqual([409, "VISITA_JA_ABERTA"]);
+    expect(conferirContrato("agendarVisita", r.status, corpo)).toEqual([]);
+    expect(await prisma.eventoAgenda.count({ where: { projetoId: projeto, deletadoEm: null } })).toBe(1);
+
+    // duas chamadas simultâneas com horários diferentes: UMA visita
+    const livre = await novoProjeto("visita dupla simultânea");
+    const [j0, j1] = [(await janelas(dias[6]!))[0]!, (await janelas(dias[6]!))[1]!];
+    const paralelas = await Promise.all([j0, j1].map((j) => agendar({ projetoId: livre, inicio: j.inicio, fim: j.fim })));
+    expect(paralelas.map((x) => x.status).sort()).toEqual([200, 409]);
+
+    // a vencida não conta
+    await venceu(primeira.visita.id);
+    expect((await agendar({ projetoId: projeto, inicio: outra.inicio, fim: outra.fim })).status).toBe(200);
+  });
 });
 
 describe("confirmar", () => {

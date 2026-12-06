@@ -50,5 +50,7 @@ export const feriadoSchema = z
   .superRefine((d, ctx) => {
     if (d.dataFim && d.dataFim.getTime() < d.data.getTime()) {
       ctx.addIssue({ code: "custom", path: ["dataFim"], message: "A data final não pode ser antes da data inicial." });
+    } else if (d.dataFim && d.dataFim.getTime() - d.data.getTime() > 366 * 86_400_000) {
+      ctx.addIssue({ code: "custom", path: ["dataFim"], message: "O período não pode passar de um ano." });
     }
   });

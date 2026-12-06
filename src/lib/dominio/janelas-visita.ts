@@ -59,8 +59,9 @@ export function diasBloqueados(bloqueios: readonly PeriodoDeBloqueio[]): Set<str
   const datas = new Set<string>();
   for (const b of bloqueios) {
     const fim = b.dataFim && b.dataFim > b.data ? b.dataFim : b.data;
-    if (diferencaEmDias(b.data, fim) > 366) throw new RangeError("Bloqueio de agenda longo demais.");
-    for (let d = b.data; d <= fim; d = somarDias(d, 1)) datas.add(d);
+    // Bloqueio cadastrado com mais de um ano (o cadastro já recusa): vale só o primeiro ano, nunca derruba a disponibilidade com erro.
+    const ate = diferencaEmDias(b.data, fim) > 366 ? somarDias(b.data, 366) : fim;
+    for (let d = b.data; d <= ate; d = somarDias(d, 1)) datas.add(d);
   }
   return datas;
 }

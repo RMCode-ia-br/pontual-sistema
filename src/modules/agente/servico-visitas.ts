@@ -49,6 +49,9 @@ const MENSAGEM_DO_MOTIVO: Record<Exclude<MotivoDoInicioRecusado, "DIA_SEM_VISITA
 function validarHorario(inicioTexto: string, fimTexto: string, c: ContextoDeVisitas, agora: Date): Intervalo {
   const inicio = new Date(inicioTexto);
   const fim = new Date(fimTexto);
+  if (inicio.getTime() % 60_000 !== 0 || fim.getTime() % 60_000 !== 0) {
+    throw new ErroApi("DADOS_INVALIDOS", "Dados inválidos. inicio e fim: sem segundos nem milissegundos (hora marcada, como na disponibilidade).");
+  }
   if (fim.getTime() - inicio.getTime() !== c.cfg.duracaoMin * 60_000) {
     throw new ErroApi("DADOS_INVALIDOS", `Dados inválidos. fim: precisa ser inicio mais ${c.cfg.duracaoMin} minutos.`);
   }
@@ -122,6 +125,13 @@ export async function agendarVisita(tx: Tx, ator: Ator, corpo: NovaVisita, ctx: 
     throw new ErroApi("DADOS_INVALIDOS", "Dados inválidos. projetoId: este pedido não aceita visita pelo agente (já tem proposta ou obra, ou foi encerrado).");
   }
 
+  // Uma só visita aberta por pedido, de qualquer origem (a reserva vencida não conta). Para mudar o horário, o agente remarca (PATCH) ou cancela e marca de novo.
+  const jaAberta = await tx.eventoAgenda.findFirst({
+    where: { projetoId: projeto.id, tipo: "VISITA_TECNICA", deletadoEm: null, status: { in: [...ABERTOS] }, NOT: { confirmacao: "PENDENTE", expiraEm: { lte: agora } } },
+    select: { id: true },
+  });
+  if (jaAberta) throw new ErroApi("VISITA_JA_ABERTA", "Este pedido já tem uma visita aberta. Remarque ou cancele a visita atual em vez de marcar outra.");
+
   const c = await carregarContextoDeVisitas(tx);
   const horario = validarHorario(corpo.inicio, corpo.fim, c, agora);
   if ((await ocupacoesDaAgenda(tx, horario, agora, c.responsavelId)).length > 0) {
@@ -190,8 +200,9 @@ function ondeDoStatus(status: StatusDaVisita, agora: Date): Prisma.EventoAgendaW
  * 200; o agente avança a marca d'água até o último recebido). Sem webhook, é por aqui que o agente descobre que o Marcelo confirmou
  * pela tela, recusou ou deixou o prazo vencer. A pendente que venceu depois da marca aparece como EXPIRADA, mesmo sem o job.
  */
-export async function listarVisitas(tx: Tx, consulta: ConsultaVisitas, ctx: { agora?: Date } = {}): Promise<{ visitas: VisitaDoContrato[] }> {
+export async function listarVisitas(tx: Tx, consulta: ConsultaVisitas, ctx: { agora?: Date; limiteDeCandidatas?: number } = {}): Promise<{ visitas: VisitaDoContrato[] }> {
   const agora = ctx.agora ?? new Date();
+  const teto = ctx.limiteDeCandidatas ?? LIMITE_DE_CANDIDATAS;
   const desde = consulta.atualizadasDesde ? new Date(consulta.atualizadasDesde) : null;
   // A visita do agente EXCLUÍDA continua na lista, como CANCELADA (ele precisa ser avisado); a excluída de outra origem some, como sempre.
   const e: Prisma.EventoAgendaWhereInput[] = [{ tipo: "VISITA_TECNICA", OR: [{ deletadoEm: null }, { origem: "AGENTE_WHATSAPP" }] }];
@@ -211,7 +222,9 @@ export async function listarVisitas(tx: Tx, consulta: ConsultaVisitas, ctx: { ag
       ],
     });
   }
-  const candidatas = await tx.eventoAgenda.findMany({ where: { AND: e }, select: SELECIONAR_VISITA, orderBy: [{ inicio: "asc" }, { id: "asc" }], take: LIMITE_DE_CANDIDATAS });
+  const candidatas = await tx.eventoAgenda.findMany({ where: { AND: e }, select: SELECIONAR_VISITA, orderBy: [{ inicio: "asc" }, { id: "asc" }], take: teto + 1 });
+  // Mais candidatas que o teto: a ordem por estado visível não se garante, então recusa em vez de devolver lista incompleta sem avisar.
+  if (candidatas.length > teto) throw new ErroApi("DADOS_INVALIDOS", "Dados inválidos. Há visitas demais neste filtro: restrinja por data ou por status, ou use um atualizadasDesde mais recente.");
 
   const lidas = candidatas
     .map((v) => ({ v, status: statusVisitaParaAgente(estadoDaVisita(v), agora), quando: statusAtualizadoDaVisita(v, agora) }))

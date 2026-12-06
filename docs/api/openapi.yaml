@@ -50,6 +50,7 @@ info:
     | 409 | `HORARIO_INDISPONIVEL` | O horário foi ocupado por outra visita (`POST /visitas` e remarcar). **Atenção:** é o código de ERRO; o valor `HORARIO_INDISPONIVEL` do `motivo` de `recusarVisita` (e de `motivoRecusa`) é outro campo, que significa "o Marcelo não pode nesse horário". Os dois nunca aparecem no mesmo lugar. |
     | 409 | `VISITA_ENCERRADA` | A visita já foi realizada, cancelada, recusada ou expirou (alteração pelo PATCH). |
     | 409 | `VISITA_NAO_PENDENTE` | A operação não cabe no estado da visita: recusar visita já confirmada; confirmar visita recusada, cancelada ou realizada; recusar visita cancelada ou realizada; marcar lembrete em visita que não está pendente. **Não é erro:** confirmar visita já `CONFIRMADA` (código e remetente certos) devolve 200 com a mesma visita, e recusar visita já `RECUSADA` com o MESMO motivo da recusa original também (com motivo diferente é 409 `VISITA_NAO_PENDENTE`; tabela em `confirmarVisita` e `recusarVisita`). Visita expirada é `VISITA_EXPIRADA`. |
+    | 409 | `VISITA_JA_ABERTA` | O pedido já tem uma visita aberta (de qualquer origem; a reserva vencida não conta): `POST /visitas` recusa a segunda. Remarque (PATCH) ou cancele a atual. |
     | 409 | `VISITA_EXPIRADA` | O prazo de confirmação da visita venceu (a reserva já foi liberada). |
     | 413 | `CORPO_GRANDE` | Corpo acima de 64 KB. |
     | 422 | `DADOS_INVALIDOS` | Campo desconhecido, tipo errado ou valor fora da regra. Também: `POST /visitas` em projeto **fora do início do funil** (encerrado, com proposta ou com obra: só aceita novo lead ou visita agendada), horário que não é de visita, antecedência ou folga insuficientes e `fim` diferente de `inicio` mais a duração. |
@@ -934,6 +935,7 @@ components:
         - LIMITE_DE_FOTOS
         - CODIGO_INVALIDO
         - VISITA_NAO_PENDENTE
+        - VISITA_JA_ABERTA
         - VISITA_EXPIRADA
         - REMETENTE_NAO_AUTORIZADO
         - ENVIO_NAO_CONCLUIDO

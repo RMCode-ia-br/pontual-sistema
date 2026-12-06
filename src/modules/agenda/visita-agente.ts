@@ -19,7 +19,7 @@ export function isoDeSaoPaulo(instante: Date): string {
 
 /** Hora do BANCO dentro da transação: quem decide prazo (confirmar, recusar, expirar) usa o mesmo relógio, sem diferença entre servidores. */
 export async function agoraDoBanco(tx: Tx): Promise<Date> {
-  const linhas = await tx.$queryRaw<{ agora: Date }[]>`SELECT now() AS agora`;
+  const linhas = await tx.$queryRaw<{ agora: Date }[]>`SELECT clock_timestamp() AS agora`;
   return linhas[0]!.agora;
 }
 

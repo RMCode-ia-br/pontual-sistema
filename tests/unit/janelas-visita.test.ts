@@ -159,8 +159,11 @@ describe("dias úteis do agente e minutos de expediente", () => {
     expect(proximoDiaUtilDoAgente("2026-12-07", b)).toBe("2026-12-09"); // terça bloqueada
   });
 
-  it("bloqueio com mais de um ano é erro de cadastro", () => {
-    expect(() => diasBloqueados([{ data: "2026-01-01", dataFim: "2028-01-01" }])).toThrow(RangeError);
+  it("bloqueio com mais de um ano vale só pelo primeiro ano (nunca derruba a consulta com erro)", () => {
+    const dias = diasBloqueados([{ data: "2026-01-01", dataFim: "2028-01-01" }]);
+    expect(dias.size).toBe(367);
+    expect(dias.has("2026-06-15")).toBe(true);
+    expect(dias.has("2027-12-31")).toBe(false);
     expect(diasBloqueados([{ data: "2027-02-06", dataFim: "2027-02-10" }]).size).toBe(5);
   });
 
@@ -193,5 +196,14 @@ describe("cidade do pedido", () => {
     expect(mesmaCidade("macae", "Macaé")).toBe(true);
     expect(mesmaCidade("Rio das Ostras", "Macaé")).toBe(false);
     expect(mesmaCidade("", "")).toBe(false);
+  });
+});
+
+describe("cadastro de bloqueio de agenda: período de no máximo um ano", () => {
+  it("recusa período com mais de um ano e aceita o carnaval", async () => {
+    const { feriadoSchema } = await import("@/modules/feriados/schemas");
+    const base = { nome: "Int Bloqueio", tipo: "OUTRO", bloqueiaVisitaAgente: "1" };
+    expect(feriadoSchema.safeParse({ ...base, data: "2027-02-06", dataFim: "2027-02-10" }).success).toBe(true);
+    expect(feriadoSchema.safeParse({ ...base, data: "2027-01-01", dataFim: "2029-01-01" }).success).toBe(false);
   });
 });
