@@ -351,7 +351,7 @@ COMMIT;
 | B6, fotos | `5bb5a58` | `LIMITE_DE_FOTOS` (6, configurável) nos dois passos; PENDENCIAS: uma visita aberta por projeto |
 | B7, expiração | `c87642f` | `/api/cron/visitas` + `.github/workflows/visitas-pendentes.yml` (de hora em hora, seg a sex, 07:07 a 19:07 de Brasília) + rede de segurança no cron diário; bloco `src/lib/cron` |
 | B5, telas | `7d029a3` | ficha da visita (código, prazo, Confirmar visita, Horário indisponível, Não vamos atender; só Dono e Escritório), "Vencida" na hora, `.ics` provisório, Integrações (celular do responsável, agenda e fotos do agente), Feriados e bloqueios de agenda; decisão 216 |
-| Ajuste de consumo | (este commit) | exclusão lógica da visita do agente e edição de horário pelo formulário comum atualizam `statusAtualizadoEm`; a excluída aparece como CANCELADA em `atualizadasDesde`; decisão 217 |
+| Ajuste de consumo | `780271f` | exclusão lógica da visita do agente e edição de horário pelo formulário comum atualizam `statusAtualizadoEm`; a excluída aparece como CANCELADA em `atualizadasDesde`; decisão 219 |
 
 **Verificações já rodadas (sem a suíte completa):** unitários 2.423 de 2.423 (122 arquivos), typecheck e lint limpos, build de produção, integração da área da API e das visitas (`api-visitas` 23, `api-fotos-limite` 6, `visitas-expiracao` 5, `visitas-tela-e-config` 7, `visitas-edicao-exclusao` 5, `api-anexos` 32, `api-v1-conformidade` e `api-v1-nucleo` verdes) e E2E das telas tocadas (`integracoes`, `agenda`, feriados, `visita-confirmacao`: 8 de 8). Todos limpam o banco depois e devolvem a configuração do dono (conferido: nenhuma sobra "Int Vis", "E2E Vis" nem chave de teste; responsáveis do agente intactos).
 
