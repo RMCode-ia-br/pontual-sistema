@@ -269,7 +269,11 @@ export async function alterarVisita(tx: Tx, ator: Ator, visitaId: string, corpo:
     return visitaParaAgente(depois, agora);
   }
 
-  // REMARCAR (o schema garante novoInicio e novoFim).
+  // REMARCAR (o schema garante novoInicio e novoFim). Remarcar reabre a reserva como pendente: só vale para pedido no início do funil, como o POST
+  // (projeto já perdido, com proposta ou com obra não volta a ter reserva do agente).
+  if (projeto && projeto.status !== "NOVO_LEAD" && projeto.status !== "VISITA_AGENDADA") {
+    throw new ErroApi("DADOS_INVALIDOS", "Dados inválidos. visitaId: este pedido não aceita visita pelo agente (já tem proposta ou obra, ou foi encerrado).");
+  }
   const horario = validarHorario(corpo.novoInicio!, corpo.novoFim!, c, agora);
   if ((await ocupacoesDaAgenda(tx, horario, agora, c.responsavelId, v.id)).length > 0) {
     throw new ErroApi("HORARIO_INDISPONIVEL", "Este horário não está mais livre. Consulte a disponibilidade de novo.");

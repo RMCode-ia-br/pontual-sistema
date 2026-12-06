@@ -104,7 +104,7 @@ export default async function PaginaEvento({ params }: { params: Promise<{ id: s
         <ConfirmacaoDaVisita
           id={evento.id}
           situacao={confirmacao.situacao}
-          codigo={confirmacao.situacao === "A_CONFIRMAR" ? (detalhe?.codigo ?? null) : null}
+          codigo={confirmacao.situacao === "A_CONFIRMAR" && can(usuario, "confirmar", "visita") ? (detalhe?.codigo ?? null) : null}
           prazo={evento.expiraEm ? formatarDataHora(evento.expiraEm) : null}
           resumo={resumoDaConfirmacao}
           podeDecidir={can(usuario, "confirmar", "visita") && can(usuario, "recusar", "visita")}

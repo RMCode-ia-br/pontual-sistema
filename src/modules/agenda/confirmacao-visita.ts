@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
+import { ErroNegocio } from "@/lib/acoes";
 import { ErroApi } from "@/lib/api-v1/erros";
 import { atorDeUsuario, chaveApiIdDoAtor, type Ator } from "@/lib/ator";
 import { registrarAuditoria } from "@/lib/auditoria";
@@ -32,7 +33,28 @@ export type Decisor =
   | { via: "AGENTE_WHATSAPP"; ator: Ator; remetenteTelefone: string; codigo: string }
   | { via: "TELA"; usuario: { id: string; nome: string } };
 
-type Contexto = { ip: string | null; /** Só para testes: em produção vale a hora do banco, lida dentro do bloqueio da visita. */ agora?: Date };
+type Contexto = {
+  ip: string | null;
+  /** Só para testes: em produção vale a hora do banco, lida dentro do bloqueio da visita. */
+  agora?: Date;
+  /**
+   * Quem decide pode alterar o PROJETO (Comercial, `can(..., "editar", "projeto")`)? Padrão: sim (o agente e o responsável identificado pelo celular). Pela tela,
+   * quem só tem a Agenda confirma e recusa a visita, mas NÃO move o funil nem encerra o pedido (revisão sênior da 8-A4, achados A4/B6).
+   */
+  podeAlterarProjeto?: boolean;
+};
+
+/** `mudarFaseDoProjeto` lança `ErroNegocio` se o projeto mudou de fase ao mesmo tempo; pela API isso seria 500. Vira 503: o agente repete e a nova tentativa relê o estado. */
+async function moverFaseSegura<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (erro) {
+    if (erro instanceof ErroNegocio) throw new ErroApi("INDISPONIVEL", "O projeto mudou de fase ao mesmo tempo. Tente de novo.");
+    throw erro;
+  }
+}
+
+export type ResultadoDaDecisao = { visita: VisitaDoContrato; /** `NAO_ATENDEMOS` que de fato encerrou o pedido (projeto perdido). */ pedidoEncerrado: boolean };
 type Quem = { usuario: { id: string; nome: string }; telefone: string | null };
 
 /**
@@ -85,7 +107,7 @@ async function podeEncerrarOPedido(tx: Tx, v: VisitaLida, agora: Date): Promise<
 
 type Acao = { tipo: "CONFIRMAR" } | { tipo: "RECUSAR"; motivo: MotivoDaRecusa };
 
-async function decidir(tx: Tx, visitaId: string, decisor: Decisor, acao: Acao, ctx: Contexto): Promise<VisitaDoContrato> {
+async function decidir(tx: Tx, visitaId: string, decisor: Decisor, acao: Acao, ctx: Contexto): Promise<ResultadoDaDecisao> {
   await travarVisita(tx, visitaId);
   const agora = ctx.agora ?? (await agoraDoBanco(tx));
   const v = await tx.eventoAgenda.findFirst({ where: { id: visitaId, deletadoEm: null, tipo: "VISITA_TECNICA" }, select: SELECIONAR_VISITA });
@@ -103,9 +125,9 @@ async function decidir(tx: Tx, visitaId: string, decisor: Decisor, acao: Acao, c
   const ator = decisor.via === "AGENTE_WHATSAPP" ? decisor.ator : atorDeUsuario(decisor.usuario);
 
   const status = statusVisitaParaAgente(estadoDaVisita(v), agora);
-  if (acao.tipo === "CONFIRMAR" && status === "CONFIRMADA") return visitaParaAgente(v, agora); // já confirmada, por qualquer via: a mesma visita
+  if (acao.tipo === "CONFIRMAR" && status === "CONFIRMADA") return { visita: visitaParaAgente(v, agora), pedidoEncerrado: false }; // já confirmada, por qualquer via: a mesma visita
   if (acao.tipo === "RECUSAR" && status === "RECUSADA") {
-    if (v.motivoRecusa === acao.motivo) return visitaParaAgente(v, agora); // a mesma recusa
+    if (v.motivoRecusa === acao.motivo) return { visita: visitaParaAgente(v, agora), pedidoEncerrado: false }; // a mesma recusa
     throw new ErroApi("VISITA_NAO_PENDENTE", "Esta visita já foi recusada por outro motivo.");
   }
   if (status === "EXPIRADA") throw new ErroApi("VISITA_EXPIRADA", "O prazo de confirmação desta visita venceu: o horário já foi liberado.");
@@ -124,25 +146,31 @@ async function decidir(tx: Tx, visitaId: string, decisor: Decisor, acao: Acao, c
       await registrarInteracao(tx, { tipo: "SISTEMA", texto: `Visita de ${quando} confirmada por ${quem.usuario.nome} (${como}).`, clienteId: v.projeto.clienteId, projetoId: v.projeto.id, usuarioId: usuarioDaTela, chaveApiId });
       // A visita só vira "Visita agendada" no funil quando o Marcelo confirma (a pendente é só uma reserva).
       const proxima = faseAposAgendarVisita(v.projeto.status as StatusProjeto);
-      if (proxima) await mudarFaseDoProjeto(tx, { usuario: quem.usuario, projeto: { id: v.projeto.id, codigo: v.projeto.codigo, titulo: v.projeto.titulo, clienteId: v.projeto.clienteId, status: v.projeto.status as StatusProjeto }, para: proxima, ip: ctx.ip, agora });
+      const projeto = v.projeto;
+      if (proxima && (ctx.podeAlterarProjeto ?? true)) {
+        await moverFaseSegura(() => mudarFaseDoProjeto(tx, { usuario: quem.usuario, projeto: { id: projeto.id, codigo: projeto.codigo, titulo: projeto.titulo, clienteId: projeto.clienteId, status: projeto.status as StatusProjeto }, para: proxima, ip: ctx.ip, agora }));
+      }
     }
-    return visitaParaAgente(depois, agora);
+    return { visita: visitaParaAgente(depois, agora), pedidoEncerrado: false };
   }
 
   const depois = await tx.eventoAgenda.update({ where: { id: v.id }, data: { ...base, status: "CANCELADO", confirmacao: "RECUSADA", motivoRecusa: acao.motivo }, select: SELECIONAR_VISITA });
   let encerrou = false;
   let tarefasCanceladas = 0;
-  if (acao.motivo === "NAO_ATENDEMOS" && v.projeto && (await podeEncerrarOPedido(tx, v, agora))) {
+  const podeAlterarProjeto = ctx.podeAlterarProjeto ?? true;
+  if (acao.motivo === "NAO_ATENDEMOS" && v.projeto && podeAlterarProjeto && (await podeEncerrarOPedido(tx, v, agora))) {
     const projeto = v.projeto;
     const motivoPerdaId = await garantirMotivoNaoAtendemos(tx);
-    await mudarFaseDoProjeto(tx, {
-      usuario: quem.usuario,
-      projeto: { id: projeto.id, codigo: projeto.codigo, titulo: projeto.titulo, clienteId: projeto.clienteId, status: projeto.status as StatusProjeto },
-      para: "PERDIDO",
-      perda: { motivoPerdaId, detalhe: "Visita recusada pelo responsável: não vamos atender." },
-      ip: ctx.ip,
-      agora,
-    });
+    await moverFaseSegura(() =>
+      mudarFaseDoProjeto(tx, {
+        usuario: quem.usuario,
+        projeto: { id: projeto.id, codigo: projeto.codigo, titulo: projeto.titulo, clienteId: projeto.clienteId, status: projeto.status as StatusProjeto },
+        para: "PERDIDO",
+        perda: { motivoPerdaId, detalhe: "Visita recusada pelo responsável: não vamos atender." },
+        ip: ctx.ip,
+        agora,
+      }),
+    );
     // As tarefas que a chave do agente abriu para este pedido (contatar com valor estimado, montar proposta, pedido especial) perdem o sentido.
     const canceladas = await tx.tarefa.updateMany({
       where: { projetoId: projeto.id, status: "ABERTA", deletadoEm: null, chaveUnica: { startsWith: `agente:${projeto.id}:` } },
@@ -167,7 +195,9 @@ async function decidir(tx: Tx, visitaId: string, decisor: Decisor, acao: Acao, c
         ? `Visita de ${quando} recusada: horário indisponível (${quem.usuario.nome}, ${como}).`
         : encerrou
           ? "Visita recusada: não vamos atender; pedido encerrado."
-          : "Visita recusada: não vamos atender. O pedido não foi encerrado porque já tem proposta, obra ou outra visita aberta.";
+          : podeAlterarProjeto
+            ? "Visita recusada: não vamos atender. O pedido não foi encerrado porque já tem proposta, obra ou outra visita aberta."
+            : "Visita recusada: não vamos atender. O pedido não foi encerrado porque quem recusou não tem permissão sobre o projeto (Comercial).";
     await registrarInteracao(tx, { tipo: "SISTEMA", texto, clienteId: v.projeto.clienteId, projetoId: v.projeto.id, usuarioId: usuarioDaTela, chaveApiId });
   }
   if (acao.motivo === "NAO_ATENDEMOS" && v.projeto) {
@@ -176,20 +206,25 @@ async function decidir(tx: Tx, visitaId: string, decisor: Decisor, acao: Acao, c
       usuarioIds: responsaveis.destinatarios,
       tipo: "VISITA_RECUSADA",
       titulo: `Não vamos atender: ${v.projeto.titulo}`,
-      texto: encerrou ? "A visita foi recusada e o pedido foi encerrado (perdido: Não atendemos)." : "A visita foi recusada; o pedido segue aberto (tem proposta, obra ou outra visita).",
+      texto: encerrou ? "A visita foi recusada e o pedido foi encerrado (perdido: Não atendemos)." : "A visita foi recusada; o pedido segue aberto (tem proposta, obra ou outra visita, ou quem recusou não pode encerrá-lo).",
       link: `/projetos/${v.projeto.id}`,
       chavePrefixo: `agente:visita:${v.id}:recusada`,
     });
   }
-  return visitaParaAgente(depois, agora);
+  return { visita: visitaParaAgente(depois, agora), pedidoEncerrado: encerrou };
 }
 
 /** O Marcelo confirmou: pelo agente (com código e telefone) ou pela tela. Já confirmada: devolve a mesma visita. */
-export function confirmarVisita(tx: Tx, visitaId: string, decisor: Decisor, ctx: Contexto): Promise<VisitaDoContrato> {
-  return decidir(tx, visitaId, decisor, { tipo: "CONFIRMAR" }, ctx);
+export async function confirmarVisita(tx: Tx, visitaId: string, decisor: Decisor, ctx: Contexto): Promise<VisitaDoContrato> {
+  return (await decidir(tx, visitaId, decisor, { tipo: "CONFIRMAR" }, ctx)).visita;
 }
 
 /** O Marcelo recusou. `NAO_ATENDEMOS` encerra o pedido quando está no início do funil, sem proposta e sem outra visita aberta. */
-export function recusarVisita(tx: Tx, visitaId: string, decisor: Decisor, motivo: MotivoDaRecusa, ctx: Contexto): Promise<VisitaDoContrato> {
+export async function recusarVisita(tx: Tx, visitaId: string, decisor: Decisor, motivo: MotivoDaRecusa, ctx: Contexto): Promise<VisitaDoContrato> {
+  return (await decidir(tx, visitaId, decisor, { tipo: "RECUSAR", motivo }, ctx)).visita;
+}
+
+/** Como `recusarVisita`, mas diz se o pedido foi de fato encerrado (a tela usa para a mensagem). */
+export function recusarVisitaComResultado(tx: Tx, visitaId: string, decisor: Decisor, motivo: MotivoDaRecusa, ctx: Contexto): Promise<ResultadoDaDecisao> {
   return decidir(tx, visitaId, decisor, { tipo: "RECUSAR", motivo }, ctx);
 }

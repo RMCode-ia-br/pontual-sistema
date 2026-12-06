@@ -8,7 +8,7 @@ import { registrarAuditoria } from "@/lib/auditoria";
 import { extrairIp } from "@/lib/auth/autenticar";
 import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
-import { marcasDaEdicaoDeHorario, podeMudarSituacao, vinculoExigido } from "@/lib/dominio/agenda";
+import { marcasDaEdicaoDeHorario, motivoDeBloqueioDaAcaoManual, podeMudarSituacao, vinculoExigido } from "@/lib/dominio/agenda";
 import { faseAposAgendarVisita, faseSugeridaAposVisitaRealizada, type StatusProjeto } from "@/lib/dominio/funil";
 import { formatarDataHora, inputDataHoraParaInstante } from "@/lib/formatadores";
 import { can } from "@/lib/permissoes";
@@ -18,6 +18,7 @@ import { mudarStatusDoChamado } from "@/modules/obras/servico-chamados";
 import { mudarFaseDoProjeto } from "@/modules/projetos/servico";
 
 import { avisosDoEvento } from "../servico";
+import { travarVisita } from "../visita-agente";
 import { eventoEditadoSchema, eventoSchema, idUnicoSchema, mudarStatusSchema, ROTULO_STATUS_EVENTO, ROTULO_TIPO_EVENTO } from "../schemas";
 
 const campos = {
@@ -37,6 +38,8 @@ const campos = {
   local: true,
   lembreteMin: true,
   observacoes: true,
+  origem: true,
+  confirmacao: true,
 } as const;
 
 function revalidar(projetoId?: string | null, id?: string) {
@@ -202,8 +205,12 @@ export async function editarEvento(_anterior: ResultadoAcao<{ id: string }> | nu
     const ip = extrairIp(await headers());
 
     await prisma.$transaction(async (tx) => {
+      // A mesma trava de confirmar, recusar e expirar: a edição não corre contra a decisão do responsável nem contra o job.
+      await travarVisita(tx, id);
       const antes = await tx.eventoAgenda.findFirst({ where: { id, deletadoEm: null }, select: campos });
       if (!antes) throw new ErroNegocio("Compromisso não encontrado.");
+      const bloqueio = motivoDeBloqueioDaAcaoManual(antes, { tipo: "EDITAR", novo: { tipo: dados.tipo, projetoId: projeto?.id ?? null, clienteId, inicio, fim } });
+      if (bloqueio) throw new ErroNegocio(bloqueio);
 
       // Mudar o horário de um compromisso em aberto é remarcar: a situação reflete isso e a linha do tempo registra.
       const remarcou = antes.inicio.getTime() !== inicio.getTime() && (antes.status === "AGENDADO" || antes.status === "CONFIRMADO" || antes.status === "REMARCADO");
@@ -262,8 +269,11 @@ export async function mudarSituacaoDoEvento(entrada: unknown): Promise<Resultado
   return executar("agenda.situacao", async () => {
     const ip = extrairIp(await headers());
     const resultado = await prisma.$transaction(async (tx) => {
+      await travarVisita(tx, id);
       const antes = await tx.eventoAgenda.findFirst({ where: { id, deletadoEm: null }, select: { ...campos, projeto: { select: { id: true, status: true, clienteId: true } } } });
       if (!antes) throw new ErroNegocio("Compromisso não encontrado.");
+      const bloqueio = motivoDeBloqueioDaAcaoManual(antes, { tipo: "SITUACAO", para: status });
+      if (bloqueio) throw new ErroNegocio(bloqueio);
       if (!podeMudarSituacao(antes.status, status)) {
         throw new ErroNegocio(`Este compromisso está ${ROTULO_STATUS_EVENTO[antes.status].toLowerCase()} e não muda mais de situação. Para refazer, agende de novo.`);
       }
@@ -302,6 +312,7 @@ export async function excluirEvento(idBruto: string): Promise<ResultadoAcao> {
   return executar("agenda.excluir", async () => {
     const ip = extrairIp(await headers());
     const projetoId = await prisma.$transaction(async (tx) => {
+      await travarVisita(tx, id.data);
       const antes = await tx.eventoAgenda.findFirst({ where: { id: id.data, deletadoEm: null }, select: campos });
       if (!antes) throw new ErroNegocio("Compromisso não encontrado.");
       // `statusAtualizadoEm`: a visita do agente excluída aparece para ele como CANCELADA em `atualizadasDesde` (o horário também se libera).

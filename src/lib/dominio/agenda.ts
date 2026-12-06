@@ -41,6 +41,31 @@ export function marcasDaEdicaoDeHorario(
   return {};
 }
 
+/**
+ * Proteção da visita do AGENTE nas ações manuais da agenda comum (revisão sênior da 8-A4, achados A1 e A2). A tela esconde botões, mas o servidor é
+ * quem decide: enquanto a reserva do agente aguarda confirmação ("PENDENTE"), só se pode CANCELAR (confirmar e recusar têm ação própria, com código,
+ * prazo e histórico) e não se mexe no horário (o código, o prazo e o lembrete foram dados ao responsável para aquele horário). A visita do agente
+ * também não muda de tipo, de projeto nem de cliente (sumiria das operações do agente ou trocaria o telefone dos lembretes). Devolve o motivo da
+ * recusa ou null. Visita da equipe e compromisso de outro tipo: sempre null.
+ */
+export function motivoDeBloqueioDaAcaoManual(
+  antes: { origem: "MANUAL" | "AGENTE_WHATSAPP"; confirmacao: "PENDENTE" | "CONFIRMADA" | "RECUSADA" | "EXPIRADA" | null; tipo: string; projetoId: string | null; clienteId: string | null; inicio: Date; fim: Date },
+  acao: { tipo: "EDITAR"; novo: { tipo: string; projetoId: string | null; clienteId: string | null; inicio: Date; fim: Date } } | { tipo: "SITUACAO"; para: SituacaoDoEvento },
+): string | null {
+  if (antes.origem !== "AGENTE_WHATSAPP") return null;
+  const aguardando = antes.confirmacao === "PENDENTE";
+  if (acao.tipo === "SITUACAO") {
+    return aguardando && acao.para !== "CANCELADO" ? "Esta visita é uma reserva do agente que ainda aguarda confirmação: use “Confirmar visita” ou uma das recusas no painel da visita (aqui só dá para cancelar)." : null;
+  }
+  const n = acao.novo;
+  if (n.tipo !== antes.tipo) return "Esta visita foi marcada pelo agente de atendimento: o tipo do compromisso não muda.";
+  if (n.projetoId !== antes.projetoId || n.clienteId !== antes.clienteId) return "Esta visita foi marcada pelo agente de atendimento: o projeto e o cliente não mudam (cancele e marque de novo).";
+  if (aguardando && (n.inicio.getTime() !== antes.inicio.getTime() || n.fim.getTime() !== antes.fim.getTime())) {
+    return "Esta visita é uma reserva do agente que ainda aguarda confirmação: o horário não muda aqui. Confirme ou recuse, ou cancele e marque de novo.";
+  }
+  return null;
+}
+
 /** Só compromissos em aberto mudam de situação; o resto é histórico (para refazer, agende de novo). */
 export function podeMudarSituacao(de: SituacaoDoEvento, para: SituacaoDoEvento): boolean {
   if (!SITUACOES_EM_ABERTO.includes(de)) return false;

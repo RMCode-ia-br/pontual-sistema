@@ -12,7 +12,7 @@ import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissoes";
 import { campoIdObrigatorio } from "@/lib/validadores/campos";
 
-import { confirmarVisita, recusarVisita } from "../confirmacao-visita";
+import { confirmarVisita, recusarVisitaComResultado } from "../confirmacao-visita";
 
 const confirmarSchema = z.strictObject({ id: campoIdObrigatorio("Visita inválida.") });
 const recusarSchema = z.strictObject({ id: campoIdObrigatorio("Visita inválida."), motivo: z.enum(["HORARIO_INDISPONIVEL", "NAO_ATENDEMOS"], { message: "Escolha o motivo." }) });
@@ -47,10 +47,12 @@ export async function confirmarVisitaPelaTela(entrada: unknown): Promise<Resulta
   const lido = confirmarSchema.safeParse(entrada);
   if (!lido.success) return falhaDeValidacao(lido.error);
 
+  // Confirmar move o projeto para "Visita agendada": só quem também pode alterar o projeto (Comercial) move o funil; os demais só confirmam a visita.
+  const podeAlterarProjeto = can(sessao, "editar", "projeto");
   return executar("agenda.visita.confirmar", async () => {
     const ip = extrairIp(await headers());
     const visita = await comMensagemDaTela(() =>
-      prisma.$transaction((tx) => confirmarVisita(tx, lido.data.id, { via: "TELA", usuario: { id: sessao.id, nome: sessao.nome } }, { ip }), { timeout: 30_000 }),
+      prisma.$transaction((tx) => confirmarVisita(tx, lido.data.id, { via: "TELA", usuario: { id: sessao.id, nome: sessao.nome } }, { ip, podeAlterarProjeto }), { timeout: 30_000 }),
     );
     revalidar(visita.id, visita.projetoId || null);
     return sucesso({ projetoId: visita.projetoId || null }, "Visita confirmada.");
@@ -69,15 +71,9 @@ export async function recusarVisitaPelaTela(entrada: unknown): Promise<Resultado
 
   return executar("agenda.visita.recusar", async () => {
     const ip = extrairIp(await headers());
-    const { visita, encerrou } = await comMensagemDaTela(() =>
-      prisma.$transaction(
-        async (tx) => {
-          const v = await recusarVisita(tx, lido.data.id, { via: "TELA", usuario: { id: sessao.id, nome: sessao.nome } }, lido.data.motivo, { ip });
-          const projeto = v.projetoId ? await tx.projeto.findUnique({ where: { id: v.projetoId }, select: { status: true } }) : null;
-          return { visita: v, encerrou: lido.data.motivo === "NAO_ATENDEMOS" && projeto?.status === "PERDIDO" };
-        },
-        { timeout: 30_000 },
-      ),
+    // "Pedido encerrado" vem do serviço (nunca de ler o projeto depois: ele pode já estar perdido de antes). Encerrar mexe no projeto: exige a permissão do Comercial.
+    const { visita, pedidoEncerrado: encerrou } = await comMensagemDaTela(() =>
+      prisma.$transaction((tx) => recusarVisitaComResultado(tx, lido.data.id, { via: "TELA", usuario: { id: sessao.id, nome: sessao.nome } }, lido.data.motivo, { ip, podeAlterarProjeto: can(sessao, "editar", "projeto") }), { timeout: 30_000 }),
     );
     revalidar(visita.id, visita.projetoId || null);
     const mensagem =
@@ -85,7 +81,7 @@ export async function recusarVisitaPelaTela(entrada: unknown): Promise<Resultado
         ? "Visita recusada: o horário foi liberado e o pedido continua aberto."
         : encerrou
           ? "Visita recusada e pedido encerrado (perdido: Não atendemos). Dá para reabrir pela ficha do projeto."
-          : "Visita recusada. O pedido continua aberto porque já tem proposta, obra ou outra visita.";
+          : "Visita recusada. O pedido continua aberto (tem proposta, obra ou outra visita aberta, ou você não tem permissão para encerrá-lo).";
     return sucesso({ projetoId: visita.projetoId || null, pedidoEncerrado: encerrou }, mensagem);
   });
 }
