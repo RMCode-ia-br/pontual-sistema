@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { montarFormasDePagamento, type FormaExtraEntrada, type ParcelaForma } from "@/lib/dominio/alternativas-pagamento";
 import { compararRevisoes, type ConteudoComparavel } from "@/lib/dominio/ciclo-proposta";
-import { linhasDaForma, textoDoCartao } from "@/lib/dominio/texto-proposta";
+import { linhasDaForma, rotuloDoParcelamentoNoAceite, textoDoCartao } from "@/lib/dominio/texto-proposta";
 
 const parcela = (percentualPb: number, extra: Partial<ParcelaForma> = {}): ParcelaForma => ({ descricao: "Parcela", percentualPb, gatilho: "CONFIRMACAO", forma: null, diasApos: null, dataFixa: null, parcelasCartao: null, ...extra });
 const cartao = (n: number): ParcelaForma[] => [parcela(10000, { descricao: "No cartão", forma: "CARTAO_CREDITO", parcelasCartao: n })];
@@ -154,5 +154,16 @@ describe("compararRevisoes: formas de pagamento", () => {
     const r = compararRevisoes(base(), base([{ nome: "À vista", totais: [{ opcaoNome: "Opção 1", totalCentavos: 100 }] }, { nome: "Cartão", totais: [{ opcaoNome: "Opção 1", totalCentavos: 110 }] }]));
     expect(r.formas.every((f) => f.situacao === "NOVA")).toBe(true);
     expect(r.semMudancas).toBe(false);
+  });
+});
+
+describe("rotuloDoParcelamentoNoAceite (tela de aceite)", () => {
+  it("'Cartão em 3x de R$ 1.230,00 (total R$ 3.690,00)'", () => {
+    expect(espacos(rotuloDoParcelamentoNoAceite(369_000, 3))).toBe("Cartão em 3x de R$ 1.230,00 (total R$ 3.690,00)");
+    expect(espacos(rotuloDoParcelamentoNoAceite(395_000, 10))).toBe("Cartão em 10x de R$ 395,00 (total R$ 3.950,00)");
+  });
+
+  it("a parcela é o que o cliente paga (com a nota) e, se a última difere em centavos, ela aparece", () => {
+    expect(espacos(rotuloDoParcelamentoNoAceite(315_013, 3))).toBe("Cartão em 3x de R$ 1.050,04, última de R$ 1.050,05 (total R$ 3.150,13)");
   });
 });

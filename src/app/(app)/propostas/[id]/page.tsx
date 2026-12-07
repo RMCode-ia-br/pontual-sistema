@@ -11,7 +11,7 @@ import { prisma } from "@/lib/db";
 import { formatarRevisao } from "@/lib/dominio/numeracao-proposta";
 import { linkWhatsApp, preencherModelo, primeiroNome } from "@/lib/dominio/modelos-texto";
 import { calcularTotais } from "@/lib/dominio/preco";
-import { linhasDaForma } from "@/lib/dominio/texto-proposta";
+import { linhasDaForma, rotuloDoParcelamentoNoAceite } from "@/lib/dominio/texto-proposta";
 import { formatarData, formatarMoeda, formatarDataHora, hojeCalendario } from "@/lib/formatadores";
 import { Anexos } from "@/modules/anexos/components/anexos";
 import { listarAnexos } from "@/modules/anexos/queries";
@@ -65,7 +65,7 @@ export default async function PaginaProposta({ params }: { params: Promise<{ id:
       ? conteudoAceite!.formasPagamento!.map((f) => ({
           nome: f.nome,
           principal: f.principal,
-          porOpcao: f.porOpcao.map((t) => ({ opcaoId: t.opcaoId, totalFormatado: formatarMoeda(t.totalCentavos), linhas: linhasDaForma(t.totalCentavos, f.parcelas, f.textoLivre) })),
+          porOpcao: f.porOpcao.map((t) => ({ opcaoId: t.opcaoId, totalFormatado: formatarMoeda(t.totalCentavos), linhas: linhasDaForma(t.totalCentavos, f.parcelas, f.textoLivre), ...(f.parcelamento ? { rotulo: rotuloDoParcelamentoNoAceite(t.totalCentavos, f.parcelamento.vezes) } : {}) })),
         }))
       : [];
 

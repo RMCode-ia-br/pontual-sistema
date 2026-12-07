@@ -454,4 +454,4 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 
 ## Fase 3.6c: melhorias futuras do PDF (07/12/2026)
 - **Página 2 quase vazia:** quando a primeira página enche, a "Validade da proposta" e a assinatura podem ir sozinhas para uma segunda página (visto nas variantes com nota fiscal e com snapshot antigo). O comportamento já era assim antes da 3.6c (regra de paginação das notas importantes) e o Régis pediu para NÃO mexer agora. Melhoria futura: manter a assinatura com o último quadro de pagamento.
-- **Teste de integração de que o envio grava `prazo.titulo` no snapshot** entra no Bloco 4 da 3.6c.
+- **Teste de integração de que o envio grava `prazo.titulo` no snapshot:** feito no Bloco 4 da 3.6c (`propostas-a-prazo.test.ts`).

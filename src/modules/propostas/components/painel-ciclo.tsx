@@ -37,7 +37,7 @@ type Props = {
 };
 
 /** Uma forma de pagamento para a tela de aceite: o total e as parcelas dela em cada opção de produto (textos prontos). */
-export type FormaParaAceite = { nome: string; principal: boolean; porOpcao: { opcaoId: string; totalFormatado: string; linhas: string[] }[] };
+export type FormaParaAceite = { nome: string; principal: boolean; porOpcao: { opcaoId: string; totalFormatado: string; linhas: string[]; /** Só nas linhas do quadro "À prazo" (3.6c): "Cartão em 3x de R$ 1.230,00 (total R$ 3.690,00)". */ rotulo?: string }[] };
 
 const FORMAS = [
   { v: "WHATSAPP", r: "WhatsApp" },
@@ -210,7 +210,7 @@ export function PainelCiclo(p: Props) {
                     <option value="">Escolha a forma…</option>
                     {formas.map((f) => (
                       <option key={f.nome} value={f.nome}>
-                        {f.nome}
+                        {f.porOpcao.find((x) => x.opcaoId === opcaoId)?.rotulo ?? f.nome}
                       </option>
                     ))}
                   </Selecao>

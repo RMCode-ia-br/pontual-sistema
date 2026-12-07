@@ -59,6 +59,16 @@ export function textoDoCartao(totalCentavos: number, vezes: number): string {
 }
 
 /**
+ * Como a tela de aceite (interna) chama uma linha do quadro "À prazo": "Cartão em 3x de R$ 1.230,00 (total R$ 3.690,00)". O valor da
+ * parcela é o que o cliente paga (com a nota, se houver); se a última difere em centavos, ela aparece ("última de R$ …").
+ */
+export function rotuloDoParcelamentoNoAceite(totalCentavos: number, vezes: number): string {
+  const iguais = parcelasDoCartao(totalCentavos, vezes);
+  const ultima = iguais[vezes - 1] !== iguais[0] ? `, última de ${moeda(iguais[vezes - 1])}` : "";
+  return `Cartão em ${vezes}x de ${moeda(iguais[0])}${ultima} (total ${moeda(totalCentavos)})`;
+}
+
+/**
  * Linhas de uma forma de pagamento no estilo das propostas do Marcelo: cartão vira "03x de R$ 5.400,00 – CARTÃO DE CRÉDITO"; o resto
  * segue a mesma redação de `linhasDePagamento`. Com `caixaAlta` (PDF) o texto sai em maiúsculas, menos o trecho do cartão.
  */
