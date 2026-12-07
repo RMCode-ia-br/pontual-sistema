@@ -427,3 +427,33 @@ Nenhum arquivo do repositório foi editado durante a rodada. Conexão com o banc
 **Os 24 de integração e os 14 de E2E "não rodados" NÃO contam como aprovados**; continuam não provados porque dependem do modelo de etapas/configuração antigos. **Não foi provado:** esses 38 testes, e a 8-A4 em si não tem falha própria em nenhum dos 1.230+ testes que rodaram em suas áreas (visitas, agenda, API v1).
 
 **Decisão do Régis necessária:** autorizar a correção dos testes (ler o modelo de etapas e a configuração em vez de assumi-los) e uma nova rodada dos arquivos afetados. Pedido pelo Régis: parar sem corrigir. Registrados: decisão 221, pendência do pedido aberto e aprendizado.
+
+### Rodada final da 8-A4 (07/12/2026): testes desatualizados corrigidos, zero falha e zero não rodado nos afetados
+
+O Régis autorizou corrigir os testes (só `tests/`; nada em `src`, `prisma` nem nos documentos de contrato; configuração real e dado real intocados). **Diff:** 9 arquivos alterados e 1 novo, tudo em `tests/`.
+
+**O que mudou, e como sem tocar a configuração real**
+- **obras-execucao, obras-lista, obras-chamados, obras-relatorios (integração):** novo `tests/integration/modelo-etapas-teste.ts`. Cada arquivo cria o SEU modelo de etapas (nome com prefixo, mesmo formato da seed, 9 etapas, `padrao = false`) e `comModeloDeTeste(tx, id)` redireciona só `modeloEtapas.findFirst` dentro da transação do teste. **Escolhi criar o modelo próprio e não ler o ativo** porque só pode haver UM modelo padrão (índice único parcial): para o teste ser o padrão seria preciso mexer no real; e derivar o esperado do modelo ativo obrigaria a reescrever dezenas de asserções (o de 5 etapas nem tem entrega nem os dois gatilhos de pagamento). Nenhuma linha do modelo real é lida ou escrita. A `limpar` de cada arquivo apaga o modelo próprio por prefixo.
+- **financeiro-pagar (integração):** a recorrência com início no passado deixou de fixar "20/11/2026"; o esperado sai do relógio real (mês anterior ao de hoje) até o horizonte calculado do relógio do teste com `mesesRecorrenciaAFrente` lido da configuração na hora. **Achado em `src/` (NÃO alterado, por ordem):** `criarContasAPagar` chama `gerarOcorrenciasDaRecorrencia` sem passar o "hoje" do contexto (usa o relógio real), enquanto o horizonte usa `ctx.agora`; em produção os dois são o mesmo relógio, então só aparece em teste. Registrado em PENDENCIAS.
+- **E2E `configuracoes` (desktop e celular):** lê o telefone da configuração no `beforeAll` e confere que segue igual depois de salvar; nenhum número de telefone em arquivo, teste, documento ou log.
+- **E2E `propostas` (ciclo) e `modelo-etapas` (renomear):** o esperado sai do modelo ativo lido na hora (`etapasDoModeloAtivo`, só leitura, em `tests/e2e/banco.ts`): quantidade e nome da primeira etapa, e a etapa que libera a parcela de entrega; o teste de renomear troca o nome da ÚLTIMA etapa do modelo atual e o `restaurarModeloDeEtapas` (que já existia) devolve o modelo. (Primeira tentativa falhou por uma barra invertida que faltou na regex; corrigida e reexecutada.)
+
+**Resultados desta rodada (código de `src/` inalterado desde o `ceec7ff`)**
+
+| Etapa | Início–fim | Passaram | Falharam | Ignorados | Não rodados |
+|---|---|---|---|---|---|
+| Unitários (124 arquivos) | 08:31–08:33 | 2.435 | 0 | 0 | 0 |
+| Integração: 6 arquivos `obras-*` + `financeiro-pagar` (7 arquivos, inclui os 24 que não rodaram) | 08:34–08:36 | 109 | 0 | 0 | 0 |
+| E2E: `configuracoes`, `modelo-etapas`, `propostas`, desktop e celular (inclui os 14 que não rodaram) | 08:47–08:54 | 50 | 0 | 4 | 0 |
+
+Typecheck e lint de `tests/` limpos. Contador de propostas (2016), contagens e configuração real iguais ao início; sem sobras "Int" nem "E2E".
+
+**Totais conciliados da 8-A4 (rodada completa em `ceec7ff` + esta rodada dos arquivos afetados)**
+- **Unitários:** 2.435 de 2.435.
+- **Integração:** na rodada completa, 729 passaram, 11 falharam e 24 não rodaram (764). Os 7 arquivos afetados (59 testes dos 5 que falharam mais os demais `obras-*` e `financeiro-pagar`) agora passam inteiros: 109 de 109, o que cobre os 11 falhos e os 24 não rodados. Os outros 52 arquivos passaram na rodada completa. **Total: 764 de 764 passam (729 + 35 recuperados); zero falha, zero não rodado.**
+- **E2E:** na rodada completa, 775 passaram, 6 falharam, 23 ignorados, 14 não rodados (818). Nesta rodada, os 3 specs afetados dão 50 passaram e 4 ignorados, 0 falha e 0 não rodado: os 6 falhos e os 14 não rodados viraram passou. **Total: 795 passaram (775 + 20), 0 falharam, 0 não rodados, 23 ignorados.**
+- **Comparação com a base da 8-A3 (2.302 / 705 / 791):** unitários +133 (testes novos da 8-A4); integração +59 (764 contra 705); E2E +4 (795 contra 791).
+
+**Os 23 ignorados do E2E (a base tinha 19):** os 4 a mais NÃO são testes novos da 8-A4. São `test.skip` do próprio `modelo-etapas.spec.ts`, em 2 testes × 2 perfis (desktop e celular), que se ignoram sozinhos "se o dono personalizou o modelo de etapas" (`modeloDeEtapasEhOPadraoDaSeed`): desde 02/12 o dono tem um modelo de 5 etapas, então esses 4 passaram a ser ignorados por desenho. Os 19 de antes seguem os mesmos. (Esses 2 testes conferem a tela do modelo padrão da seed e continuam sem cobertura enquanto o modelo do dono for outro; ver PENDENCIAS.)
+
+**Não provado:** os 4 ignorados acima; o horário de visita com a duração padrão de 60 min (a configuração real é 90, os testes leem o valor).
