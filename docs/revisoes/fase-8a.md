@@ -386,3 +386,20 @@ COMMIT;
 
 **Falta:** suíte completa, com o aviso do Régis de que Marcelo e Luan estão fora; segredos do GitHub e celular do responsável (lista acima).
 
+### Aceite da 8-A4 com quatro pendências (06/12/2026, depois do fechamento acima)
+
+O Régis aceitou a 8-A4 pedindo quatro coisas antes da suíte completa. Resultado:
+
+**1. Testes de integração que faltavam** (novo `tests/integration/visitas-revisao-8a4.test.ts`, 10 testes; mais um em `api-visitas.test.ts`). **Prova de que falham sem a correção** (reverti localmente a linha, rodei, restaurei a partir de cópia e conferi `git status` limpo em `src`):
+- (a) regra das ações manuais (tirar os dois `if (bloqueio) throw` de `eventos.ts`): FALHAM os dois testes de editar e de mudar situação; (a) trava (tirar os `travarVisita`): FALHA o teste de espera do bloqueio; só a trava da agenda (`travarAgendaDeVisitas` da edição): FALHA o mesmo teste. Excluir só prova a TRAVA, não uma recusa: excluir reserva pendente é permitido de propósito (decisão 219).
+- (b) sem passar `podeAlterarProjeto` em `confirmacao.ts`: FALHAM confirmar e recusar pela tela. **Interpretação, para o Régis conferir:** sem a permissão de editar projeto a visita É confirmada ou recusada (decisão 220), só não se move o funil nem se encerra o pedido, e a mensagem diz isso; não é recusa da ação. Se a intenção era recusar a ação inteira, é uma linha.
+- (c) sem `moverFaseSegura`: FALHA o teste de INDISPONIVEL (503) e de transação desfeita. (d) sem a checagem de fase no REMARCAR: FALHA "PATCH REMARCAR segue o POST". (e) sem o teto: FALHA o teste do 422. (f) sem `reservaNaoVencida`: FALHAM as duas leituras (próxima visita e painel).
+
+**2. Integração só da área** (agenda, api-visitas, visitas, visitas-edicao-exclusao, visitas-expiracao, visitas-tela-e-config, mais o arquivo novo): **7 arquivos, 68 testes verdes**, sem sobra de registro "Int" e com a configuração real intacta. A primeira rodada achou **4 falhas que não eram dos testes novos**: (1) o Luan mudou a duração da visita de 60 para 90 min em 02/12 (Configurações) e três testes de `api-visitas` supunham 60 (decisão 121: teste nunca depende de registro editável pelo dono). Agora o teste LÊ a duração e usa dias próprios (a visita de 90 min sobrepõe janelas vizinhas); (2) um cenário de `visitas-edicao-exclusao` tinha visita CANCELADA ainda "pendente" (estado que o sistema nunca grava; cancelar zera a confirmação). O teste novo de remarcar tinha ocupado o mesmo dia da lista: movido.
+
+**3. Passada final** (subagente de contexto limpo, cópia congelada fora do repositório, sem `.env`, apagada), sobre `436e3d7^..306cdcd` (inclui a troca do `NOT` e o `6b8c66c`): **nenhum crítico, alto ou médio**; trava correta, ordem de bloqueio sem inversão (agenda antes da visita só onde há as duas; nenhum caminho pega a visita e depois a agenda), `reservaNaoVencida` cobre `confirmacao` nula e não colide com outro `AND`/`OR`. Baixos: **corrigido** pendente com `expiraEm` nulo no filtro; **corrigido** nota do simulador em `docs/API.md`; **aceitos:** editar compromisso comum para visita técnica não toma o bloqueio da agenda (a checagem de conflito já roda fora da transação, é anterior), painel comercial com mais de 20 visitas reais amanhã pode falhar o teste por `take: 20`, e `comTravaSegurada` usa espera fixa de 1,5 s (um falso positivo exigiria a ação demorar mais que isso antes do bloqueio; a prova por reversão acima mostra que ele falha sem a correção).
+
+**4. Contrato desde o `7e95647`:** ver o resumo no relatório da resposta; último commit que mudou o contrato: ver abaixo.
+
+**Verificações:** typecheck limpo, lint sem a pasta local `.scratch-pdf` (exit 0) e suíte UNITÁRIA inteira, 2.435 de 2.435, antes do push. **Não rodei** E2E nem a suíte completa. **Lint geral:** não existe `npm run check`; o CI roda `npm run lint`, `typecheck`, `npm test` e `build`. `npm run lint` (= `eslint`) falha LOCALMENTE só por `.scratch-pdf` (25 erros e 4 avisos, pasta ignorada pelo git em `.git/info/exclude`, que o ESLint não respeita; no CI ela não existe); a forma que passa aqui é `npx eslint --ignore-pattern ".scratch-pdf/**"`.
+
