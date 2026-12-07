@@ -336,7 +336,7 @@ COMMIT;
 
 ### Estado atual da 8-A4 (para a retomada; atualizado em 02/12/2026)
 
-**CONSTRUÍDA, SEM REVISÃO SÊNIOR.** O Régis está em 84% do limite semanal: a revisão em três passes, a suíte completa e o relatório final ficam para depois do reinício (**domingo 06/12/2026, 5h**). O `verificar` e a Vercel de cada commit são conferidos pelo Régis.
+**(Histórico de 02/12: construída, sem revisão sênior; a revisão foi feita em 06/12, ver "Fechamento da 8-A4" no fim.)** O Régis está em 84% do limite semanal: a revisão em três passes, a suíte completa e o relatório final ficam para depois do reinício (**domingo 06/12/2026, 5h**). O `verificar` e a Vercel de cada commit são conferidos pelo Régis.
 
 #### O que está feito (commits em `main`, do mais antigo ao mais novo)
 
@@ -367,3 +367,22 @@ COMMIT;
 - **Celular do Marcelo** em Configurações > Integrações (o número do WhatsApp do agente é recusado); o agente só consegue confirmar por WhatsApp depois disso.
 - Ao Marcelo: feriados bloqueiam o agente por padrão; conferir o Carnaval de 2028 a 2030; a folga de 2 h de expediente.
 - O agente precisa se ajustar ao contrato (lista em PENDENCIAS, "Agente"): estados novos, `CONFIRMAR_PRESENCA`, confirmar e recusar com o código, `atualizadasDesde`, lembrete, `LIMITE_DE_FOTOS`.
+
+### Fechamento da 8-A4 (06/12/2026)
+
+**Entregue:** agenda e visitas da API v1 (disponibilidade, reserva pendente com código e prazo, confirmar e recusar por WhatsApp e pela tela, expiração calculada na leitura e job, `atualizadasDesde`, fotos com limite, telas, Integrações, feriados e bloqueios), blocos B1 a B7, decisões 208 a 219; migração M4b aplicada.
+
+**Revisão sênior em três passes** (subagentes de contexto limpo, cópia congelada fora do repositório e sem `.env`, apagada ao fim): passada 1 às cegas, passada 2 com as pistas do Régis, passada 3 só sobre o diff das correções. Achados e correções (decisão 220), em quatro commits `2cc30af`, `897ac25`, `436e3d7`, `6b8c66c`:
+- **Alto:** ações manuais da agenda (editar, mudar situação, excluir) mexiam na visita do agente sem a trava e sem regra (projeto, cliente, tipo, horário e situação de reserva pendente). Corrigido (`motivoDeBloqueioDaAcaoManual`, teste unitário que falha sem ela).
+- **Alto/médio:** confirmar e recusar pela tela moviam o funil sem permissão sobre o projeto e a mensagem "pedido encerrado" lia o projeto depois (errada se já estava perdido); corrida de fase virava 500 na API; remarcar pelo agente valia para projeto adiantado; código da visita aparecia a quem não decide. Corrigidos.
+- **Médio/baixo:** reserva dupla por pedido (409 `VISITA_JA_ABERTA`, no contrato), horário com segundos, teto da lista, relógio do banco, bloqueio de agenda longo derrubando a consulta, `curl` do workflow, "vencida" divergente em duas leituras. Corrigidos.
+- **Passada 3:** nenhum crítico nem alto; um médio (edição de horário sem a trava da agenda de visitas, corrigido em `6b8c66c`) e baixos aceitos em PENDENCIAS ("Aceitos da revisão sênior da 8-A4").
+
+**Verificado nesta rodada:** typecheck e lint limpos e **suíte UNITÁRIA inteira: 2.435 de 2.435** (124 arquivos) antes de cada push.
+
+**NÃO foi provado:** os testes de integração novos (POST: segundos, visita única, visita da equipe, corrida) foram escritos e **não executados**; **não foram rodadas** a suíte de integração nem a E2E nem a suíte completa (só com o aval do Régis); sem teste de integração das ações manuais em visita do agente, da tela sem permissão de projeto e de `moverFaseSegura`. Nada disto foi conferido no `verificar` do GitHub nem na Vercel (sem `gh` nem CLI): a conferência fica com o Régis. Um teste novo que "falha sem a correção" só está provado onde é unitário.
+
+**Consumo:** não leio o limite daqui; o Régis informa pelo `/usage`.
+
+**Falta:** suíte completa, com o aviso do Régis de que Marcelo e Luan estão fora; segredos do GitHub e celular do responsável (lista acima).
+

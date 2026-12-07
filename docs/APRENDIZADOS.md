@@ -219,3 +219,7 @@ O que funcionou, o que deu errado e o que evitar. Atualizar ao fim de cada fase.
 - **Diálogo de confirmação é `alertdialog`:** no E2E use `getByRole("alertdialog")` para o `ConfirmarAcao`; `getByRole("dialog")` não o encontra.
 - **Regra por PAPEL não cabe no módulo:** `DECISOES_SEM_CAMPO` decide pelo perfil pronto (Campo), não pelo nível do módulo; a matriz de ações da 7C precisa conhecer o papel (`esperadoPara(..., papel)`), senão acusa "esperado liberado" para o Campo.
 - **Exclusão lógica e `atualizadasDesde`:** quem consome por "mudou desde" não vê o que some da lista. Toda saída de visita (cancelar, excluir, realizar, remarcar) precisa marcar `statusAtualizadoEm`, e a leitura trata a excluída como cancelada.
+- **`NOT` do Prisma sobre coluna anulável descarta as linhas nulas:** `NOT: { confirmacao: "PENDENTE", ... }` tira também a visita da equipe (`confirmacao` nula). Escreva o OR explícito (`null`, `not`, e a condição); foi o que a passada 3 quase deixou passar (`reservaNaoVencida`).
+- **Ação manual precisa respeitar o dono do dado:** a tela esconde botão, mas o servidor decide. Todo objeto com fluxo próprio (visita do agente: confirmar, recusar, expirar) exige que as ações genéricas de editar, mudar situação e excluir tomem a MESMA trava e passem por uma regra pura de bloqueio.
+- **Revisão em passadas com subagente:** a passada às cegas achou o que as pistas confirmam; a passada 3 só sobre o diff achou o único defeito introduzido pelas correções. Sem rodar integração, escreva o teste mesmo assim e liste-o como NÃO provado.
+
