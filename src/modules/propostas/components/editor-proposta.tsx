@@ -28,14 +28,19 @@ import { FormasDePagamentoExtras, type LinhaAlternativa } from "./formas-de-paga
 import { entradaDeParcela, linhaDeParcela, LinhasDeParcelas, pct, type LinhaParcela } from "./linhas-de-parcelas";
 import { PainelTotais } from "./painel-totais";
 import { QuadroAPrazo } from "./quadro-a-prazo";
-import { alternativasParaSalvar, limiteDeFormasAtingido, problemaDoParcelamento, referenciasDasOpcoes, separarFormas, type LinhaParcelamento } from "../parcelamento-editor";
+import { abreComAlteracaoPendente, alternativasParaSalvar, limiteDeFormasAtingido, problemaDoParcelamento, referenciasDasOpcoes, separarFormas, type LinhaParcelamento } from "../parcelamento-editor";
 
 type Props = { proposta: PropostaSer; opcoes: OpcoesEditor; somenteLeitura?: boolean; temMedidasDaVisita: boolean };
 
 export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMedidasDaVisita }: Props) {
   const router = useRouter();
   const [pendente, iniciar] = useTransition();
-  const [sujo, setSujo] = useState(false);
+  // Formas de cartão antigas (uma parcela de 100%, com a marca de repasse e base que divide certo) entram no quadro "À prazo" ao abrir o
+  // RASCUNHO; a proposta enviada/aprovada (somente leitura) mostra as formas como estão. Nada é gravado até salvar.
+  const [formasIniciais] = useState(() => separarFormas(proposta.alternativas, proposta.opcoes, referenciasDasOpcoes(proposta, proposta.comNotaFiscal, proposta.acrescimoNotaPb), { converter: !somenteLeitura }));
+  // Com conversão pendente o editor já abre "alterado": o Salvar fica habilitado (o aviso pede "confira e salve") e sair avisa.
+  const [sujo, setSujo] = useState(() => abreComAlteracaoPendente(formasIniciais));
+  const [convertidas, setConvertidas] = useState(formasIniciais.convertidas);
   useProtecaoDeSaida(sujo);
 
   // ----- Estado do formulário (cabeçalho + condições comerciais) -----
@@ -74,8 +79,6 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
     observacoesInternas: proposta.observacoesInternas ?? "",
   }));
   const [parcelas, setParcelas] = useState<LinhaParcela[]>(() => proposta.parcelas.map((p) => linhaDeParcela(p)));
-  // Formas de cartão em uma parcela de 100% com base que divide certo entram no quadro "À prazo" (o total não muda; nada é gravado até salvar).
-  const [formasIniciais] = useState(() => separarFormas(proposta.alternativas, proposta.opcoes, referenciasDasOpcoes(proposta, proposta.comNotaFiscal, proposta.acrescimoNotaPb)));
   const [parcelamentos, setParcelamentos] = useState<LinhaParcelamento[]>(formasIniciais.parcelamentos);
   const [alternativas, setAlternativas] = useState<LinhaAlternativa[]>(formasIniciais.extras);
   const [erroSalvar, setErroSalvar] = useState<string | null>(null);
@@ -152,6 +155,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
       });
       if (r.ok) {
         setSujo(false);
+        setConvertidas(0); // o aviso "trazida para cá, confira e salve" some depois de salvar
         toast.success(r.mensagem ?? "Proposta salva.");
         router.refresh();
       } else {
@@ -480,7 +484,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
             </div>
           ) : null}
 
-          <QuadroAPrazo parcelamentos={parcelamentos} aoMudar={mudarParcelamentos} opcoesDaProposta={proposta.opcoes.map((o) => ({ id: o.id, nome: o.nome }))} referencias={referencias} comNotaFiscal={f.comNotaFiscal} acrescimoNotaPb={pbNota} somenteLeitura={L} cheio={limiteDeFormasAtingido(parcelamentos.length, alternativas.length)} convertidas={formasIniciais.convertidas} />
+          <QuadroAPrazo parcelamentos={parcelamentos} aoMudar={mudarParcelamentos} opcoesDaProposta={proposta.opcoes.map((o) => ({ id: o.id, nome: o.nome }))} referencias={referencias} comNotaFiscal={f.comNotaFiscal} acrescimoNotaPb={pbNota} somenteLeitura={L} cheio={limiteDeFormasAtingido(parcelamentos.length, alternativas.length)} convertidas={convertidas} />
 
           <div className="grid gap-3 border-t pt-3">
             <h3 className="text-sm font-semibold">Outras formas de pagamento</h3>

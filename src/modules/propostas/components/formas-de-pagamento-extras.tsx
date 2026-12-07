@@ -116,7 +116,7 @@ export function FormasDePagamentoExtras({ alternativas, aoMudar, opcoesDaPropost
         const ajusteLido = a.ajuste.trim() === "" ? 0 : lerEscalado(a.ajuste, { casas: 2, negativo: true });
         return (
           <fieldset key={a.chave} className="grid min-w-0 gap-3 rounded-lg border p-3" aria-label={`${rotulo}: ${a.nome || "sem nome"}`}>
-            {a.avisoCartaoAntigo ? (
+            {a.avisoCartaoAntigo && !L ? (
               <p role="status" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2 text-xs">
                 Esta forma foi criada antes do quadro «À prazo». Para digitar o valor da parcela, crie a linha em «À prazo» e apague esta.
               </p>

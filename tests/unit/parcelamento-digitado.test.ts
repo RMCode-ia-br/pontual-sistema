@@ -198,3 +198,46 @@ describe("converterParaParcelamento (rascunho antigo)", () => {
     expect(converterParaParcelamento(antiga(3, { totais: [{ opcaoId: "a", baseCentavos: 900_000 }] }), [{ id: "a", referenciaCentavos: 348_000 }]).ok).toBe(false);
   });
 });
+
+// ----- Revisão sênior 3.6c (passes 1 e 2): o quadro "À PRAZO" do PDF só agrupa a linha com o NOME GERADO e uma vez por nº de parcelas -----
+import { vezesDaLinhaSalva } from "@/lib/dominio/alternativas-pagamento";
+
+describe("montarFormasDePagamento: só a linha de nome gerado e única por número de parcelas vira 'À PRAZO'", () => {
+  const monta = (extras: FormaExtraEntrada[]) => montarFormasDePagamento({ nomePrincipal: "À vista", principal, extras, opcoes: [opcao("a", 348_000)], comNotaFiscal: false, acrescimoNotaPb: 500 });
+
+  it("forma montada à mão com OUTRO nome (mesmo formato) fica em quadro próprio, com o nome que a pessoa digitou", () => {
+    const r = monta([linha(3, [{ opcaoId: "a", baseCentavos: 369_000 }]), linha(3, [{ opcaoId: "a", baseCentavos: 360_000 }], { nome: "Promo Black Friday 3x" })]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.formas.map((f) => [f.nome, f.parcelamento?.vezes ?? null])).toEqual([["À vista", null], ["Cartão 3x", 3], ["Promo Black Friday 3x", null]]);
+    expect(r.formas[2].porOpcao[0]).not.toHaveProperty("parcelaCentavos");
+  });
+
+  it("rascunho da 3.6a enviado sem abrir o editor ('10x no cartão', total digitado divisível): mantém o nome e não é reagrupado", () => {
+    const r = monta([linha(10, [{ opcaoId: "a", baseCentavos: 395_000 }], { nome: "10x no cartão" })]);
+    expect(r.ok && r.formas[1]).toMatchObject({ nome: "10x no cartão" });
+    expect(r.ok && r.formas[1]).not.toHaveProperty("parcelamento");
+  });
+
+  it("duas formas com o mesmo número de parcelas: só a primeira (de nome gerado) é a linha do quadro", () => {
+    const r = monta([linha(3, [{ opcaoId: "a", baseCentavos: 369_000 }]), linha(3, [{ opcaoId: "a", baseCentavos: 363_000 }], { nome: "cartao 3x" })]);
+    expect(r.ok && r.formas.filter((f) => f.parcelamento)).toHaveLength(1);
+  });
+});
+
+describe("vezesDaLinhaSalva: a linha já salva do 'À prazo' é reconhecida mesmo se uma opção ainda não tem parcela", () => {
+  const salva = (extra: Partial<FormaExtraEntrada> = {}) => linha(3, [{ opcaoId: "a", baseCentavos: 369_000 }], extra);
+
+  it("reconhece pelo nome gerado + formato, com totais só de parte das opções", () => {
+    expect(vezesDaLinhaSalva(salva())).toBe(3);
+  });
+
+  it("não reconhece nome diferente do gerado, formato diferente, total zero ou não divisível", () => {
+    expect(vezesDaLinhaSalva(salva({ nome: "Promo 3x" }))).toBeNull();
+    expect(vezesDaLinhaSalva(salva({ modoAjuste: "PERCENTUAL" }))).toBeNull();
+    expect(vezesDaLinhaSalva(salva({ repasseCartao: false }))).toBeNull();
+    expect(vezesDaLinhaSalva(salva({ totais: [] }))).toBeNull();
+    expect(vezesDaLinhaSalva(salva({ totais: [{ opcaoId: "a", baseCentavos: 369_001 }] }))).toBeNull();
+    expect(vezesDaLinhaSalva(salva({ totais: [{ opcaoId: "a", baseCentavos: 0 }] }))).toBeNull();
+  });
+});

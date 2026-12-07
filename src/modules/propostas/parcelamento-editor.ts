@@ -3,7 +3,7 @@
  * parcela por opção de produto) e vira, no banco, uma forma de pagamento comum em total digitado (`AlternativaPagamento`).
  */
 
-import { converterParaParcelamento, MAXIMO_FORMAS_PAGAMENTO, nomeDoParcelamento, parcelaDoParcelamento, PARCELAS_CARTAO_MAXIMAS, totalDoParcelamento } from "@/lib/dominio/alternativas-pagamento";
+import { converterParaParcelamento, MAXIMO_FORMAS_PAGAMENTO, nomeDoParcelamento, parcelaDoParcelamento, PARCELAS_CARTAO_MAXIMAS, totalDoParcelamento, vezesDaLinhaSalva } from "@/lib/dominio/alternativas-pagamento";
 import { valorParaCentavos } from "@/lib/dominio/numeros";
 import { calcularTotais } from "@/lib/dominio/preco";
 import { centavosParaCampo } from "@/lib/formatadores/mascaras";
@@ -54,17 +54,34 @@ export type FormasSeparadas = {
   convertidas: number;
 };
 
+/** O editor abre com alteração pendente (Salvar habilitado, proteção de saída) quando alguma forma antiga foi trazida para o quadro. */
+export const abreComAlteracaoPendente = (f: FormasSeparadas): boolean => f.convertidas > 0;
+
 /**
- * Rascunho existente: cada forma de cartão em uma parcela de 100% cuja base de TODAS as opções divide certo pelo número de
- * parcelas vira linha do "À prazo" (o total não muda). O que não converte (base com centavo sobrando, ou o mesmo número de
- * parcelas já usado) continua em "Outras formas", com o aviso. Nada é gravado até a pessoa salvar.
+ * Abertura do editor. 1) A linha JÁ SALVA do "À prazo" (nome gerado + formato) volta ao quadro sempre, mesmo se uma opção ainda não
+ * tem parcela, ficou sem itens ou o preço mudou (a parcela que falta fica em branco e o erro aparece no quadro): não é conversão.
+ * 2) Com `converter` (rascunho): cada forma de cartão em uma parcela de 100%, COM a marca de repasse, cuja base de TODAS as opções
+ * divide certo pelo número de parcelas vira linha do quadro (o total não muda, o nome passa a "Cartão Nx"); o que não converte
+ * (centavo sobrando, número de parcelas já usado, sem a marca) continua em "Outras formas" com aviso. Sem `converter` (proposta
+ * enviada ou aprovada, somente leitura) nada é convertido nem avisado: as formas aparecem como estão. Nada é gravado até salvar.
  */
-export function separarFormas(alternativas: AlternativaSer[], opcoes: { id: string }[], referencias: Record<string, number>): FormasSeparadas {
+export function separarFormas(alternativas: AlternativaSer[], opcoes: { id: string }[], referencias: Record<string, number>, o: { converter?: boolean } = {}): FormasSeparadas {
+  const converter = o.converter ?? true;
   const parcelamentos: LinhaParcelamento[] = [];
   const extras: LinhaAlternativa[] = [];
   const usadas = new Set<number>();
   let convertidas = 0;
   for (const a of alternativas) {
+    const salva = vezesDaLinhaSalva({ nome: a.nome, modoAjuste: a.modoAjuste, repasseCartao: a.repasseCartao, textoLivre: a.textoLivre, parcelas: a.parcelas.map((p) => ({ ...p })), totais: a.totais });
+    if (salva !== null && !usadas.has(salva)) {
+      usadas.add(salva);
+      parcelamentos.push({ chave: novaChave(), vezes: String(salva), parcelas: Object.fromEntries(a.totais.filter((t) => opcoes.some((x) => x.id === t.opcaoId)).map((t) => [t.opcaoId, centavosParaCampo(t.baseCentavos / salva)])) });
+      continue;
+    }
+    if (!converter) {
+      extras.push({ ...alternativaDeSer(a), avisoCartaoAntigo: false });
+      continue;
+    }
     const conv = converterParaParcelamento(
       { modoAjuste: a.modoAjuste, ajustePb: a.ajustePb, textoLivre: a.textoLivre, parcelas: a.parcelas.map((p) => ({ ...p })), totais: a.totais },
       opcoes.map((o) => ({ id: o.id, referenciaCentavos: referencias[o.id] ?? 0 })),
@@ -72,8 +89,7 @@ export function separarFormas(alternativas: AlternativaSer[], opcoes: { id: stri
     // Sem a marca de repasse a forma NÃO converte: o quadro liga a marca sozinho e isso mudaria a margem da obra.
     if (conv.ok && a.repasseCartao && !usadas.has(conv.vezes)) {
       usadas.add(conv.vezes);
-      // Já no formato novo (nome gerado, total digitado): é só a linha de sempre, não é conversão.
-      if (!(a.modoAjuste === "TOTAL_DIGITADO" && a.nome === nomeDoParcelamento(conv.vezes))) convertidas += 1;
+      convertidas += 1; // a linha já salva (nome gerado) foi tratada acima: aqui é sempre conversão de forma antiga
       parcelamentos.push({ chave: novaChave(), vezes: String(conv.vezes), parcelas: Object.fromEntries(conv.totais.map((t) => [t.opcaoId, centavosParaCampo(t.baseCentavos / conv.vezes)])) });
       continue;
     }

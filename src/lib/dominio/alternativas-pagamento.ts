@@ -124,13 +124,30 @@ export function parcelaDoParcelamento(vezes: number): ParcelaForma {
 
 type FormaParaReconhecer = Pick<FormaExtraEntrada, "modoAjuste" | "repasseCartao" | "textoLivre" | "parcelas" | "totais">;
 
-/** Quantas parcelas, se a forma tem o formato da linha do "À prazo"; `null` se não tem. */
-export function vezesDoParcelamento(f: FormaParaReconhecer): number | null {
+/** Número de parcelas se a forma tem o FORMATO da linha (total digitado, repasse, uma parcela de 100% no cartão na confirmação); senão `null`. */
+function vezesDoFormato(f: Omit<FormaParaReconhecer, "totais">): number | null {
   if (f.modoAjuste !== "TOTAL_DIGITADO" || !f.repasseCartao || f.textoLivre || f.parcelas.length !== 1) return null;
   const p = f.parcelas[0];
   if (p.forma !== "CARTAO_CREDITO" || p.percentualPb !== PONTOS_BASE_100 || p.gatilho !== "CONFIRMACAO" || p.diasApos !== null || p.dataFixa !== null) return null;
   const n = p.parcelasCartao;
-  if (n === null || !Number.isInteger(n) || n < 1 || n > PARCELAS_CARTAO_MAXIMAS) return null;
+  return n === null || !Number.isInteger(n) || n < 1 || n > PARCELAS_CARTAO_MAXIMAS ? null : n;
+}
+
+/** Quantas parcelas, se a forma tem o formato da linha do "À prazo" e o total de TODA opção informada divide certo; `null` se não. */
+export function vezesDoParcelamento(f: FormaParaReconhecer): number | null {
+  const n = vezesDoFormato(f);
+  if (n === null || f.totais.length === 0 || f.totais.some((t) => t.baseCentavos <= 0 || t.baseCentavos % n !== 0)) return null;
+  return n;
+}
+
+/**
+ * Linha JÁ SALVA do quadro "À prazo" (reconhecida ao abrir o editor): o formato, o NOME GERADO ("Cartão Nx") e os totais que existem
+ * dividindo certo. Aceita que alguma opção ainda não tenha parcela (opção sem itens, opção criada depois): essa parcela fica em
+ * branco no quadro e o erro aparece lá, em vez de a linha cair em "Outras formas" com um aviso falso.
+ */
+export function vezesDaLinhaSalva(f: FormaParaReconhecer & { nome: string }): number | null {
+  const n = vezesDoFormato(f);
+  if (n === null || f.nome !== nomeDoParcelamento(n)) return null;
   if (f.totais.length === 0 || f.totais.some((t) => t.baseCentavos <= 0 || t.baseCentavos % n !== 0)) return null;
   return n;
 }
@@ -233,9 +250,15 @@ export function montarFormasDePagamento(d: {
     porOpcao: d.opcoes.map((o) => ({ opcaoId: o.id, referenciaCentavos: o.baseCentavos, ajusteCentavos: 0, baseCentavos: o.baseCentavos, acrescimoNotaCentavos: o.acrescimoNotaCentavos, totalCentavos: o.totalCentavos })),
   };
   const formas: FormaPagamentoConteudo[] = [principal];
+  // Só é "linha do À prazo" (quadro único do PDF, sem nome impresso) a forma com o formato E o NOME GERADO, uma vez por número de parcelas.
+  // Forma de outro nome (montada à mão em "Outras formas", ou rascunho da 3.6a enviado sem abrir o editor) segue em quadro próprio,
+  // com o nome que a pessoa deu; o mesmo número de parcelas pela segunda vez também.
+  const linhasDoQuadro = new Set<number>();
   for (const e of d.extras) {
     const porOpcao: TotalDaForma[] = [];
-    const vezes = vezesDoParcelamento(e);
+    const formato = vezesDoParcelamento(e);
+    const vezes = formato !== null && e.nome === nomeDoParcelamento(formato) && !linhasDoQuadro.has(formato) ? formato : null;
+    if (vezes !== null) linhasDoQuadro.add(vezes);
     for (const o of d.opcoes) {
       if (o.baseCentavos <= 0) {
         problemas.push(`Forma "${e.nome}"${varias ? `, opção "${o.nome}"` : ""}: a opção ainda não tem valor.`);

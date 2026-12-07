@@ -11,6 +11,7 @@ import { marcaDoDesenho, marcaDoTamanho } from "@/lib/dominio/desenho-item";
 import { formatarRevisao } from "@/lib/dominio/numeracao-proposta";
 import { formatarMoeda } from "@/lib/formatadores";
 import type { ConteudoProposta } from "@/modules/propostas/conteudo";
+import { formasParaComparar } from "@/modules/propostas/comparacao";
 import { construirConteudo } from "@/modules/propostas/servico-ciclo";
 
 export const metadata: Metadata = { title: "Comparar revisões" };
@@ -28,7 +29,7 @@ function paraComparavel(c: ConteudoProposta): ConteudoComparavel {
     numero: c.numero,
     revisao: c.revisao,
     comNotaFiscal: c.comNotaFiscal,
-    formas: (c.formasPagamento ?? []).map((f) => ({ nome: f.nome, parcelamento: !!f.parcelamento, totais: f.porOpcao.map((t) => ({ opcaoNome: c.opcoes.find((o) => o.id === t.opcaoId)?.nome ?? "", totalCentavos: t.totalCentavos, parcelaCentavos: t.parcelaCentavos ?? null })) })),
+    formas: formasParaComparar(c),
     opcoes: c.opcoes.map((o) => ({
       nome: o.nome,
       totalCentavos: o.totais.totalCentavos,

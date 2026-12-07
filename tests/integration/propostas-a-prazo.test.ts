@@ -14,6 +14,7 @@ import { aprovarProposta, construirConteudo, copiarProposta, enviarProposta } fr
 import { desfazerAprovacao, trocarAprovacao } from "@/modules/propostas/servico-desfazer";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
+import { apagarModelosDeTeste, comModeloDeTeste, criarModeloDeTeste } from "./modelo-etapas-teste";
 
 /**
  * Fase 3.6c, Bloco 4: o quadro "À prazo" (parcelamento no cartão com a parcela digitada) no ciclo da proposta. Cada linha é uma forma
@@ -28,6 +29,8 @@ const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE
 const JUL: Periodo = { de: "2020-07-01", ate: "2020-07-31" };
 const ACEITE = "2020-07-14";
 
+/** Modelo de etapas PRÓPRIO do teste (fora do padrão): a aprovação não lê o modelo editável do dono (regra 121). */
+let modeloDeTeste: string;
 let usuario: { id: string; nome: string };
 let clienteId: string;
 let contador: { proximo: number | null; ano: number | null };
@@ -40,6 +43,7 @@ async function limpar() {
     await c.query(`DELETE FROM "ContaReceber" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "EventoAgenda" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "EtapaProjeto" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
+    await apagarModelosDeTeste(c, PREFIXO);
     await c.query(`DELETE FROM "ItemPropostaMedida" WHERE "itemId" IN (SELECT id FROM "ItemProposta" WHERE "propostaId" IN (${propostas}))`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "ItemProposta" WHERE "propostaId" IN (${propostas})`, [`${PREFIXO}%`]);
     await c.query(`UPDATE "Proposta" SET "alternativaAprovadaId" = NULL WHERE id IN (${propostas})`, [`${PREFIXO}%`]);
@@ -67,6 +71,7 @@ beforeAll(async () => {
   await criarUsuarioDeTeste(LOGIN, "senha-de-teste-123");
   usuario = await prisma.usuario.findUniqueOrThrow({ where: { login: LOGIN }, select: { id: true, nome: true } });
   clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
+  modeloDeTeste = await criarModeloDeTeste(prisma, PREFIXO);
 });
 
 afterAll(async () => {
@@ -135,7 +140,7 @@ async function adicionarLinhas(m: Montada, linhas: typeof LINHAS) {
 const enviar = (propostaId: string) => prisma.$transaction((tx) => enviarProposta(tx, { usuario, propostaId }), { timeout: 30_000 });
 const revisar = (origemId: string) => prisma.$transaction((tx) => copiarProposta(tx, { usuarioId: usuario.id, origemId, modo: "REVISAO" }), { timeout: 30_000 });
 const aprovar = (propostaId: string, opcaoId: string, formaPagamento?: string) =>
-  prisma.$transaction((tx) => aprovarProposta(tx, { usuario, propostaId, opcaoId, formaPagamento, forma: "WHATSAPP", aceitaEm: ACEITE }), { timeout: 30_000 });
+  prisma.$transaction((tx) => aprovarProposta(comModeloDeTeste(tx, modeloDeTeste), { usuario, propostaId, opcaoId, formaPagamento, forma: "WHATSAPP", aceitaEm: ACEITE }), { timeout: 30_000 });
 const desfazer = (propostaId: string) => prisma.$transaction((tx) => desfazerAprovacao(tx, { usuario, propostaId, motivo: "engano do teste" }), { timeout: 30_000 });
 const proposta = (id: string) => prisma.proposta.findUniqueOrThrow({ where: { id } });
 const contas = (propostaId: string) => prisma.contaReceber.findMany({ where: { propostaId, deletadoEm: null }, orderBy: { ordem: "asc" } });
@@ -285,9 +290,12 @@ describe("revisão, desfazer e troca com as linhas do 'À prazo'", () => {
       expect(a.totais.map((t) => t.baseCentavos).sort((x, y) => x - y)).toEqual([LINHAS[i].vezes * LINHAS[i].parcelaA, LINHAS[i].vezes * LINHAS[i].parcelaB]);
     }
     await enviar(rev.id);
-    const formas = (await snapshotDe(rev.id)).formasPagamento!;
+    const snap = await snapshotDe(rev.id);
+    const formas = snap.formasPagamento!;
     expect(formas.slice(1).map((f) => f.parcelamento)).toEqual([{ vezes: 3 }, { vezes: 6 }, { vezes: 10 }]);
-    expect(formas[2].porOpcao.find((o) => o.opcaoId !== undefined)?.parcelaCentavos).toBeGreaterThan(0);
+    // "Cartão 6x" da revisão congela a parcela digitada de CADA opção (Linha Suprema: R$ 630,00; Linha Gold: R$ 780,00).
+    expect(formas[2].nome).toBe("Cartão 6x");
+    expect(formas[2].porOpcao.map((o) => [snap.opcoes.find((x) => x.id === o.opcaoId)?.nome, o.parcelaCentavos])).toEqual(expect.arrayContaining([["Linha Suprema", 63_000], ["Linha Gold", 78_000]]));
   });
 
   it("desfazer limpa o aceite; reaprovar com OUTRA linha dá o resultado de uma aprovação limpa e a venda desfeita não conta", async () => {
@@ -315,7 +323,7 @@ describe("revisão, desfazer e troca com as linhas do 'À prazo'", () => {
   });
 
   const trocar = (deId: string, paraId: string, opcaoId: string, formaPagamento?: string) =>
-    prisma.$transaction((tx) => trocarAprovacao(tx, { usuario, deId, paraId, opcaoId, formaPagamento, forma: "WHATSAPP", aceitaEm: ACEITE, motivo: "o cliente fechou a revisão" }), { timeout: 30_000 });
+    prisma.$transaction((tx) => trocarAprovacao(comModeloDeTeste(tx, modeloDeTeste), { usuario, deId, paraId, opcaoId, formaPagamento, forma: "WHATSAPP", aceitaEm: ACEITE, motivo: "o cliente fechou a revisão" }), { timeout: 30_000 });
 
   it("trocar de revisão: o nome gerado é estável (mesmo número de parcelas, mesmo nome), então a forma casa sozinha e a linha passa a ser a da revisão", async () => {
     const m = await montar("troca casa");

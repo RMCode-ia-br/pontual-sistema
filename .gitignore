@@ -16,6 +16,7 @@ docs/referencias/
 # ===== Testes =====
 /coverage
 /test-results/
+/.e2e-estado/
 /playwright-report/
 /blob-report/
 /playwright/.cache/

@@ -153,3 +153,59 @@ describe("sugestão, ordem e limite", () => {
     expect(limiteDeFormasAtingido(2, 1)).toBe(false);
   });
 });
+
+// ----- Revisão sênior 3.6c (passes 1 e 2) -----
+import { abreComAlteracaoPendente } from "@/modules/propostas/parcelamento-editor";
+
+describe("separarFormas: a linha JÁ SALVA do 'À prazo' volta ao quadro mesmo quando uma opção não valida", () => {
+  const salva = (n: number, totais: { opcaoId: string; baseCentavos: number }[]) => antiga(n, { nome: `Cartão ${n}x`, totais });
+
+  it("opção B ainda sem itens (referência 0) e sem parcela: a linha segue no quadro, sem aviso de conversão", () => {
+    const r = separarFormas([salva(3, [{ opcaoId: "a", baseCentavos: 369_000 }])], duas, { a: 348_000, b: 0 });
+    expect(r.parcelamentos).toMatchObject([{ vezes: "3", parcelas: { a: "1.230,00" } }]);
+    expect(r.parcelamentos[0].parcelas.b).toBeUndefined();
+    expect(r.extras).toHaveLength(0);
+    expect(r.convertidas).toBe(0);
+  });
+
+  it("opção criada depois das linhas (sem total): a linha segue no quadro com a parcela dessa opção vazia", () => {
+    const r = separarFormas([salva(6, [{ opcaoId: "a", baseCentavos: 378_000 }])], duas, refs);
+    expect(r.parcelamentos.map((p) => p.vezes)).toEqual(["6"]);
+    expect(r.extras).toHaveLength(0);
+  });
+
+  it("o preço dos itens caiu e o total passou de ±50%: a linha segue no quadro (o erro aparece no quadro, não um aviso falso)", () => {
+    const r = separarFormas([salva(3, [{ opcaoId: "a", baseCentavos: 369_000 }])], opcoes, { a: 100_000 });
+    expect(r.parcelamentos).toHaveLength(1);
+    expect(r.extras).toHaveLength(0);
+    expect(r.convertidas).toBe(0);
+  });
+
+  it("o seletor do quadro não libera de novo o número de parcelas de uma linha salva (sem 'duas formas com o nome Cartão 3x')", () => {
+    const r = separarFormas([salva(3, [{ opcaoId: "a", baseCentavos: 369_000 }])], duas, { a: 348_000, b: 0 });
+    const usadas = r.parcelamentos.map((p) => Number(p.vezes));
+    expect(usadas).toContain(3);
+  });
+});
+
+describe("separarFormas em proposta somente leitura (enviada/aprovada): não converte nem avisa", () => {
+  it("com converter: false as formas ficam como estão e sem aviso", () => {
+    const r = separarFormas([antiga(10, { nome: "10x no cartão", totais: [{ opcaoId: "a", baseCentavos: 395_000 }] })], opcoes, refs, { converter: false });
+    expect(r.parcelamentos).toHaveLength(0);
+    expect(r.convertidas).toBe(0);
+    expect(r.extras.map((e) => [e.nome, !!e.avisoCartaoAntigo])).toEqual([["10x no cartão", false]]);
+  });
+
+  it("a linha já salva (nome gerado) volta ao quadro também em somente leitura", () => {
+    const r = separarFormas([antiga(3, { nome: "Cartão 3x" })], opcoes, refs, { converter: false });
+    expect(r.parcelamentos.map((p) => p.vezes)).toEqual(["3"]);
+  });
+});
+
+describe("abreComAlteracaoPendente: o editor abre 'alterado' quando houve conversão (para o Salvar ficar habilitado)", () => {
+  it("só quando alguma forma antiga foi trazida para o quadro", () => {
+    expect(abreComAlteracaoPendente(separarFormas([antiga(10, { nome: "10x no cartão", totais: [{ opcaoId: "a", baseCentavos: 395_000 }] })], opcoes, refs))).toBe(true);
+    expect(abreComAlteracaoPendente(separarFormas([antiga(3, { nome: "Cartão 3x" })], opcoes, refs))).toBe(false);
+    expect(abreComAlteracaoPendente(separarFormas([], opcoes, refs))).toBe(false);
+  });
+});

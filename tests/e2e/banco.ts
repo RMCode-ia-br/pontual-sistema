@@ -16,6 +16,7 @@ import { Client } from "pg";
 
 import { gerarHashSenha } from "../../src/lib/auth/senha";
 
+import { contadorADevolver, deveGuardarContador } from "./contador";
 import { LOGINS_E2E, USUARIO_E2E } from "./dados";
 
 config({ path: ".env.local", quiet: true });
@@ -464,23 +465,35 @@ export async function removerUsuarioE2E(): Promise<void> {
   await comConexao(limpar);
 }
 
-// ----- Contador de propostas: guardado no início da rodada e devolvido no fim, SEM condição (decisão 222) -----
-// A regra do "próximo número livre" pula os números ocupados, então devolver o valor antigo é seguro mesmo que alguém tenha criado
-// uma proposta real durante a rodada. O valor fica num arquivo (a rodada tem vários processos) que é APAGADO ao devolver; se sobrar
-// de uma rodada interrompida, o início da rodada seguinte o sobrescreve.
-const ARQUIVO_DO_CONTADOR = join(process.cwd(), "test-results", "contador-propostas.json");
+// ----- Contador de propostas: guardado no início da rodada e devolvido no fim (decisão 226) -----
+// A regra do "próximo número livre" pula os números ocupados, então devolver o valor antigo nunca repete número. O valor fica num
+// arquivo FORA de `test-results` (o Playwright APAGA essa pasta antes do globalSetup; `.e2e-estado/` fica no .gitignore) e é APAGADO ao
+// devolver. Se sobrar de uma rodada interrompida ele NÃO é sobrescrito: guarda o valor ORIGINAL (o atual já foi avançado pelos testes).
+// Devolve o valor guardado, mas nunca abaixo do que uma proposta real emitida durante a rodada já ocupou (`contadorADevolver`).
+const PASTA_DO_ESTADO = join(process.cwd(), ".e2e-estado");
+const ARQUIVO_DO_CONTADOR = join(PASTA_DO_ESTADO, "contador-propostas.json");
 
 export async function guardarContadorDePropostas(): Promise<void> {
+  if (!deveGuardarContador(existsSync(ARQUIVO_DO_CONTADOR))) return;
   const linha = await comConexao(async (c) => (await c.query<{ proximo: number | null; ano: number | null }>(`SELECT "proximoNumeroProposta" AS proximo, "anoNumeracaoProposta" AS ano FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0]);
-  mkdirSync(join(process.cwd(), "test-results"), { recursive: true });
+  mkdirSync(PASTA_DO_ESTADO, { recursive: true });
   writeFileSync(ARQUIVO_DO_CONTADOR, JSON.stringify({ proximo: linha?.proximo ?? null, ano: linha?.ano ?? null }), "utf8");
 }
 
-/** Devolve o contador ao valor guardado (sem condição) e apaga o arquivo. Sem arquivo, não mexe em nada. */
+/** Devolve o contador (sem baixar de um número já emitido) e apaga o arquivo. Sem arquivo, não mexe em nada. */
 export async function devolverContadorDePropostas(): Promise<void> {
   if (!existsSync(ARQUIVO_DO_CONTADOR)) return;
   const guardado = JSON.parse(readFileSync(ARQUIVO_DO_CONTADOR, "utf8")) as { proximo: number | null; ano: number | null };
-  await comConexao((c) => c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [guardado.proximo, guardado.ano]));
+  await comConexao(async (c) => {
+    const cfg = (await c.query<{ reinicia: boolean }>(`SELECT "reiniciaNumeracaoPorAno" AS reinicia FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0];
+    // Com reinício por ano só conta o ano da numeração (a mesma regra de `reservarNumeroDeProposta`).
+    const consulta = cfg?.reinicia && guardado.ano !== null
+      ? await c.query<{ m: number | null }>(`SELECT max("numeroSequencial") AS m FROM "Proposta" WHERE "ano" = $1`, [guardado.ano])
+      : await c.query<{ m: number | null }>(`SELECT max("numeroSequencial") AS m FROM "Proposta"`);
+    const maior = consulta.rows[0]?.m ?? null;
+    const valor = contadorADevolver(guardado.proximo, maior);
+    if (valor !== null) await c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [valor, guardado.ano]);
+  });
   rmSync(ARQUIVO_DO_CONTADOR, { force: true });
 }
 

@@ -41,7 +41,7 @@ export function QuadroAPrazo({ parcelamentos, aoMudar, opcoesDaProposta, referen
         <h3 className="text-sm font-semibold">À prazo (cartão de crédito)</h3>
         <p className="text-muted-foreground text-xs">Digite o valor de cada parcela. O total (parcelas × valor) aparece na hora e vai na proposta, uma linha para cada parcelamento.</p>
       </div>
-      {convertidas > 0 ? (
+      {convertidas > 0 && !L ? (
         <p role="status" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2 text-xs">
           {convertidas === 1 ? "Uma forma de cartão que já estava neste rascunho foi trazida para cá" : `${convertidas} formas de cartão que já estavam neste rascunho foram trazidas para cá`} com o mesmo total. Confira os valores e salve.
         </p>
