@@ -24,7 +24,8 @@
     "identidade:extrair": "tsx scripts/identidade/extrair-site.ts",
     "icones": "tsx scripts/gerar-icones.ts",
     "test:integracao": "vitest run --config vitest.integracao.config.mts",
-    "api:simulada": "tsx scripts/api-simulada.ts"
+    "api:simulada": "tsx scripts/api-simulada.ts",
+    "banco:latencia": "node scripts/medir-latencia-banco.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

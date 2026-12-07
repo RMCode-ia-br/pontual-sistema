@@ -72,7 +72,7 @@ test("cria a proposta a partir do projeto, com número, cliente e textos padrão
   await page.getByRole("link", { name: "Nova proposta" }).click();
   await expect(page.getByLabel("Projeto da proposta")).toHaveValue(idProjeto);
   await page.getByRole("button", { name: "Criar proposta" }).click();
-  await expect(page).toHaveURL(/\/propostas\/[a-z0-9]+$/);
+  await expect(page).toHaveURL(/\/propostas\/[a-z0-9]+$/, { timeout: 20_000 }); // a criação depende do banco (reserva do número): folga só no tempo de espera
   idProposta = page.url().split("/").pop() ?? "";
 
   await expect(page.getByRole("heading", { name: /^Proposta \d{4}-\d{2}$/ })).toBeVisible();

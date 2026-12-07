@@ -29,3 +29,14 @@ export function arquivoVencido(guardadoEm: string | undefined, agora: Date = new
  * se sobrescrevem. O vencido (mais de 24 h) é substituído, para não desfazer uma mudança que o dono fez no contador depois.
  */
 export const deveGuardarContador = (arquivoJaExiste: boolean, vencido: boolean): boolean => !arquivoJaExiste || vencido;
+
+/**
+ * Devolução do contador na ordem segura: RESTAURAR, CONFERIR e só então APAGAR o arquivo. Se a restauração falhar, ou se ela "der
+ * certo" mas o valor lido de volta não conferir (por exemplo, o UPDATE não afetou nenhuma linha), o arquivo é MANTIDO e o erro sobe:
+ * o valor original continua guardado para uma nova tentativa. As operações são injetadas para esta regra ser provada sem banco.
+ */
+export async function restaurarConferirEApagar(d: { restaurar: () => Promise<void>; conferir: () => Promise<boolean>; apagarArquivo: () => void }): Promise<void> {
+  await d.restaurar();
+  if (!(await d.conferir())) throw new Error("O contador de propostas não conferiu depois de restaurado: o arquivo do contador foi mantido para uma nova tentativa.");
+  d.apagarArquivo();
+}

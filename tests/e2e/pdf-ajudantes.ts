@@ -8,6 +8,7 @@ export function normalizarTexto(texto: string): string {
   return texto
     .replace(/[\s ]+/g, " ") // qualquer espaço (inclusive o sem quebra do "R$ 1.230,00") vira um só
     .replace(/(\d) x(?= |$)/g, "$1x") // "03 x de" → "03x de" (só o 'x' minúsculo depois de número; "2000 X 1200" não muda)
+    .replace(/(\d) X(?= [A-ZÀ-Ú])/g, "$1X") // "10 X NO CARTÃO" → "10X NO CARTÃO" (maiúsculo seguido de LETRA; entre medidas o 'X' é seguido de número e não muda)
     .replace(/ ([;,.:)])/g, "$1") // sem espaço antes de ; , . : )
     .replace(/\( /g, "(") // sem espaço depois de (
     .trim();

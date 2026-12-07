@@ -51,6 +51,17 @@ describe("normalizarTexto: o texto do pdfjs e o esperado do teste chegam ao mesm
     expect(antigo).not.toContain(normalizarTexto("PRAZO DE ENTREGA (APÓS CONFIRMAÇÃO DO PEDIDO):"));
   });
 
+  it("'10 X NO CARTÃO' (título do quadro em maiúsculas) vira '10X NO CARTÃO'; 'X' entre medidas, seguido de número, NÃO muda", () => {
+    expect(normalizarTexto("10 X NO CARTÃO 10x de R$ 1.408,00")).toBe("10X NO CARTÃO 10x de R$ 1.408,00");
+    expect(normalizarTexto("06 X CARTÃO DE CRÉDITO")).toBe("06X CARTÃO DE CRÉDITO");
+    // medidas: o 'X' separa largura e altura e vem seguido de NÚMERO (ou o 'X' é seguido de ' =' etc.)
+    expect(normalizarTexto("MED. 2000 X 1200 = 01")).toBe("MED. 2000 X 1200 = 01");
+    expect(normalizarTexto("MED. 2000 X 1200 = 01 1500 X 800 = 02 LOCAL")).toBe("MED. 2000 X 1200 = 01 1500 X 800 = 02 LOCAL");
+    expect(normalizarTexto("JANELA 1000 X 1000 X 3 FOLHAS")).toBe("JANELA 1000 X 1000 X 3 FOLHAS");
+    // o texto do PDF e o esperado chegam ao mesmo formato
+    expect(normalizarTexto("10 X NO CARTÃO")).toBe(normalizarTexto("10X NO CARTÃO"));
+  });
+
   it("só mexe em espaços: valores, medidas ('2000 X 1200') e o texto já normalizado não mudam", () => {
     expect(normalizarTexto("R$ 1.234,56   total")).toBe("R$ 1.234,56 total");
     expect(normalizarTexto("MED. 2000 X 1200 = 01")).toBe("MED. 2000 X 1200 = 01");

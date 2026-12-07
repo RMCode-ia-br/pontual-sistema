@@ -35,3 +35,48 @@ describe("deveGuardarContador e arquivoVencido", () => {
     expect(arquivoVencido("lixo", agora)).toBe(true);
   });
 });
+
+import { restaurarConferirEApagar } from "../e2e/contador";
+
+describe("restaurarConferirEApagar: o arquivo do contador só é apagado DEPOIS de a restauração ter dado certo e conferido", () => {
+  const ferramentas = (o: { restaurar?: () => Promise<void>; conferir?: () => Promise<boolean> } = {}) => {
+    const chamadas: string[] = [];
+    return {
+      chamadas,
+      d: {
+        restaurar: async () => { chamadas.push("restaurar"); await o.restaurar?.(); },
+        conferir: async () => { chamadas.push("conferir"); return (await o.conferir?.()) ?? true; },
+        apagarArquivo: () => { chamadas.push("apagar"); },
+      },
+    };
+  };
+
+  it("ordem exata: restaurar, conferir e só então apagar", async () => {
+    const { chamadas, d } = ferramentas();
+    await restaurarConferirEApagar(d);
+    expect(chamadas).toEqual(["restaurar", "conferir", "apagar"]);
+  });
+
+  it("se a restauração FALHA, o arquivo NÃO é apagado (e nem se confere) e o erro sobe", async () => {
+    const { chamadas, d } = ferramentas({ restaurar: async () => { throw new Error("sem conexão"); } });
+    await expect(restaurarConferirEApagar(d)).rejects.toThrow("sem conexão");
+    expect(chamadas).toEqual(["restaurar"]);
+  });
+
+  it("se a restauração 'deu certo' mas o valor NÃO confere (ex.: o UPDATE não afetou linha nenhuma), o arquivo é MANTIDO e o erro sobe", async () => {
+    const { chamadas, d } = ferramentas({ conferir: async () => false });
+    await expect(restaurarConferirEApagar(d)).rejects.toThrow(/não conferiu/);
+    expect(chamadas).toEqual(["restaurar", "conferir"]);
+    expect(chamadas).not.toContain("apagar");
+  });
+
+  it("se a conferência falha com erro, o arquivo também é mantido", async () => {
+    const chamadas: string[] = [];
+    await expect(restaurarConferirEApagar({
+      restaurar: async () => { chamadas.push("restaurar"); },
+      conferir: async () => { throw new Error("rede caiu"); },
+      apagarArquivo: () => { chamadas.push("apagar"); },
+    })).rejects.toThrow("rede caiu");
+    expect(chamadas).toEqual(["restaurar"]);
+  });
+});

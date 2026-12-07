@@ -16,7 +16,7 @@ import { Client } from "pg";
 
 import { gerarHashSenha } from "../../src/lib/auth/senha";
 
-import { arquivoVencido, contadorADevolver, deveGuardarContador } from "./contador";
+import { arquivoVencido, contadorADevolver, deveGuardarContador, restaurarConferirEApagar } from "./contador";
 import { LOGINS_E2E, USUARIO_E2E } from "./dados";
 
 config({ path: ".env.local", quiet: true });
@@ -492,27 +492,38 @@ export async function guardarContadorDePropostas(): Promise<void> {
   writeFileSync(ARQUIVO_DO_CONTADOR, JSON.stringify({ proximo: linha?.proximo ?? null, ano: linha?.ano ?? null, guardadoEm: new Date().toISOString() } satisfies ContadorGuardado), "utf8");
 }
 
-/** Devolve o contador (sem baixar de um número já emitido) e apaga o arquivo. Sem arquivo, não mexe em nada. */
+/**
+ * Devolve o contador (sem baixar de um número já emitido) e só DEPOIS de restaurar e CONFERIR apaga o arquivo; se algo falhar, o arquivo
+ * fica (`restaurarConferirEApagar`). Sem arquivo, não mexe em nada. Arquivo vencido (mais de 24 h) ou ilegível: só apaga, porque o dono
+ * pode ter mudado o contador depois (não há valor confiável para devolver).
+ */
 export async function devolverContadorDePropostas(): Promise<void> {
   if (!existsSync(ARQUIVO_DO_CONTADOR)) return;
   const guardado = lerContadorGuardado();
-  // Arquivo vencido (esquecido de uma rodada de mais de 24 h) ou ilegível: o dono pode ter mudado o contador depois; só apaga o arquivo.
   if (guardado === null || arquivoVencido(guardado.guardadoEm)) {
     rmSync(ARQUIVO_DO_CONTADOR, { force: true });
     return;
   }
-  await comConexao(async (c) => {
-    const cfg = (await c.query<{ reinicia: boolean }>(`SELECT "reiniciaNumeracaoPorAno" AS reinicia FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0];
-    // Com reinício por ano só conta o ano da numeração (a mesma regra de `reservarNumeroDeProposta`).
-    const consulta = cfg?.reinicia && guardado.ano !== null
-      ? await c.query<{ m: number | null }>(`SELECT max("numeroSequencial") AS m FROM "Proposta" WHERE "ano" = $1`, [guardado.ano])
-      : await c.query<{ m: number | null }>(`SELECT max("numeroSequencial") AS m FROM "Proposta"`);
-    const maior = consulta.rows[0]?.m ?? null;
-    const valor = contadorADevolver(guardado.proximo, maior);
-    // Valor original nulo também é devolvido (nulo): o arquivo existe porque a rodada o guardou.
-    await c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [valor, guardado.ano]);
+  let esperado: number | null | undefined;
+  await restaurarConferirEApagar({
+    restaurar: () =>
+      comConexao(async (c) => {
+        const cfg = (await c.query<{ reinicia: boolean }>(`SELECT "reiniciaNumeracaoPorAno" AS reinicia FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0];
+        // Com reinício por ano só conta o ano da numeração (a mesma regra de `reservarNumeroDeProposta`).
+        const consulta = cfg?.reinicia && guardado.ano !== null
+          ? await c.query<{ m: number | null }>(`SELECT max("numeroSequencial") AS m FROM "Proposta" WHERE "ano" = $1`, [guardado.ano])
+          : await c.query<{ m: number | null }>(`SELECT max("numeroSequencial") AS m FROM "Proposta"`);
+        esperado = contadorADevolver(guardado.proximo, consulta.rows[0]?.m ?? null);
+        // Valor original nulo também é devolvido (nulo): o arquivo existe porque a rodada o guardou.
+        await c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [esperado, guardado.ano]);
+      }),
+    conferir: () =>
+      comConexao(async (c) => {
+        const lido = (await c.query<{ proximo: number | null; ano: number | null }>(`SELECT "proximoNumeroProposta" AS proximo, "anoNumeracaoProposta" AS ano FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0];
+        return lido !== undefined && esperado !== undefined && lido.proximo === esperado && lido.ano === guardado.ano;
+      }),
+    apagarArquivo: () => rmSync(ARQUIVO_DO_CONTADOR, { force: true }),
   });
-  rmSync(ARQUIVO_DO_CONTADOR, { force: true });
 }
 
 export async function definirUsuarioAtivo(ativo: boolean, login: string = USUARIO_E2E.login): Promise<void> {
@@ -1008,8 +1019,9 @@ export type PropostaDeTeste = { projetoId: string; propostaId: string; numero: s
  * (R$ 12.000,00 + R$ 800,00 = R$ 12.800,00) e cronograma 50% na confirmação / 50% na entrega e instalação. O número é
  * "E2E-xxxxxx" (não consome a fila real). Tudo tem prefixo "E2E " e é apagado por `limpar()`.
  */
-export async function criarPropostaRascunhoDeTeste(nome: string): Promise<PropostaDeTeste> {
-  return comConexao(async (c) => {
+/** `cliente` opcional: com ele, usa a conexão (e a transação) já abertas em vez de abrir uma nova. */
+export async function criarPropostaRascunhoDeTeste(nome: string, cliente?: Client): Promise<PropostaDeTeste> {
+  const corpo = async (c: Client): Promise<PropostaDeTeste> => {
     const clienteId = randomUUID();
     const projetoId = randomUUID();
     const propostaId = randomUUID();
@@ -1039,7 +1051,8 @@ export async function criarPropostaRascunhoDeTeste(nome: string): Promise<Propos
       );
     }
     return { projetoId, propostaId, numero, titulo };
-  });
+  };
+  return cliente ? corpo(cliente) : comConexao(corpo);
 }
 
 /** Status de cada revisão de um número, da original para a mais nova. */
@@ -1145,4 +1158,69 @@ export async function contarAnexosDeDesenhoDoE2E(): Promise<number> {
 /** Tira o desenho da tipologia de teste direto no banco (simula a imagem sumir por fora da tela aberta). */
 export async function tirarDesenhoDaTipologiaPorFora(nome: string): Promise<void> {
   await comConexao((c) => c.query(`UPDATE "Tipologia" SET "desenhoAnexoId" = NULL, "desenhoConfig" = NULL WHERE nome = $1`, [nome]));
+}
+
+/**
+ * Grava DIRETO no banco uma forma de cartão no formato da 3.6a (uma parcela de 100% no cartão na confirmação, marca de repasse ligada),
+ * como um rascunho antigo a teria: nada passa pelo editor. `PERCENTUAL` usa o ajuste em pontos-base; `TOTAL_DIGITADO` grava o total
+ * (antes da nota) da primeira opção da proposta.
+ */
+export async function gravarFormaDeCartaoAntiga(propostaId: string, f: { nome: string; ordem: number; modo: "PERCENTUAL" | "TOTAL_DIGITADO"; ajustePb?: number; vezes: number; totalCentavos?: number }, cliente?: Client): Promise<void> {
+  const corpo = async (c: Client): Promise<void> => {
+    const alternativaId = randomUUID();
+    await c.query(
+      `INSERT INTO "AlternativaPagamento" (id, "propostaId", ordem, nome, "modoAjuste", "ajustePb", "repasseCartao", "atualizadoEm") VALUES ($1, $2, $3, $4, $5::"ModoAjustePagamento", $6, true, now())`,
+      [alternativaId, propostaId, f.ordem, f.nome, f.modo, f.ajustePb ?? 0],
+    );
+    await c.query(
+      `INSERT INTO "PropostaParcela" (id, "propostaId", "alternativaId", ordem, descricao, "percentualPb", gatilho, forma, "parcelasCartao", "atualizadoEm") VALUES ($1, $2, $3, 1, 'No cartão', 10000, 'CONFIRMACAO'::"GatilhoPagamento", 'CARTAO_CREDITO'::"FormaPagamento", $4, now())`,
+      [randomUUID(), propostaId, alternativaId, f.vezes],
+    );
+    if (f.modo === "TOTAL_DIGITADO") {
+      const opcao = (await c.query<{ id: string }>(`SELECT id FROM "OpcaoProposta" WHERE "propostaId" = $1 AND "deletadoEm" IS NULL ORDER BY ordem LIMIT 1`, [propostaId])).rows[0];
+      await c.query(`INSERT INTO "AlternativaPagamentoTotal" (id, "alternativaId", "opcaoId", "baseCentavos", "atualizadoEm") VALUES ($1, $2, $3, $4, now())`, [randomUUID(), alternativaId, opcao.id, f.totalCentavos ?? 0]);
+    }
+  };
+  await (cliente ? corpo(cliente) : comConexao(corpo));
+}
+
+/**
+ * Monta o cenário do spec `formas-pagamento-conversao` NUMA conexão e NUMA transação só (todas as propostas "E2E " e formas de cartão
+ * antigas, ou nada): poucas idas ao banco (a conexão nova é a parte lenta) e, se algo falhar no meio, nada fica pela metade. O que
+ * mais sobrar é apagado pela limpeza geral (`limpar`, no início de cada rodada e no teardown).
+ */
+export async function criarCenarioDeConversaoDeTeste(marca: number): Promise<{ comAntigas: PropostaDeTeste; enviada: PropostaDeTeste; soNomeProprio: PropostaDeTeste }> {
+  return comConexao(async (c) => {
+    await c.query("BEGIN");
+    try {
+      // Rascunho com as duas formas: "10x no cartão" em % (+10% = R$ 14.080,00, 10 × R$ 1.408,00) e "Promo Black Friday 3x" com total digitado.
+      const comAntigas = await criarPropostaRascunhoDeTeste(`Conversao antigas ${marca}`, c);
+      await gravarFormaDeCartaoAntiga(comAntigas.propostaId, { nome: "10x no cartão", ordem: 1, modo: "PERCENTUAL", ajustePb: 1000, vezes: 10 }, c);
+      await gravarFormaDeCartaoAntiga(comAntigas.propostaId, { nome: "Promo Black Friday 3x", ordem: 2, modo: "TOTAL_DIGITADO", vezes: 3, totalCentavos: 1_344_000 }, c);
+      // Rascunho que vai ser ENVIADO sem abrir o editor para converter.
+      const enviada = await criarPropostaRascunhoDeTeste(`Conversao enviada ${marca}`, c);
+      await gravarFormaDeCartaoAntiga(enviada.propostaId, { nome: "10x no cartão", ordem: 1, modo: "PERCENTUAL", ajustePb: 1000, vezes: 10 }, c);
+      // Rascunho só com a forma de nome próprio.
+      const soNomeProprio = await criarPropostaRascunhoDeTeste(`Conversao nome proprio ${marca}`, c);
+      await gravarFormaDeCartaoAntiga(soNomeProprio.propostaId, { nome: "Promo Black Friday 3x", ordem: 1, modo: "TOTAL_DIGITADO", vezes: 3, totalCentavos: 1_344_000 }, c);
+      await c.query("COMMIT");
+      return { comAntigas, enviada, soNomeProprio };
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    }
+  });
+}
+
+/** As formas de pagamento extras vivas da proposta, em ordem: nome, modo de ajuste e o total digitado (antes da nota) da 1ª opção, se houver. */
+export async function formasDaProposta(propostaId: string): Promise<{ nome: string; modo: string; baseCentavos: number | null }[]> {
+  return comConexao(async (c) => {
+    const r = await c.query<{ nome: string; modo: string; base: number | null }>(
+      `SELECT a.nome, a."modoAjuste"::text AS modo,
+              (SELECT t."baseCentavos" FROM "AlternativaPagamentoTotal" t WHERE t."alternativaId" = a.id AND t."deletadoEm" IS NULL ORDER BY t."criadoEm" LIMIT 1) AS base
+         FROM "AlternativaPagamento" a WHERE a."propostaId" = $1 AND a."deletadoEm" IS NULL ORDER BY a.ordem`,
+      [propostaId],
+    );
+    return r.rows.map((x) => ({ nome: x.nome, modo: x.modo, baseCentavos: x.base }));
+  });
 }
