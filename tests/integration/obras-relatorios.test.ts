@@ -11,6 +11,7 @@ import { resumoDeObras, type ResumoDeObras } from "@/modules/obras/resumo";
 import { carregarRelatorioDeObras, lerPeriodoDoRelatorioDeObras, type RelatorioDeObras } from "@/modules/relatorios/obras";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
+import { apagarModelosDeTeste, comModeloDeTeste, criarModeloDeTeste } from "./modelo-etapas-teste";
 
 /**
  * Painel e relatório de obras. O banco de desenvolvimento tem dados de verdade: os números do painel são conferidos
@@ -26,6 +27,8 @@ const MOTIVO = `${PREFIXO} Motivo`;
 
 let usuario: { id: string; nome: string };
 let clienteId: string;
+/** Modelo de etapas do teste (9 etapas, não é o padrão): as etapas NÃO dependem do modelo que o dono configurou. */
+let modeloId: string;
 let antes: ResumoDeObras;
 let relatorio: RelatorioDeObras;
 let obraAtrasadaAberta: string;
@@ -48,6 +51,7 @@ async function limpar() {
     await c.query(`DELETE FROM "Cliente" WHERE nome LIKE $1`, p);
     await c.query(`DELETE FROM "MotivoBloqueio" WHERE nome LIKE $1`, p);
     await c.query(`DELETE FROM "Usuario" WHERE login = $1`, [LOGIN]);
+    await apagarModelosDeTeste(c, PREFIXO);
     // Os chamados de teste consomem números da fila: o contador volta ao maior que sobrou.
     await c.query(`UPDATE "ContadorSequencia" SET "valor" = coalesce((SELECT max("numero") FROM "Chamado"), 0) WHERE "chave" = 'chamado'`);
   });
@@ -56,7 +60,7 @@ async function limpar() {
 async function criarObra(nome: string, aceitaEm: string) {
   const projeto = await prisma.projeto.create({ data: { codigo: `P-0000-${randomUUID().slice(0, 8)}`, titulo: `${PREFIXO} ${nome}`, clienteId, status: "APROVADO" } });
   await prisma.$transaction((tx) =>
-    gerarEtapasDaObra(tx, {
+    gerarEtapasDaObra(comModeloDeTeste(tx, modeloId), {
       projetoId: projeto.id,
       propostaId: "inexistente",
       opcaoId: "inexistente",
@@ -83,6 +87,7 @@ beforeAll(async () => {
   await criarUsuarioDeTeste(LOGIN, "senha-de-teste-123");
   usuario = await prisma.usuario.findUniqueOrThrow({ where: { login: LOGIN }, select: { id: true, nome: true } });
   clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
+  modeloId = await criarModeloDeTeste(prisma, PREFIXO);
   antes = await resumoDeObras(AGORA);
 
   // Duas concluídas: uma no prazo (prazo de 12 dias úteis vai a 17/06; entrega em 12/06) e uma atrasada (prazo ~20/05; entrega 18/06).

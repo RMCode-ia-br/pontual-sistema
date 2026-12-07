@@ -26,10 +26,12 @@ test.describe("empresa, logo e auditoria", () => {
 
   let original: SnapshotConfiguracao = null;
   let margemOriginal: unknown = null;
+  let telefoneOriginal: unknown = null;
 
   test.beforeAll(async () => {
     original = await tirarSnapshotConfiguracao();
     margemOriginal = await lerCampoConfiguracao("margemMinimaAlertaPercentual");
+    telefoneOriginal = await lerCampoConfiguracao("telefone");
     await prepararUsuarioE2E({ senhaDefinitiva: true });
   });
 
@@ -96,10 +98,11 @@ test.describe("empresa, logo e auditoria", () => {
     await expect(page.getByLabel("Margem mínima de alerta")).toHaveValue("6,5");
     await expect(page.getByLabel("Vence em breve: próximos")).toHaveValue("10");
 
-    // No banco: percentual como decimal, parâmetro do financeiro como inteiro e telefone normalizado em E.164.
+    // No banco: percentual como decimal, parâmetro do financeiro como inteiro e o telefone segue normalizado.
     expect(String(await lerCampoConfiguracao("margemMinimaAlertaPercentual"))).toBe("6.50");
     expect(await lerCampoConfiguracao("diasAlertaVencimento")).toBe(10);
-    expect(await lerCampoConfiguracao("telefone")).toBe("+5522999583288");
+    // O telefone não é editado neste teste: o formulário o devolve como estava no banco (o do dono; o teste lê, não supõe).
+    expect(await lerCampoConfiguracao("telefone")).toBe(telefoneOriginal);
 
     const logs = await buscarAuditoriaFeitaPeloE2E("ConfiguracaoEmpresa", "ATUALIZAR");
     expect(logs.length).toBeGreaterThanOrEqual(1);

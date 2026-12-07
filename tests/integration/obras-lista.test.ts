@@ -8,6 +8,7 @@ import { editarEtapa, mudarStatusDaEtapa } from "@/modules/obras/servico-execuca
 import { lerFiltrosDeObras, listarEtapasSemAgendamento, listarObras, type FiltrosDeObras } from "@/modules/obras/queries-lista";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
+import { apagarModelosDeTeste, comModeloDeTeste, criarModeloDeTeste } from "./modelo-etapas-teste";
 
 /** Lista de obras, concluídas com pontualidade e instalações sem agendamento. Cada teste isola as suas obras pelo prefixo na busca. */
 const PREFIXO = "Int Lis";
@@ -17,6 +18,8 @@ const AGORA = new Date("2026-06-20T15:00:00Z"); // sábado; "hoje" em São Paulo
 
 let usuario: { id: string; nome: string };
 let clienteId: string;
+/** Modelo de etapas do teste (9 etapas, não é o padrão): as etapas NÃO dependem do modelo que o dono configurou. */
+let modeloId: string;
 
 async function limpar() {
   await comConexao(async (c) => {
@@ -35,6 +38,7 @@ async function limpar() {
     await c.query(`DELETE FROM "Cliente" WHERE nome LIKE $1`, p);
     await c.query(`DELETE FROM "Equipe" WHERE nome LIKE $1`, p);
     await c.query(`DELETE FROM "Usuario" WHERE login = $1`, [LOGIN]);
+    await apagarModelosDeTeste(c, PREFIXO);
   });
 }
 
@@ -43,6 +47,7 @@ beforeAll(async () => {
   await criarUsuarioDeTeste(LOGIN, "senha-de-teste-123");
   usuario = await prisma.usuario.findUniqueOrThrow({ where: { login: LOGIN }, select: { id: true, nome: true } });
   clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
+  modeloId = await criarModeloDeTeste(prisma, PREFIXO);
 });
 
 afterAll(async () => {
@@ -59,7 +64,7 @@ async function criarObra(nome: string, o: { semPrazo?: boolean; responsavel?: bo
     data: { codigo: `P-0000-${randomUUID().slice(0, 8)}`, titulo: `${PREFIXO} ${nome}`, clienteId, status: "APROVADO", responsavelId: o.responsavel ? usuario.id : null },
   });
   await prisma.$transaction((tx) =>
-    gerarEtapasDaObra(tx, {
+    gerarEtapasDaObra(comModeloDeTeste(tx, modeloId), {
       projetoId: projeto.id,
       propostaId: "inexistente",
       opcaoId: "inexistente",

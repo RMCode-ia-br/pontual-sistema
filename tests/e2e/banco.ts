@@ -242,6 +242,17 @@ export async function modeloDeEtapasEhOPadraoDaSeed(): Promise<boolean> {
   });
 }
 
+/** As etapas ATIVAS do modelo padrão que o dono configurou hoje, na ordem (só leitura): o teste deriva o esperado delas em vez de supor 9 etapas. */
+export async function etapasDoModeloAtivo(): Promise<{ nome: string; liberaGatilho: string | null }[]> {
+  return comConexao(async (c) => {
+    const r = await c.query<{ nome: string; liberaGatilho: string | null }>(
+      `SELECT i.nome, i."liberaGatilho" FROM "ModeloEtapaItem" i JOIN "ModeloEtapas" m ON m.id = i."modeloId"
+        WHERE m.padrao AND m."deletadoEm" IS NULL AND i."deletadoEm" IS NULL AND i.ativo ORDER BY i.ordem`,
+    );
+    return r.rows;
+  });
+}
+
 /**
  * Cria uma obra de teste (projeto aprovado com parcelas 50/25/25) e, por padrão, as 9 etapas de `ETAPAS_DE_TESTE`,
  * todas pendentes e SEM datas nem prazo (o teste os define pela interface). Tudo com prefixo "E2E ", que a limpeza

@@ -74,23 +74,34 @@ test("modelo de etapas: regras do modelo bloqueiam o salvamento e explicam o mot
 
 test("modelo de etapas: renomear e salvar persiste, e o modelo volta ao que era", async ({ page }) => {
   const snapshot = await tirarSnapshotDoModeloDeEtapas();
+  let nomeAntes = "";
+  let totalAntes = 0;
   try {
     await page.goto("/configuracoes/modelo-etapas");
-    await page.getByLabel("Nome da etapa 9").fill("Entrega final ao cliente");
+    // Renomeia a ÚLTIMA etapa do modelo atual (o dono pode ter mudado a quantidade): lê quantas há e o nome de hoje.
+    await expect(page.getByLabel("Nome da etapa 1")).toBeVisible(); // espera a página (count() não espera)
+    const total = await page.getByLabel(/^Nome da etapa \d+$/).count();
+    expect(total).toBeGreaterThan(0);
+    const campo = page.getByLabel(`Nome da etapa ${total}`);
+    const nomeOriginal = await campo.inputValue();
+    await campo.fill("Etapa final E2E");
     await page.getByRole("button", { name: "Salvar modelo" }).click();
     await expect(toast(page, "Modelo de etapas salvo")).toBeVisible();
     await aguardarAvisosSumirem(page);
 
     await page.reload();
-    await expect(page.getByLabel("Nome da etapa 9")).toHaveValue("Entrega final ao cliente");
-    await expect(page.getByLabel("Nome da etapa 10")).toHaveCount(0);
-    await expect(page.getByLabel("Parcela liberada pela etapa 7")).toHaveValue("ENTREGA_E_INSTALACAO"); // o resto ficou igual
+    await expect(page.getByLabel(`Nome da etapa ${total}`)).toHaveValue("Etapa final E2E");
+    await expect(page.getByLabel(`Nome da etapa ${total + 1}`)).toHaveCount(0); // a quantidade não mudou
+    await expect(page.getByLabel(/^Nome da etapa \d+$/)).toHaveCount(total);
+    if (total > 1) await expect(page.getByLabel("Nome da etapa 1")).not.toHaveValue("Etapa final E2E"); // o resto ficou igual
+    nomeAntes = nomeOriginal;
+    totalAntes = total;
   } finally {
     await restaurarModeloDeEtapas(snapshot);
   }
 
   await page.reload();
-  await expect(page.getByLabel("Nome da etapa 9")).toHaveValue("Entrega");
+  await expect(page.getByLabel(`Nome da etapa ${totalAntes}`)).toHaveValue(nomeAntes);
 });
 
 test("modelo de etapas: acessível pelo menu de Configurações", async ({ page }) => {

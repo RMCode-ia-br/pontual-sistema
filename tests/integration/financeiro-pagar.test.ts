@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
+import { competenciaDe, horizonteDaRecorrencia, somarMeses } from "@/lib/dominio/parcelamento";
+import { dataLocalDoInstante } from "@/lib/formatadores";
 import { listarContasFinanceiras } from "@/modules/financeiro/queries";
 import { lerListaAPagar, listarContasAPagar, listarRecorrencias, obterContaAPagar } from "@/modules/financeiro/queries-pagar";
 import { contaAPagarSchema, pagamentoSchema, recorrenciaSchema } from "@/modules/financeiro/schemas";
@@ -248,8 +250,15 @@ describe("correções da revisão sênior", () => {
   it("recorrência com início no passado não gera dezenas de contas atrasadas (só do mês anterior em diante)", async () => {
     const r = await nova({ descricao: `${PREFIXO} Início antigo`, modo: "RECORRENTE", valor: "10,00", vencimento: "2016-01-10" });
     const lista = await prisma.contaPagar.findMany({ where: { recorrenciaId: r.recorrenciaId! }, orderBy: { vencimento: "asc" } });
-    // Hoje é 20/11/2026: nascem de outubro/2026 até o horizonte (fevereiro/2027), e não 130 contas desde 2016.
-    expect(lista.map((c) => dia(c.vencimento))).toEqual(["2026-10-10", "2026-11-10", "2026-12-10", "2027-01-10", "2027-02-10"]);
+    // Nascem do mês anterior ao de HOJE (relógio real, o mesmo que a criação usa) até o horizonte (o relógio do teste mais os
+    // meses a frente da configuração, lidos na hora): sem data fixa e sem supor o valor que o dono configurou. Nunca 130 contas desde 2016.
+    const meses = (await prisma.configuracaoEmpresa.findUniqueOrThrow({ where: { id: "singleton" }, select: { mesesRecorrenciaAFrente: true } })).mesesRecorrenciaAFrente;
+    const horizonte = horizonteDaRecorrencia(HOJE, meses);
+    const hojeReal = dataLocalDoInstante(new Date());
+    const esperado: string[] = [];
+    for (let m = somarMeses(competenciaDe(hojeReal), -1); m <= competenciaDe(horizonte); m = somarMeses(m, 1)) esperado.push(`${m.slice(0, 7)}-10`);
+    expect(esperado.length).toBeGreaterThanOrEqual(2);
+    expect(lista.map((c) => dia(c.vencimento))).toEqual(esperado);
   });
 
   it("antecipar o fim da recorrência cancela as ocorrências já geradas depois dele (em aberto e sem pagamento)", async () => {

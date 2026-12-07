@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { aguardarAvisosSumirem, capturar, entrarEEsperarPainel, semRolagemHorizontal, toast } from "./ajudantes";
-import { contasDaProposta, criarCondicaoDePagamentoDeTeste, criarTipologiaDeTeste, lerCampoConfiguracao, obterModeloTexto, prepararUsuarioE2E, tarefasDoProjeto } from "./banco";
+import { contasDaProposta, criarCondicaoDePagamentoDeTeste, criarTipologiaDeTeste, etapasDoModeloAtivo, lerCampoConfiguracao, obterModeloTexto, prepararUsuarioE2E, tarefasDoProjeto } from "./banco";
 import { ipFalso, USUARIO_E2E } from "./dados";
 
 test.describe.configure({ mode: "serial" });
@@ -226,10 +226,15 @@ test("ciclo: enviar congela, nova revisão compara, aprovar gera parcelas e leva
   await page.getByRole("link", { name: "Acompanhar obra" }).click();
   await expect(page).toHaveURL(/\/obras\/[\w-]+$/);
   await page.getByRole("navigation", { name: "Seções da obra" }).getByRole("link", { name: "Etapas e prazo" }).click();
-  await expect(page.getByRole("listitem", { name: /^Etapa \d: / })).toHaveCount(9);
-  await expect(page.getByRole("listitem", { name: "Etapa 1: Medição exata" })).toContainText("Pendente");
+  // O modelo de etapas é do dono (editável): o esperado sai do modelo ativo lido na hora, não de um número fixo.
+  const etapasDoModelo = await etapasDoModeloAtivo();
+  expect(etapasDoModelo.length).toBeGreaterThan(0);
+  await expect(page.getByRole("listitem", { name: /^Etapa \d+: / })).toHaveCount(etapasDoModelo.length);
+  await expect(page.getByRole("listitem", { name: `Etapa 1: ${etapasDoModelo[0]!.nome}` })).toContainText("Pendente");
   await page.getByRole("navigation", { name: "Seções da obra" }).getByRole("link", { name: "Parcelas" }).click();
-  await expect(page.getByText(/Aguarda a etapa “Fabricação”/)).toBeVisible();
+  // A parcela de gatilho aguarda a etapa que o modelo ligou a ela (se o dono tirou o gatilho do modelo, não há o que conferir).
+  const etapaDaEntrega = etapasDoModelo.find((e) => e.liberaGatilho === "ENTREGA_MATERIAL");
+  if (etapaDaEntrega) await expect(page.getByText(`Aguarda a etapa “${etapaDaEntrega.nome}”`).first()).toBeVisible();
   await semRolagemHorizontal(page);
 });
 

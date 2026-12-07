@@ -21,10 +21,11 @@ import {
 } from "@/modules/obras/servico-execucao";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
+import { apagarModelosDeTeste, comModeloDeTeste, criarModeloDeTeste } from "./modelo-etapas-teste";
 
 /**
  * Execução da obra (R7/R8): estados das etapas, relógio do prazo, gatilhos de pagamento, pausas e follow-ups.
- * Usa o modelo de etapas padrão do banco (criado pela seed) e um "agora" fixo para as datas serem repetíveis.
+ * Usa um modelo de etapas PRÓPRIO (formato da seed, com prefixo; ver modelo-etapas-teste.ts) e um "agora" fixo para as datas serem repetíveis.
  */
 const PREFIXO = "Int Exe";
 const LOGIN = "int-execucao";
@@ -35,6 +36,8 @@ const AGORA = new Date("2026-06-20T15:00:00Z");
 
 let usuario: { id: string; nome: string };
 let clienteId: string;
+/** Modelo de etapas do teste (9 etapas, não é o padrão): as etapas NÃO dependem do modelo que o dono configurou. */
+let modeloId: string;
 
 async function limpar() {
   await comConexao(async (c) => {
@@ -64,6 +67,7 @@ async function limpar() {
     await c.query(`DELETE FROM "EnderecoCliente" WHERE "clienteId" IN (SELECT id FROM "Cliente" WHERE nome LIKE $1)`, p);
     await c.query(`DELETE FROM "Cliente" WHERE nome LIKE $1`, p);
     await c.query(`DELETE FROM "Usuario" WHERE login = $1`, [LOGIN]);
+    await apagarModelosDeTeste(c, PREFIXO);
   });
 }
 
@@ -72,6 +76,7 @@ beforeAll(async () => {
   await criarUsuarioDeTeste(LOGIN, "senha-de-teste-123");
   usuario = await prisma.usuario.findUniqueOrThrow({ where: { login: LOGIN }, select: { id: true, nome: true } });
   clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
+  modeloId = await criarModeloDeTeste(prisma, PREFIXO);
   // Os motivos de bloqueio são do próprio teste (nome com prefixo): `motivo("Clima")` lê "Int Exe Clima".
   for (const [nome, justificado] of [["Aguardando cliente", true], ["Alvenaria não pronta", true], ["Aguardando fornecedor", false], ["Clima", true]] as const) {
     await prisma.motivoBloqueio.create({ data: { nome: `${PREFIXO} ${nome}`, justificado } });
@@ -109,7 +114,7 @@ async function criarObra(nome: string, o: Opcoes = {}) {
   });
   if (o.status !== "NOVO_LEAD") {
     await prisma.$transaction((tx) =>
-      gerarEtapasDaObra(tx, {
+      gerarEtapasDaObra(comModeloDeTeste(tx, modeloId), {
         projetoId: projeto.id,
         propostaId: "inexistente",
         opcaoId: "inexistente",
@@ -528,7 +533,7 @@ describe("editar etapa, condomínio e obras aprovadas antes da Fase 4", () => {
   it("gera as etapas de uma obra aprovada antes de existir o modelo, com o prazo da proposta aprovada", async () => {
     const projeto = await prisma.projeto.create({ data: { codigo: `P-0000-${randomUUID().slice(0, 8)}`, titulo: `${PREFIXO} Antiga`, clienteId, status: "APROVADO" } });
     const obra: Obra = { projetoId: projeto.id, enderecoId: null };
-    await expect(prisma.$transaction((tx) => gerarEtapasDeProjetoAprovado(tx, { projetoId: projeto.id, usuario }))).rejects.toThrow(/Nenhuma proposta aprovada/);
+    await expect(prisma.$transaction((tx) => gerarEtapasDeProjetoAprovado(comModeloDeTeste(tx, modeloId), { projetoId: projeto.id, usuario }))).rejects.toThrow(/Nenhuma proposta aprovada/);
 
     const proposta = await prisma.proposta.create({
       data: {
@@ -547,10 +552,10 @@ describe("editar etapa, condomínio e obras aprovadas antes da Fase 4", () => {
     });
     await prisma.proposta.update({ where: { id: proposta.id }, data: { opcaoAprovadaId: proposta.opcoes[0].id } });
 
-    const n = await prisma.$transaction((tx) => gerarEtapasDeProjetoAprovado(tx, { projetoId: projeto.id, usuario }));
+    const n = await prisma.$transaction((tx) => gerarEtapasDeProjetoAprovado(comModeloDeTeste(tx, modeloId), { projetoId: projeto.id, usuario }));
     expect(n).toBeGreaterThan(0);
     expect(await projetoDe(obra)).toMatchObject({ prazoModo: "TOTAL", prazoDias: 35, tipoDiasPrazo: "UTEIS" });
     expect(dia((await etapa(obra, "MEDICAO_EXATA")).fimPrevisto)).toBe("2026-05-29"); // parte do aceite
-    await expect(prisma.$transaction((tx) => gerarEtapasDeProjetoAprovado(tx, { projetoId: projeto.id, usuario }))).rejects.toThrow(/já tem etapas/);
+    await expect(prisma.$transaction((tx) => gerarEtapasDeProjetoAprovado(comModeloDeTeste(tx, modeloId), { projetoId: projeto.id, usuario }))).rejects.toThrow(/já tem etapas/);
   });
 });

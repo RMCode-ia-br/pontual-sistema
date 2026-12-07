@@ -8,6 +8,7 @@ import { abrirChamado, ajustarChamado, gerarCobrancaDoChamado, mudarStatusDoCham
 import { mudarStatusDaEtapa } from "@/modules/obras/servico-execucao";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
+import { apagarModelosDeTeste, comModeloDeTeste, criarModeloDeTeste } from "./modelo-etapas-teste";
 
 /** Assistência e garantia (R12): classificação automática, ajuste do gestor, andamento e cobrança da visita. */
 const PREFIXO = "Int Cha";
@@ -21,6 +22,8 @@ const FORA = new Date("2027-01-15T15:00:00Z"); // quase 10 meses depois
 
 let usuario: { id: string; nome: string };
 let clienteId: string;
+/** Modelo de etapas do teste (9 etapas, não é o padrão): as etapas NÃO dependem do modelo que o dono configurou. */
+let modeloId: string;
 let outroClienteId: string;
 let obra: string; // com a instalação dos vidros concluída
 let obraSemInstalacao: string; // etapas geradas, instalação não concluída
@@ -41,6 +44,7 @@ async function limpar() {
     await c.query(`DELETE FROM "Projeto" WHERE titulo LIKE $1`, p);
     await c.query(`DELETE FROM "Cliente" WHERE nome LIKE $1`, p);
     await c.query(`DELETE FROM "Usuario" WHERE login = $1`, [LOGIN]);
+    await apagarModelosDeTeste(c, PREFIXO);
     // Devolve o contador ao maior número que sobrou: os testes não deixam buracos na numeração.
     await c.query(`UPDATE "ContadorSequencia" SET "valor" = coalesce((SELECT max("numero") FROM "Chamado"), 0) WHERE "chave" = 'chamado'`);
   });
@@ -51,7 +55,7 @@ async function criarObra(nome: string, status: "CONCLUIDO" | "NOVO_LEAD" = "CONC
   if (status !== "NOVO_LEAD") {
     await prisma.projeto.update({ where: { id: projeto.id }, data: { status: "APROVADO" } });
     await prisma.$transaction((tx) =>
-      gerarEtapasDaObra(tx, { projetoId: projeto.id, propostaId: "inexistente", opcaoId: "inexistente", usuario, aceitaEm: "2026-02-02", prazo: { modo: "NENHUM", tipoDias: "UTEIS" } }),
+      gerarEtapasDaObra(comModeloDeTeste(tx, modeloId), { projetoId: projeto.id, propostaId: "inexistente", opcaoId: "inexistente", usuario, aceitaEm: "2026-02-02", prazo: { modo: "NENHUM", tipoDias: "UTEIS" } }),
     );
   }
   return projeto.id;
@@ -62,6 +66,7 @@ beforeAll(async () => {
   await criarUsuarioDeTeste(LOGIN, "senha-de-teste-123");
   usuario = await prisma.usuario.findUniqueOrThrow({ where: { login: LOGIN }, select: { id: true, nome: true } });
   clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
+  modeloId = await criarModeloDeTeste(prisma, PREFIXO);
   outroClienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Outro cliente`, tipoPessoa: "PF" } })).id;
   obra = await criarObra("Obra com instalação");
   obraSemInstalacao = await criarObra("Obra sem instalação");
