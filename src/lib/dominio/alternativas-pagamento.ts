@@ -98,6 +98,67 @@ export function parcelasDoCartao(totalCentavos: number, n: number): number[] {
   return lista;
 }
 
+// ----- Parcelamento no cartão com a parcela digitada (Fase 3.6c) -----
+
+/** Nome gerado da linha do quadro "À prazo": mesmo número de parcelas, mesmo nome (a troca de aprovação casa pelo nome). */
+export function nomeDoParcelamento(vezes: number): string {
+  return `Cartão ${vezes}x`;
+}
+
+/**
+ * Parcela digitada → base da forma (antes da nota): vezes × parcela, parcelas todas iguais. Quem chama passa o resultado como
+ * total digitado a `calcularAlternativa`, que continua aplicando o limite de ±50% sobre a referência e a nota fiscal.
+ */
+export function totalDoParcelamento(vezes: number, parcelaCentavos: number): { ok: true; baseCentavos: number } | { ok: false; erro: string } {
+  if (!Number.isInteger(vezes) || vezes < 1 || vezes > PARCELAS_CARTAO_MAXIMAS) return { ok: false, erro: "Escolha de 1 a 12 parcelas." };
+  if (!Number.isInteger(parcelaCentavos) || parcelaCentavos <= 0) return { ok: false, erro: "Digite o valor da parcela." };
+  const base = BigInt(vezes) * BigInt(parcelaCentavos);
+  if (base > BigInt(MAXIMO_CENTAVOS)) return { ok: false, erro: "O valor passa do limite que o sistema aceita." };
+  return { ok: true, baseCentavos: Number(base) };
+}
+
+/** A única parcela de uma linha do "À prazo": 100% no cartão em N vezes, na confirmação do pedido. */
+export function parcelaDoParcelamento(vezes: number): ParcelaForma {
+  return { descricao: "Cartão de crédito", percentualPb: PONTOS_BASE_100, gatilho: "CONFIRMACAO", forma: "CARTAO_CREDITO", diasApos: null, dataFixa: null, parcelasCartao: vezes };
+}
+
+type FormaParaReconhecer = Pick<FormaExtraEntrada, "modoAjuste" | "repasseCartao" | "textoLivre" | "parcelas" | "totais">;
+
+/** Quantas parcelas, se a forma tem o formato da linha do "À prazo"; `null` se não tem. */
+export function vezesDoParcelamento(f: FormaParaReconhecer): number | null {
+  if (f.modoAjuste !== "TOTAL_DIGITADO" || !f.repasseCartao || f.textoLivre || f.parcelas.length !== 1) return null;
+  const p = f.parcelas[0];
+  if (p.forma !== "CARTAO_CREDITO" || p.percentualPb !== PONTOS_BASE_100 || p.gatilho !== "CONFIRMACAO" || p.diasApos !== null || p.dataFixa !== null) return null;
+  const n = p.parcelasCartao;
+  if (n === null || !Number.isInteger(n) || n < 1 || n > PARCELAS_CARTAO_MAXIMAS) return null;
+  if (f.totais.length === 0 || f.totais.some((t) => t.baseCentavos <= 0 || t.baseCentavos % n !== 0)) return null;
+  return n;
+}
+
+export const ehParcelamentoDigitado = (f: FormaParaReconhecer): boolean => vezesDoParcelamento(f) !== null;
+
+/**
+ * Rascunho antigo: uma forma de uma única parcela de 100% no cartão pode virar linha do "À prazo" quando a base de CADA opção
+ * (total digitado, ou referência com o ajuste em %) divide certo pelo número de parcelas. O total não muda. Senão, fica como está.
+ */
+export function converterParaParcelamento(
+  f: Pick<FormaExtraEntrada, "modoAjuste" | "ajustePb" | "textoLivre" | "parcelas" | "totais">,
+  opcoes: { id: string; referenciaCentavos: number }[],
+): { ok: true; vezes: number; totais: { opcaoId: string; baseCentavos: number }[] } | { ok: false } {
+  if (f.textoLivre || f.parcelas.length !== 1) return { ok: false };
+  const p = f.parcelas[0];
+  const n = p.parcelasCartao;
+  if (p.forma !== "CARTAO_CREDITO" || p.percentualPb !== PONTOS_BASE_100 || p.gatilho !== "CONFIRMACAO" || p.diasApos !== null || p.dataFixa !== null) return { ok: false };
+  if (n === null || !Number.isInteger(n) || n < 1 || n > PARCELAS_CARTAO_MAXIMAS || opcoes.length === 0) return { ok: false };
+  const totais: { opcaoId: string; baseCentavos: number }[] = [];
+  for (const o of opcoes) {
+    const r = calcularAlternativa({ referenciaCentavos: o.referenciaCentavos, modo: f.modoAjuste, ajustePb: f.ajustePb, totalDigitadoCentavos: f.totais.find((t) => t.opcaoId === o.id)?.baseCentavos, comNotaFiscal: false, acrescimoNotaPb: 0 });
+    if (!r.ok || r.baseAjustadaCentavos % n !== 0) return { ok: false };
+    totais.push({ opcaoId: o.id, baseCentavos: r.baseAjustadaCentavos });
+  }
+  return { ok: true, vezes: n, totais };
+}
+
 // ----- Conteúdo congelado (snapshot) e PDF -----
 
 /** Uma parcela do cronograma como fica no snapshot (mesma forma de `ParcelaConteudo`). */
@@ -114,6 +175,8 @@ export type TotalDaForma = {
   baseCentavos: number;
   acrescimoNotaCentavos: number;
   totalCentavos: number;
+  /** Só na linha do "À prazo" (3.6c): a parcela digitada (base ÷ vezes, antes da nota). Ausente em snapshot antigo. */
+  parcelaCentavos?: number;
 };
 
 /**
@@ -128,6 +191,8 @@ export type FormaPagamentoConteudo = {
   parcelas: ParcelaForma[];
   repasseCartao: boolean;
   porOpcao: TotalDaForma[];
+  /** Só na linha do "À prazo" (3.6c). Ausente em snapshot antigo: a forma de cartão dele segue em quadro próprio. */
+  parcelamento?: { vezes: number };
 };
 
 export type FormaExtraEntrada = {
@@ -170,6 +235,7 @@ export function montarFormasDePagamento(d: {
   const formas: FormaPagamentoConteudo[] = [principal];
   for (const e of d.extras) {
     const porOpcao: TotalDaForma[] = [];
+    const vezes = vezesDoParcelamento(e);
     for (const o of d.opcoes) {
       if (o.baseCentavos <= 0) {
         problemas.push(`Forma "${e.nome}"${varias ? `, opção "${o.nome}"` : ""}: a opção ainda não tem valor.`);
@@ -180,9 +246,9 @@ export function montarFormasDePagamento(d: {
         problemas.push(`Forma "${e.nome}"${varias ? `, opção "${o.nome}"` : ""}: ${r.erro}`);
         continue;
       }
-      porOpcao.push({ opcaoId: o.id, referenciaCentavos: r.referenciaCentavos, ajusteCentavos: r.ajusteCentavos, baseCentavos: r.baseAjustadaCentavos, acrescimoNotaCentavos: r.acrescimoNotaCentavos, totalCentavos: r.totalCentavos });
+      porOpcao.push({ opcaoId: o.id, referenciaCentavos: r.referenciaCentavos, ajusteCentavos: r.ajusteCentavos, baseCentavos: r.baseAjustadaCentavos, acrescimoNotaCentavos: r.acrescimoNotaCentavos, totalCentavos: r.totalCentavos, ...(vezes ? { parcelaCentavos: r.baseAjustadaCentavos / vezes } : {}) });
     }
-    formas.push({ nome: e.nome, principal: false, textoLivre: e.textoLivre, parcelas: e.parcelas, repasseCartao: e.repasseCartao, porOpcao });
+    formas.push({ nome: e.nome, principal: false, textoLivre: e.textoLivre, parcelas: e.parcelas, repasseCartao: e.repasseCartao, porOpcao, ...(vezes ? { parcelamento: { vezes } } : {}) });
   }
   return problemas.length > 0 ? { ok: false, problemas } : { ok: true, formas };
 }
