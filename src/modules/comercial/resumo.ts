@@ -1,5 +1,6 @@
 import "server-only";
 
+import { reservaNaoVencida } from "@/modules/agenda/visita-agente";
 import { prisma } from "@/lib/db";
 import { limitesDoDia } from "@/lib/dominio/agenda";
 import { somarDias } from "@/lib/dominio/calendario";
@@ -59,7 +60,7 @@ export async function resumoComercial(periodo?: Periodo): Promise<ResumoComercia
       where: { deletadoEm: null, status: { in: ["PROPOSTA_ENVIADA", "NEGOCIACAO"] }, ultimaMovimentacaoEm: { lt: limiteSemRetorno(config?.diasSemRetornoProposta ?? 7, agora) } },
     }),
     prisma.eventoAgenda.findMany({
-      where: { deletadoEm: null, tipo: "VISITA_TECNICA", status: { in: ["AGENDADO", "CONFIRMADO", "REMARCADO"] }, inicio: { gte: limitesDoDia(hoje).inicio, lt: limitesDoDia(amanha).fim } },
+      where: { deletadoEm: null, tipo: "VISITA_TECNICA", status: { in: ["AGENDADO", "CONFIRMADO", "REMARCADO"] }, inicio: { gte: limitesDoDia(hoje).inicio, lt: limitesDoDia(amanha).fim }, AND: [reservaNaoVencida(agora)] },
       orderBy: { inicio: "asc" },
       take: 20,
       select: { id: true, inicio: true, local: true, cliente: { select: { nome: true, telefone: true, whatsapp: true } }, projeto: { select: { titulo: true } } },

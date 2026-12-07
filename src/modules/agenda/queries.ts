@@ -8,6 +8,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import { dataLocalDoInstante, FUSO_PADRAO, inputParaData } from "@/lib/formatadores";
 import { obterConfiguracao } from "@/modules/configuracoes/queries";
 
+import { reservaNaoVencida } from "./visita-agente";
 import { STATUS_EVENTO, TIPOS_EVENTO, type StatusEvento, type TipoEvento } from "./schemas";
 
 export type FiltrosAgenda = {
@@ -251,7 +252,7 @@ export function variaveisDaVisita(e: Pick<EventoDaAgenda, "inicio" | "local">): 
 /** Próxima visita técnica em aberto do projeto (para as mensagens de confirmação e lembrete). */
 export async function proximaVisitaDoProjeto(projetoId: string): Promise<EventoDaAgenda | null> {
   const e = await prisma.eventoAgenda.findFirst({
-    where: { projetoId, tipo: "VISITA_TECNICA", deletadoEm: null, status: { in: ["AGENDADO", "CONFIRMADO", "REMARCADO"] }, fim: { gte: new Date() } },
+    where: { projetoId, tipo: "VISITA_TECNICA", deletadoEm: null, status: { in: ["AGENDADO", "CONFIRMADO", "REMARCADO"] }, fim: { gte: new Date() }, AND: [reservaNaoVencida(new Date())] },
     orderBy: { inicio: "asc" },
     select: selecao,
   });

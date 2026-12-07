@@ -302,6 +302,14 @@ describe("POST /visitas: a reserva pendente", () => {
     const paralelas = await Promise.all([j0, j1].map((j) => agendar({ projetoId: livre, inicio: j.inicio, fim: j.fim })));
     expect(paralelas.map((x) => x.status).sort()).toEqual([200, 409]);
 
+    // visita da equipe (confirmacao nula) também é visita aberta
+    const daEquipe = await novoProjeto("visita da equipe");
+    const inicioEquipe = new Date(new Date(outra.inicio).getTime() + 7 * 86_400_000);
+    await prisma.eventoAgenda.create({ data: { tipo: "VISITA_TECNICA", inicio: inicioEquipe, fim: new Date(inicioEquipe.getTime() + 3_600_000), projetoId: daEquipe, clienteId, status: "AGENDADO" } });
+    const j7 = (await janelas(dias[7]!))[0]!;
+    const rEquipe = await agendar({ projetoId: daEquipe, inicio: j7.inicio, fim: j7.fim });
+    expect([rEquipe.status, (await rEquipe.json()).codigo]).toEqual([409, "VISITA_JA_ABERTA"]);
+
     // a vencida não conta
     await venceu(primeira.visita.id);
     expect((await agendar({ projetoId: projeto, inicio: outra.inicio, fim: outra.fim })).status).toBe(200);

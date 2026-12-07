@@ -18,6 +18,12 @@ export function isoDeSaoPaulo(instante: Date): string {
 }
 
 /** Hora do BANCO dentro da transação: quem decide prazo (confirmar, recusar, expirar) usa o mesmo relógio, sem diferença entre servidores. */
+/**
+ * Filtro "a reserva pendente VENCIDA não conta": mesma regra de `ocupaNoMomento`, em SQL. Escrito com OR explícito porque `NOT` do Prisma sobre
+ * coluna anulável descarta as linhas com `confirmacao` nula (a visita da equipe sumiria). Use dentro de `AND` junto do filtro de status em aberto.
+ */
+export const reservaNaoVencida = (agora: Date): Prisma.EventoAgendaWhereInput => ({ OR: [{ confirmacao: null }, { confirmacao: { not: "PENDENTE" } }, { expiraEm: { gt: agora } }] });
+
 export async function agoraDoBanco(tx: Tx): Promise<Date> {
   const linhas = await tx.$queryRaw<{ agora: Date }[]>`SELECT clock_timestamp() AS agora`;
   return linhas[0]!.agora;

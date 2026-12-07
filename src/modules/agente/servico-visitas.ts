@@ -15,6 +15,7 @@ import { registrarInteracao } from "@/modules/interacoes/registrar";
 import { criarNotificacoes } from "@/modules/notificacoes/criar";
 import {
   agoraDoBanco,
+  reservaNaoVencida,
   carregarContextoDeVisitas,
   estadoDaVisita,
   isoDeSaoPaulo,
@@ -127,7 +128,7 @@ export async function agendarVisita(tx: Tx, ator: Ator, corpo: NovaVisita, ctx: 
 
   // Uma só visita aberta por pedido, de qualquer origem (a reserva vencida não conta). Para mudar o horário, o agente remarca (PATCH) ou cancela e marca de novo.
   const jaAberta = await tx.eventoAgenda.findFirst({
-    where: { projetoId: projeto.id, tipo: "VISITA_TECNICA", deletadoEm: null, status: { in: [...ABERTOS] }, NOT: { confirmacao: "PENDENTE", expiraEm: { lte: agora } } },
+    where: { projetoId: projeto.id, tipo: "VISITA_TECNICA", deletadoEm: null, status: { in: [...ABERTOS] }, AND: [reservaNaoVencida(agora)] },
     select: { id: true },
   });
   if (jaAberta) throw new ErroApi("VISITA_JA_ABERTA", "Este pedido já tem uma visita aberta. Remarque ou cancele a visita atual em vez de marcar outra.");
