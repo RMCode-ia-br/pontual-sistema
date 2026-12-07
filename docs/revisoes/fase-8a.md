@@ -403,3 +403,27 @@ O Régis aceitou a 8-A4 pedindo quatro coisas antes da suíte completa. Resultad
 
 **Verificações:** typecheck limpo, lint sem a pasta local `.scratch-pdf` (exit 0) e suíte UNITÁRIA inteira, 2.435 de 2.435, antes do push. **Não rodei** E2E nem a suíte completa. **Lint geral:** não existe `npm run check`; o CI roda `npm run lint`, `typecheck`, `npm test` e `build`. `npm run lint` (= `eslint`) falha LOCALMENTE só por `.scratch-pdf` (25 erros e 4 avisos, pasta ignorada pelo git em `.git/info/exclude`, que o ESLint não respeita; no CI ela não existe); a forma que passa aqui é `npx eslint --ignore-pattern ".scratch-pdf/**"`.
 
+
+### Suíte completa da 8-A4 (07/12/2026, código congelado em `ceec7ff`): NÃO está toda verde
+
+Nenhum arquivo do repositório foi editado durante a rodada. Conexão com o banco conferida antes de cada etapa; contador de propostas (2016), contagens de Proposta, Projeto, Cliente e EventoAgenda e a configuração real (duração 90, almoço 11:30–13:30, passo 60, folga 120, fotos 6, 1 responsável do agente) iguais ao início; sem sobras "Int"/"E2E".
+
+| Etapa | Início–fim | Passaram | Falharam | Ignorados | Não rodados |
+|---|---|---|---|---|---|
+| Unitários (124 arquivos) | 23:02–23:04 | 2.435 | 0 | 0 | 0 |
+| Integração (59 arquivos) | 23:04–23:29 | 729 | 11 | 0 | 24 |
+| E2E (build antes: 23:31–23:33) | 23:33–01:01 | 775 | 6 | 23 | 14 |
+
+**Reexecução isolada, sem editar:** integração dos 5 arquivos (23:29–23:31) e E2E dos 3 specs (01:01–01:08, 30 passaram, 6 falharam, 4 ignorados, 14 não rodados): **as mesmas falhas, reprodutíveis**; logo não são instabilidade de tempo ou rede.
+
+**Classificação: todas são TESTE DESATUALIZADO; nenhuma é defeito do produto da 8-A4.**
+- **Modelo de etapas** (integração `obras-execucao` 6, `obras-lista` 4; `obras-chamados` e `obras-relatorios` com 24 testes não rodados porque o `beforeAll` falhou; E2E `propostas` ciclo e `modelo-etapas`): em 02/12/2026 o dono trocou o modelo padrão (9 etapas) por um de 5; os testes procuram etapas que não existem mais.
+- **Data fixa** (integração `financeiro-pagar`, recorrência com início no passado): o teste fixa "hoje é 20/11/2026" e espera o primeiro mês de outubro; a recorrência de hoje começa em novembro.
+- **Configuração real** (E2E `configuracoes`, desktop e celular): o teste espera um telefone da empresa que o dono alterou.
+- Mesma causa-raiz das quebras de duração da visita (60 para 90): teste dependente de dado editável (decisão 121; APRENDIZADOS).
+
+**Conciliação com a base da 8-A3 (2.302 / 705 / 791):** unitários +133 (2.435); integração 729 passaram (+24 sobre 705, líquido das 11 falhas e dos 24 não rodados); E2E 775 passaram, 16 a menos que 791 porque 6 falharam e 14 não rodaram em cascata (specs em modo serial) e os 19 ignorados de propósito seguem ignorados.
+
+**Os 24 de integração e os 14 de E2E "não rodados" NÃO contam como aprovados**; continuam não provados porque dependem do modelo de etapas/configuração antigos. **Não foi provado:** esses 38 testes, e a 8-A4 em si não tem falha própria em nenhum dos 1.230+ testes que rodaram em suas áreas (visitas, agenda, API v1).
+
+**Decisão do Régis necessária:** autorizar a correção dos testes (ler o modelo de etapas e a configuração em vez de assumi-los) e uma nova rodada dos arquivos afetados. Pedido pelo Régis: parar sem corrigir. Registrados: decisão 221, pendência do pedido aberto e aprendizado.
