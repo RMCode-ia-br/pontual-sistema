@@ -373,8 +373,12 @@ describe("o simulador segue o contrato", () => {
     /** Rotas só do simulador (fora de /api/v1): forçam a expiração e a confirmação pela tela. */
     const simulador = (caminho: string) => fetch(`${base.slice(0, -PREFIXO_DA_API.length)}${caminho}`, { method: "POST", headers: auth });
     const janelas = async () => ((await (await get(`/agenda/disponibilidade?de=${dia}&ate=${dia}&cidade=${encodeURIComponent("Macaé")}`)).json()) as { janelas: { inicio: string }[] }).janelas.map((j) => j.inicio);
-    const agendar = async (h: string) => {
-      const r = await post("/visitas", { projetoId: "cm3x9k2a70004abcd1234efgh", inicio: hora(dia, h), fim: hora(dia, h, 60), origem: "AGENTE_WHATSAPP" });
+    // Uma só visita aberta por pedido (409 VISITA_JA_ABERTA, como na API): cada reserva do fluxo usa um pedido diferente.
+    let numeroDoPedido = 0;
+    const projeto = () => `cm3x9k2a7001${String(++numeroDoPedido).padStart(2, "0")}abcd1234efgh`;
+    const PEDIDO_DA_PRIMEIRA = projeto();
+    const agendar = async (h: string, projetoId = projeto()) => {
+      const r = await post("/visitas", { projetoId, inicio: hora(dia, h), fim: hora(dia, h, 60), origem: "AGENTE_WHATSAPP" });
       const json = await r.json();
       expect(r.status, JSON.stringify(json)).toBe(200);
       expect(conferirContrato("agendarVisita", 200, json), h).toEqual([]);
@@ -385,16 +389,23 @@ describe("o simulador segue o contrato", () => {
     // Reserva: nasce pendente com código do alfabeto certo; o horário some da oferta (outra conversa não o recebe).
     expect(await janelas()).toContain(hora(dia, "09:00"));
     expect(await janelas()).not.toContain(hora(dia, "11:00")); // o almoço começa às 11h30
-    const a = await agendar("09:00");
+    const a = await agendar("09:00", PEDIDO_DA_PRIMEIRA);
     expect(a.status).toBe("PENDENTE_CONFIRMACAO");
     expect(a.codigoConfirmacao).toMatch(/^[A-HJ-KM-NP-Z2-9]{5}$/);
     expect(a.codigoConfirmacao).not.toMatch(/^(OK|NAO|SEM)/);
     expect(await janelas()).not.toContain(hora(dia, "09:00"));
-    const segunda = await post("/visitas", { projetoId: "cm3x9k2a70004abcd1234efgh", inicio: hora(dia, "09:00"), fim: hora(dia, "10:00"), origem: "AGENTE_WHATSAPP" });
+    const segunda = await post("/visitas", { projetoId: projeto(), inicio: hora(dia, "09:00"), fim: hora(dia, "10:00"), origem: "AGENTE_WHATSAPP" });
     expect(segunda.status).toBe(409);
     expect((await segunda.json()).codigo).toBe("HORARIO_INDISPONIVEL");
-    const sab = await post("/visitas", { projetoId: "cm3x9k2a70004abcd1234efgh", inicio: hora(sabado, "09:00"), fim: hora(sabado, "10:00"), origem: "AGENTE_WHATSAPP" });
+    const sab = await post("/visitas", { projetoId: projeto(), inicio: hora(sabado, "09:00"), fim: hora(sabado, "10:00"), origem: "AGENTE_WHATSAPP" });
     expect((await sab.json()).codigo).toBe("DIA_SEM_VISITA");
+    // Segunda visita aberta no MESMO pedido: 409 VISITA_JA_ABERTA (mesmo com o horário livre); horário com segundos: 422.
+    const dupla = await post("/visitas", { projetoId: PEDIDO_DA_PRIMEIRA, inicio: hora(dia, "14:30"), fim: hora(dia, "15:30"), origem: "AGENTE_WHATSAPP" });
+    const duplaJson = await dupla.json();
+    expect([dupla.status, duplaJson.codigo]).toEqual([409, "VISITA_JA_ABERTA"]);
+    expect(conferirContrato("agendarVisita", 409, duplaJson)).toEqual([]);
+    const comSegundos = await post("/visitas", { projetoId: projeto(), inicio: hora(dia, "14:30").replace(":00-03:00", ":30-03:00"), fim: hora(dia, "15:30").replace(":00-03:00", ":30-03:00"), origem: "AGENTE_WHATSAPP" });
+    expect([comSegundos.status, (await comSegundos.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
 
     // Confirmação: código errado, remetente fora dos responsáveis e o número do próprio agente são recusados.
     const confirmar = (id: string, corpo: unknown, chave?: string) => post(`/visitas/${id}/confirmar`, corpo, chave);

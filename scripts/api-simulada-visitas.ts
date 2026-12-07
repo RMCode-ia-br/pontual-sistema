@@ -210,7 +210,8 @@ export function criarVisitasSimuladas(agora: () => number = Date.now) {
   function conferirHorario(inicioTxt: string, fimTxt: string, ignorar: string | null, now: number): { inicio: number; fim: number } | ErroVisita {
     const inicio = new Date(inicioTxt).getTime();
     const fim = new Date(fimTxt).getTime();
-    if (Number.isNaN(inicio) || Number.isNaN(fim) || fim - inicio !== DURACAO_MS) return erro(422, "DADOS_INVALIDOS", "Dados inválidos. fim: precisa ser inicio mais 60 minutos.");
+    if (Number.isNaN(inicio) || Number.isNaN(fim) || inicio % 60_000 !== 0 || fim % 60_000 !== 0) return erro(422, "DADOS_INVALIDOS", "Dados inválidos. inicio e fim: sem segundos nem milissegundos (hora marcada, como na disponibilidade).");
+    if (fim - inicio !== DURACAO_MS) return erro(422, "DADOS_INVALIDOS", "Dados inválidos. fim: precisa ser inicio mais 60 minutos.");
     const semana = diaDaSemana(inicio);
     if (semana === 0 || semana === 6) return erro(422, "DIA_SEM_VISITA", "Não há visita aos sábados e domingos.");
     if (!livre(inicio, fim, ignorar, now)) return erro(409, "HORARIO_INDISPONIVEL", "Este horário não está mais livre. Consulte a disponibilidade de novo.");
@@ -220,6 +221,9 @@ export function criarVisitasSimuladas(agora: () => number = Date.now) {
   function executar(operacao: string, params: Record<string, string>, corpo: Record<string, unknown>): SaidaVisita | null {
     const now = agora();
     if (operacao === "agendarVisita") {
+      // Uma só visita aberta por pedido (a reserva vencida não conta): a segunda é 409, como na API. As visitas SEMEADAS de exemplo (todas no
+      // mesmo projeto do exemplo) não contam; só as reservadas pelo próprio simulador (ids "sim...").
+      if ([...visitas.values()].some((v) => v.id.startsWith("sim") && v.projetoId === String(corpo.projetoId) && ocupa(v, now))) return erro(409, "VISITA_JA_ABERTA", "Este pedido já tem uma visita aberta. Remarque ou cancele a visita atual em vez de marcar outra.");
       const h = conferirHorario(String(corpo.inicio), String(corpo.fim), null, now);
       if ("erro" in h) return h;
       contador += 1;

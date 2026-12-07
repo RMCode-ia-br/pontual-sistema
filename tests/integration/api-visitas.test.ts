@@ -42,6 +42,8 @@ let destinoId = "";
 let clienteId = "";
 let cidade: string | null = null;
 let restaurarResponsaveis: () => Promise<void>;
+let duracaoMin = 60;
+const fimDe = (inicio: string) => new Date(Date.parse(inicio) + duracaoMin * 60_000).toISOString();
 let dias: string[] = [];
 
 async function limpar() {
@@ -97,7 +99,9 @@ beforeAll(async () => {
   const criada = await prisma.$transaction((tx) => emitirChaveApi(tx, dono, { nome: `${PREFIXO_CHAVE}agente`, limitePorMinuto: 1000 }, null));
   chave = criada.chave;
   clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, telefone: TELEFONE_DO_CLIENTE, origemDetalhe: PREFIXO }, select: { id: true } })).id;
-  dias = await escolherDias(14);
+  dias = await escolherDias(18);
+  // A duração da visita é configuração do dono (o Luan a mudou de 60 para 90): o teste LÊ o valor e nunca supõe 60 (decisão 121).
+  duracaoMin = (await prisma.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { visitaDuracaoMin: true } }))?.visitaDuracaoMin ?? 60;
 });
 
 afterAll(async () => {
@@ -159,7 +163,7 @@ const venceu = (id: string) => prisma.eventoAgenda.update({ where: { id }, data:
 
 // ---------------------------------------------------------------------------------------------------------------------
 describe("GET /agenda/disponibilidade", () => {
-  it("devolve janelas de 60 minutos no dia pedido, no formato do contrato e sem dado sensível", async () => {
+  it("devolve janelas com a duração configurada no dia pedido, no formato do contrato e sem dado sensível", async () => {
     const r = await disponibilidade(`de=${dias[0]}&ate=${dias[0]}${cidade ? `&cidade=${encodeURIComponent(cidade)}` : ""}`);
     const corpo = await r.json();
     expect(r.status).toBe(200);
@@ -169,7 +173,7 @@ describe("GET /agenda/disponibilidade", () => {
     for (const j of corpo.janelas as Janela[]) {
       expect(j.inicio.startsWith(dias[0]!)).toBe(true);
       expect(j.inicio.endsWith("-03:00")).toBe(true);
-      expect(new Date(j.fim).getTime() - new Date(j.inicio).getTime()).toBe(60 * 60_000);
+      expect(new Date(j.fim).getTime() - new Date(j.inicio).getTime()).toBe(duracaoMin * 60_000);
     }
   });
 
@@ -257,11 +261,11 @@ describe("POST /visitas: a reserva pendente", () => {
     while (new Date(`${sabado}T12:00:00Z`).getUTCDay() !== 6) sabado = somarDias(sabado, 1);
     const janela = (await janelas(dias[4]!))[0]!;
     const casos: [string, unknown, number, string][] = [
-      ["sábado", { projetoId: projeto, inicio: `${sabado}T10:00:00-03:00`, fim: `${sabado}T11:00:00-03:00` }, 422, "DIA_SEM_VISITA"],
+      ["sábado", { projetoId: projeto, inicio: `${sabado}T10:00:00-03:00`, fim: fimDe(`${sabado}T10:00:00-03:00`) }, 422, "DIA_SEM_VISITA"],
       ["fim errado", { projetoId: projeto, inicio: janela.inicio, fim: new Date(new Date(janela.inicio).getTime() + 30 * 60_000).toISOString() }, 422, "DADOS_INVALIDOS"],
-      ["fora do passo", { projetoId: projeto, inicio: new Date(new Date(janela.inicio).getTime() + 15 * 60_000).toISOString(), fim: new Date(new Date(janela.inicio).getTime() + 75 * 60_000).toISOString() }, 422, "DADOS_INVALIDOS"],
-      ["no passado", { projetoId: projeto, inicio: "2026-11-30T10:00:00-03:00", fim: "2026-11-30T11:00:00-03:00" }, 422, "DADOS_INVALIDOS"],
-      ["ano sem calendário", { projetoId: projeto, inicio: "2020-01-07T10:00:00-03:00", fim: "2020-01-07T11:00:00-03:00" }, 422, "DIA_SEM_VISITA"],
+      ["fora do passo", { projetoId: projeto, inicio: new Date(new Date(janela.inicio).getTime() + 15 * 60_000).toISOString(), fim: new Date(new Date(janela.inicio).getTime() + (15 + duracaoMin) * 60_000).toISOString() }, 422, "DADOS_INVALIDOS"],
+      ["no passado", { projetoId: projeto, inicio: "2026-11-30T10:00:00-03:00", fim: fimDe("2026-11-30T10:00:00-03:00") }, 422, "DADOS_INVALIDOS"],
+      ["ano sem calendário", { projetoId: projeto, inicio: "2020-01-07T10:00:00-03:00", fim: fimDe("2020-01-07T10:00:00-03:00") }, 422, "DIA_SEM_VISITA"],
       ["projeto inexistente", { projetoId: "nao-existe", inicio: janela.inicio, fim: janela.fim }, 404, "NAO_ENCONTRADO"],
       ["campo desconhecido", { projetoId: projeto, inicio: janela.inicio, fim: janela.fim, intruso: 1 }, 422, "DADOS_INVALIDOS"],
     ];
@@ -275,6 +279,20 @@ describe("POST /visitas: a reserva pendente", () => {
     const r = await agendar({ projetoId: encerrado, inicio: janela.inicio, fim: janela.fim });
     expect([r.status, (await r.json()).codigo]).toEqual([422, "DADOS_INVALIDOS"]);
     expect(await prisma.eventoAgenda.count({ where: { projetoId: { in: [projeto, encerrado] } } })).toBe(0);
+  });
+
+  it("PATCH REMARCAR segue o POST: pedido já adiantado (proposta em elaboração) não ganha nova reserva do agente (422), e a visita fica como estava", async () => {
+    const projeto = await novoProjeto("remarcar adiantado");
+    const { visita } = await reservar(projeto, dias[14]!, 0);
+    const nova = (await janelas(dias[14]!))[1]!;
+    await prisma.projeto.update({ where: { id: projeto }, data: { status: "ELABORANDO_PROPOSTA" } });
+    const antes = await evento(visita.id);
+    const r = await alterar(visita.id, { acao: "REMARCAR", novoInicio: nova.inicio, novoFim: nova.fim });
+    const corpo = await r.json();
+    expect([r.status, corpo.codigo]).toEqual([422, "DADOS_INVALIDOS"]);
+    expect(conferirContrato("alterarVisita", r.status, corpo)).toEqual([]);
+    const depois = await evento(visita.id);
+    expect([depois.inicio.getTime(), depois.codigoConfirmacao]).toEqual([antes.inicio.getTime(), antes.codigoConfirmacao]);
   });
 
   it("horário com segundos é recusado (hora marcada, como a disponibilidade oferece)", async () => {
@@ -298,15 +316,15 @@ describe("POST /visitas: a reserva pendente", () => {
 
     // duas chamadas simultâneas com horários diferentes: UMA visita
     const livre = await novoProjeto("visita dupla simultânea");
-    const [j0, j1] = [(await janelas(dias[6]!))[0]!, (await janelas(dias[6]!))[1]!];
+    const [j0, j1] = [(await janelas(dias[15]!))[0]!, (await janelas(dias[15]!))[1]!];
     const paralelas = await Promise.all([j0, j1].map((j) => agendar({ projetoId: livre, inicio: j.inicio, fim: j.fim })));
     expect(paralelas.map((x) => x.status).sort()).toEqual([200, 409]);
 
     // visita da equipe (confirmacao nula) também é visita aberta
     const daEquipe = await novoProjeto("visita da equipe");
-    const inicioEquipe = new Date(new Date(outra.inicio).getTime() + 7 * 86_400_000);
+    const inicioEquipe = new Date(new Date(outra.inicio).getTime() + 400 * 86_400_000);
     await prisma.eventoAgenda.create({ data: { tipo: "VISITA_TECNICA", inicio: inicioEquipe, fim: new Date(inicioEquipe.getTime() + 3_600_000), projetoId: daEquipe, clienteId, status: "AGENDADO" } });
-    const j7 = (await janelas(dias[7]!))[0]!;
+    const j7 = (await janelas(dias[15]!))[0]!; // horário livre: a recusa vem da visita da equipe, não do horário
     const rEquipe = await agendar({ projetoId: daEquipe, inicio: j7.inicio, fim: j7.fim });
     expect([rEquipe.status, (await rEquipe.json()).codigo]).toEqual([409, "VISITA_JA_ABERTA"]);
 
@@ -564,17 +582,18 @@ describe("PATCH /visitas/{id}, lembrete e visita de outra origem", () => {
 });
 
 describe("GET /visitas", () => {
+  // Dia só deste teste e janela 0 a cada vez: com visita de 90 minutos as janelas vizinhas se sobrepõem.
   it("por dia, por estado e por atualizadasDesde (ordem de statusAtualizadoEm, com a vencida como EXPIRADA mesmo sem o job)", async () => {
     const desde = new Date(Date.now() - 120_000).toISOString(); // folga para a diferença entre o relógio do banco e o desta máquina
     const [pa, pb, pc] = [await novoProjeto("lista A"), await novoProjeto("lista B"), await novoProjeto("lista C")];
-    const a = await reservar(pa, dias[8]!, 1);
-    const b = await reservar(pb, dias[8]!, 2);
-    const c = await reservar(pc, dias[8]!, 3);
+    const a = await reservar(pa, dias[16]!, 0);
+    const b = await reservar(pb, dias[16]!, 0);
+    const c = await reservar(pc, dias[16]!, 0);
     await confirmar(a.visita.id, doResponsavel(a.visita));
     await recusar(b.visita.id, doResponsavel(b.visita, { motivo: "NAO_ATENDEMOS" }));
     await venceu(c.visita.id);
 
-    const porDia = await visitas(`data=${dias[8]}&origem=AGENTE_WHATSAPP`);
+    const porDia = await visitas(`data=${dias[16]}&origem=AGENTE_WHATSAPP`);
     const doDia = (await porDia.json()) as { visitas: VisitaApi[] };
     expect(porDia.status).toBe(200);
     expect(conferirContrato("listarVisitas", porDia.status, doDia)).toEqual([]);
@@ -591,10 +610,10 @@ describe("GET /visitas", () => {
     expect(marcas).toEqual([...marcas].sort((x, y) => x - y));
     expect(recentes.visitas.length).toBeLessThanOrEqual(200);
 
-    const soVencidas = (await (await visitas(`status=EXPIRADA&data=${dias[8]}`)).json()) as { visitas: VisitaApi[] };
+    const soVencidas = (await (await visitas(`status=EXPIRADA&data=${dias[16]}`)).json()) as { visitas: VisitaApi[] };
     expect(soVencidas.visitas.map((v) => v.id)).toContain(c.visita.id);
     expect(soVencidas.visitas.every((v) => v.status === "EXPIRADA")).toBe(true);
-    const pendentes = (await (await visitas(`status=PENDENTE_CONFIRMACAO&data=${dias[8]}`)).json()) as { visitas: VisitaApi[] };
+    const pendentes = (await (await visitas(`status=PENDENTE_CONFIRMACAO&data=${dias[16]}`)).json()) as { visitas: VisitaApi[] };
     expect(pendentes.visitas.map((v) => v.id)).not.toContain(c.visita.id); // a vencida nunca aparece como pendente
   });
 

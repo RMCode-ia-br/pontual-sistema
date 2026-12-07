@@ -154,7 +154,12 @@ info:
         definitiva, no passo 2 (`anexarArquivo`). O teto geral de 30 anexos continua.
     22. **Erros novos:** `CODIGO_INVALIDO` (422), `VISITA_NAO_PENDENTE` (409), `VISITA_EXPIRADA` (409),
         `REMETENTE_NAO_AUTORIZADO` (403) e `LIMITE_DE_FOTOS` (422). `AGENDA_EXTERNA_INDISPONIVEL` (503) entra depois, com o
-        Google Agenda.
+        Google Agenda. Depois da revisão sênior entrou `VISITA_JA_ABERTA` (409).
+    23. **Regras de agendamento acrescentadas na revisão sênior (06/12/2026):** uma só visita aberta por pedido (`POST /visitas` em
+        pedido que já tem visita aberta, de qualquer origem, é 409 `VISITA_JA_ABERTA`; a reserva vencida não conta; para trocar de
+        horário, remarcar ou cancelar a atual); `inicio` e `fim` sem segundos nem milissegundos (422 `DADOS_INVALIDOS`); `REMARCAR`
+        só vale para pedido ainda no início do funil, como o `POST` (422 `DADOS_INVALIDOS` se o pedido já tem proposta, obra ou foi
+        encerrado); `GET /visitas` com mais de 1.000 candidatas é 422, nunca lista incompleta.
 
     ## Simulador
     `npm run api:simulada` sobe um servidor local (porta 4010) com os exemplos deste arquivo, sem tocar em banco algum. Chave de
@@ -398,7 +403,9 @@ paths:
         `DIA_SEM_VISITA`. Antes do dia útil seguinte, com menos de 2 horas de expediente até o início, fora de um horário de visita
         (expediente, almoço, passo de uma hora) ou com `fim` diferente de `inicio` mais a duração, recebe 422 `DADOS_INVALIDOS`.
         O pedido (projeto) precisa estar no início do funil (novo lead ou visita agendada): projeto encerrado, com proposta ou com
-        obra também recebe 422 `DADOS_INVALIDOS`. O projeto só avança para "Visita agendada" quando o Marcelo confirma.
+        obra também recebe 422 `DADOS_INVALIDOS`. Pedido que já tem uma visita aberta (de qualquer origem; a reserva vencida não conta)
+        recebe 409 `VISITA_JA_ABERTA`: remarque ou cancele a atual. `inicio` e `fim` não podem ter segundos nem milissegundos (422
+        `DADOS_INVALIDOS`). O projeto só avança para "Visita agendada" quando o Marcelo confirma.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
@@ -459,7 +466,8 @@ paths:
         registra que o **cliente** confirmou presença no lembrete de 24 h (grava `presencaConfirmadaEm`, não muda o estado; não
         confunda com a confirmação do Marcelo, que é `confirmarVisita`). Só vale para visitas criadas pelo agente (outra visita
         recebe 403 `VISITA_DE_OUTRA_ORIGEM`) e ainda em aberto (visita realizada, cancelada, recusada ou expirada recebe 409
-        `VISITA_ENCERRADA`). Remarcar para horário ocupado ou reservado é 409 `HORARIO_INDISPONIVEL`; para sábado, domingo,
+        `VISITA_ENCERRADA`). `REMARCAR` também exige o pedido no início do funil (novo lead ou visita agendada), como o `POST`: pedido com
+        proposta, obra ou encerrado recebe 422 `DADOS_INVALIDOS`. Remarcar para horário ocupado ou reservado é 409 `HORARIO_INDISPONIVEL`; para sábado, domingo,
         feriado ou bloqueio, 422 `DIA_SEM_VISITA`.
       parameters:
         - { name: visitaId, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 }, example: cm3x9k2a70010abcd1234efgh }

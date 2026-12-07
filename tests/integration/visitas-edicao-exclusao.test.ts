@@ -78,7 +78,8 @@ async function visita(opcoes: { doAgente?: boolean; status?: "AGENDADO" | "CANCE
   const projeto = await prisma.projeto.create({ data: { codigo: `P-9999-${base * 100 + sequencia++}`, titulo: `${PREFIXO} projeto ${sequencia}`, clienteId, status: "NOVO_LEAD" }, select: { id: true } });
   const inicio = new Date(Date.UTC(2033, 2, 1 + (ordem % 25), 13 + (ordem++ % 5), 0));
   const doAgente = opcoes.doAgente ?? true;
-  const confirmacao = doAgente ? (opcoes.confirmacao ?? "PENDENTE") : null;
+  // Visita cancelada nunca fica "pendente": cancelar zera a confirmação (é assim que a ação da agenda grava).
+  const confirmacao = doAgente && opcoes.status !== "CANCELADO" ? (opcoes.confirmacao ?? "PENDENTE") : null;
   const e = await prisma.eventoAgenda.create({
     data: {
       tipo: "VISITA_TECNICA",
