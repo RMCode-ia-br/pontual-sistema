@@ -20,6 +20,18 @@ export function formatarRevisao(revisao: number): string {
 }
 
 /**
+ * Primeiro sequencial livre a partir do candidato. `usados` pode vir fora de ordem e repetido (revisões do mesmo
+ * número). O banco só exige unicidade de (numero, revisao): um número menor que os emitidos, mas livre, é seguro.
+ */
+export function primeiroNumeroLivre(candidato: number, usados: readonly number[]): number {
+  const ocupados = new Set(usados);
+  let n = candidato;
+  while (ocupados.has(n)) n += 1;
+  if (n > NUMERO_MAXIMO) throw new Error("A numeração de propostas chegou ao limite.");
+  return n;
+}
+
+/**
  * Decide o número a usar e o próximo contador. Com reinício por ano, a primeira proposta de um ano novo volta a 1
  * (e nunca reinicia sem a opção ligada). `anoDoContador` é o ano em que o contador foi usado pela última vez.
  */

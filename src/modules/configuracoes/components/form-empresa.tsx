@@ -179,7 +179,7 @@ export function FormEmpresa({ valores, marcados, categoriasDeReceita }: Props) {
           <CardTitle role="heading" aria-level={2}>Propostas</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
-          {t("proximoNumeroProposta", "Próximo número de proposta", { modo: "numeric", max: 6, dica: "O número que a próxima proposta vai receber (começa em 2000: 2000-26). Sobe sozinho a cada proposta criada." })}
+          {t("proximoNumeroProposta", "Próximo número de proposta", { modo: "numeric", max: 6, dica: "O número que a próxima proposta vai receber (começa em 2000: 2000-26). Sobe sozinho a cada proposta criada. Se esse número já foi usado por uma proposta, o sistema usa o próximo livre." })}
           <div className="flex items-end pb-1">
             <CaixaMarcacao id="reiniciaNumeracaoPorAno" name="reiniciaNumeracaoPorAno" rotulo="Reiniciar a numeração a cada ano" defaultChecked={marcados.reiniciaNumeracaoPorAno} />
           </div>

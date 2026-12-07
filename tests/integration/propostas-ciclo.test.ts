@@ -653,10 +653,11 @@ describe("regressões da revisão sênior", () => {
   it("A3: o contador editado para trás nunca gera número já emitido", async () => {
     const m = await montar("Contador");
     const numeroEmitido = Number(m.numero.slice(0, 4));
-    // Simula alguém salvando Configurações com o contador antigo.
-    await comConexao((c) => c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1 WHERE id = 'singleton'`, [numeroEmitido - 1]));
+    // Simula alguém salvando Configurações com o contador num número já emitido (decisão 222: usa o próximo livre).
+    await comConexao((c) => c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1 WHERE id = 'singleton'`, [numeroEmitido]));
     const novo = await prisma.$transaction((tx) => reservarNumeroDeProposta(tx));
-    expect(novo.sequencial).toBeGreaterThan(numeroEmitido);
+    expect(novo.sequencial).not.toBe(numeroEmitido);
+    expect(await prisma.proposta.count({ where: { numeroSequencial: novo.sequencial } })).toBe(0);
   });
 
   it("M1: aprovar proposta enviada usa o valor CONGELADO, mesmo que os itens mudem depois", async () => {

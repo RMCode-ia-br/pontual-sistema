@@ -3,7 +3,7 @@ import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { ErroNegocio } from "@/lib/acoes";
 import { custoDaComposicao, escolherLinhaDaTabela, type LinhaTabelaPreco } from "@/lib/dominio/composicao";
-import { proximoNumero, formatarNumeroProposta } from "@/lib/dominio/numeracao-proposta";
+import { proximoNumero, primeiroNumeroLivre, formatarNumeroProposta } from "@/lib/dominio/numeracao-proposta";
 import {
   MAXIMO_CENTAVOS,
   precoPorCobranca,
@@ -29,16 +29,14 @@ export async function reservarNumeroDeProposta(tx: Db, agora: Date = new Date())
   if (linhas.length === 0) throw new ErroNegocio("As configurações da empresa não foram encontradas. Rode o seed.");
   const ano = anoEmSaoPaulo(agora);
   let { sequencial, novoProximo } = proximoNumero({ proximo: linhas[0].proximo, anoDoContador: linhas[0].ano, anoAtual: ano, reiniciaPorAno: linhas[0].reinicia });
-  // Proteção: o contador (editável em Configurações) nunca pode voltar para um número que já foi emitido (inclusive
-  // de proposta excluída: a unicidade do banco vale para elas também). Com reinício por ano, só conta o ano.
-  const emitido = linhas[0].reinicia
-    ? await tx.$queryRaw<{ maior: number | null }[]>`SELECT max("numeroSequencial") AS maior FROM "Proposta" WHERE "ano" = ${ano}`
-    : await tx.$queryRaw<{ maior: number | null }[]>`SELECT max("numeroSequencial") AS maior FROM "Proposta"`;
-  const maior = emitido[0]?.maior ?? 0;
-  if (maior >= sequencial) {
-    sequencial = maior + 1;
-    novoProximo = sequencial + 1;
-  }
+  // Proteção (decisão 222): o contador (editável em Configurações) pode voltar, mas nunca para um número já emitido
+  // (inclusive de proposta excluída e de qualquer revisão: a unicidade do banco vale para elas também). Usa o primeiro
+  // número livre a partir do contador. Com reinício por ano, só conta o ano.
+  const usados = linhas[0].reinicia
+    ? await tx.$queryRaw<{ n: number }[]>`SELECT DISTINCT "numeroSequencial" AS n FROM "Proposta" WHERE "numeroSequencial" >= ${sequencial} AND "ano" = ${ano} ORDER BY 1`
+    : await tx.$queryRaw<{ n: number }[]>`SELECT DISTINCT "numeroSequencial" AS n FROM "Proposta" WHERE "numeroSequencial" >= ${sequencial} ORDER BY 1`;
+  sequencial = primeiroNumeroLivre(sequencial, usados.map((u) => u.n));
+  novoProximo = sequencial + 1;
   await tx.$executeRaw`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = ${novoProximo}, "anoNumeracaoProposta" = ${ano} WHERE "id" = 'singleton'`;
   return { numero: formatarNumeroProposta(sequencial, ano), sequencial, ano };
 }

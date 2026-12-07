@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { aplicarPlural, formatarMedidas, gerarDescricao, valoresDoTemplate, variaveisDoTemplate } from "@/lib/dominio/descricao-item";
-import { formatarNumeroProposta, lerNumeroProposta, proximoNumero } from "@/lib/dominio/numeracao-proposta";
+import { formatarNumeroProposta, lerNumeroProposta, NUMERO_MAXIMO, primeiroNumeroLivre, proximoNumero } from "@/lib/dominio/numeracao-proposta";
 import {
   acrescimoSobre,
   analisarMargem,
@@ -300,6 +300,32 @@ describe("numeração NNNN-AA", () => {
   it("não reinicia por ano por padrão; reinicia só se configurado", () => {
     expect(proximoNumero({ proximo: 2050, anoDoContador: 2026, anoAtual: 2027, reiniciaPorAno: false }).sequencial).toBe(2050);
     expect(proximoNumero({ proximo: 2050, anoDoContador: 2026, anoAtual: 2027, reiniciaPorAno: true }).sequencial).toBe(1);
+  });
+
+  describe("primeiroNumeroLivre", () => {
+    it.each([
+      ["candidato livre", 1262, [1200, 1261], 1262],
+      ["lista vazia", 1262, [], 1262],
+      ["candidato abaixo de números ocupados", 1262, [2000, 2001, 2005], 1262],
+      ["candidato ocupado", 1262, [1262], 1263],
+      ["faixa consecutiva ocupada", 1262, [1262, 1263, 1264], 1265],
+      ["pula só até o primeiro livre", 1262, [1262, 1263, 1265], 1264],
+      ["lista fora de ordem e repetida (revisões)", 1262, [1264, 1262, 1263, 1262, 1264], 1265],
+      ["limite livre", NUMERO_MAXIMO, [NUMERO_MAXIMO - 1], NUMERO_MAXIMO],
+    ])("%s", (_nome, candidato, usados, esperado) => {
+      expect(primeiroNumeroLivre(candidato, usados)).toBe(esperado);
+    });
+    it("limite ocupado: erro em português", () => {
+      expect(() => primeiroNumeroLivre(NUMERO_MAXIMO, [NUMERO_MAXIMO])).toThrow("A numeração de propostas chegou ao limite.");
+      expect(() => primeiroNumeroLivre(NUMERO_MAXIMO - 1, [NUMERO_MAXIMO - 1, NUMERO_MAXIMO])).toThrow("chegou ao limite");
+    });
+    it("composto com proximoNumero: reinício por ano ligado e desligado", () => {
+      const usadosDoAno: number[] = []; // com reinício, a consulta só traz o ano atual (novo, vazio)
+      const ligado = proximoNumero({ proximo: 1300, anoDoContador: 2026, anoAtual: 2027, reiniciaPorAno: true });
+      expect(primeiroNumeroLivre(ligado.sequencial, usadosDoAno)).toBe(1);
+      const desligado = proximoNumero({ proximo: 1300, anoDoContador: 2026, anoAtual: 2027, reiniciaPorAno: false });
+      expect(primeiroNumeroLivre(desligado.sequencial, [1300, 1301, 2000])).toBe(1302);
+    });
   });
 });
 
