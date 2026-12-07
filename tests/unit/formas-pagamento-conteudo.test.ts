@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { montarFormasDePagamento, type FormaExtraEntrada, type ParcelaForma } from "@/lib/dominio/alternativas-pagamento";
 import { compararRevisoes, type ConteudoComparavel } from "@/lib/dominio/ciclo-proposta";
-import { linhasDaForma } from "@/lib/dominio/texto-proposta";
+import { linhasDaForma, textoDoCartao } from "@/lib/dominio/texto-proposta";
 
 const parcela = (percentualPb: number, extra: Partial<ParcelaForma> = {}): ParcelaForma => ({ descricao: "Parcela", percentualPb, gatilho: "CONFIRMACAO", forma: null, diasApos: null, dataFixa: null, parcelasCartao: null, ...extra });
 const cartao = (n: number): ParcelaForma[] => [parcela(10000, { descricao: "No cartão", forma: "CARTAO_CREDITO", parcelasCartao: n })];
@@ -61,10 +61,22 @@ describe("montarFormasDePagamento", () => {
 });
 
 describe("linhasDaForma (estilo das propostas do Marcelo)", () => {
-  it("cartão: '03X R$ 5.400,00 CARTÃO', sem perder centavo", () => {
-    expect(espacos(linhasDaForma(1_620_000, cartao(3), null)[0])).toBe("03X R$ 5.400,00 CARTÃO");
-    expect(espacos(linhasDaForma(1_735_000, cartao(10), null)[0])).toBe("10X R$ 1.735,00 CARTÃO");
-    expect(espacos(linhasDaForma(10_000, cartao(3), null)[0])).toBe("03X R$ 33,33 CARTÃO (última R$ 33,34)");
+  it("cartão: '03x de R$ 5.400,00 – CARTÃO DE CRÉDITO', sem perder centavo", () => {
+    expect(espacos(linhasDaForma(1_620_000, cartao(3), null)[0])).toBe("03x de R$ 5.400,00 – CARTÃO DE CRÉDITO");
+    expect(espacos(linhasDaForma(1_735_000, cartao(10), null)[0])).toBe("10x de R$ 1.735,00 – CARTÃO DE CRÉDITO");
+    expect(espacos(linhasDaForma(10_000, cartao(3), null)[0])).toBe("03x de R$ 33,33 (última R$ 33,34) – CARTÃO DE CRÉDITO");
+  });
+
+  it("o número de parcelas sempre com dois dígitos e o 'x' minúsculo; 1x e 12x", () => {
+    expect(espacos(textoDoCartao(50_000, 1))).toBe("01x de R$ 500,00 – CARTÃO DE CRÉDITO");
+    expect(espacos(textoDoCartao(120_000, 12))).toBe("12x de R$ 100,00 – CARTÃO DE CRÉDITO");
+  });
+
+  it("em caixa alta (PDF) o cartão mantém o 'x' minúsculo e o resto vai em maiúsculas", () => {
+    const l = linhasDaForma(1_000_000, [parcela(5000, { descricao: "Sinal" }), parcela(5000, { forma: "CARTAO_CREDITO", parcelasCartao: 2, descricao: "Saldo no cartão" })], null, { caixaAlta: true }).map(espacos);
+    expect(l[0]).toBe("50% (R$ 5.000,00) — SINAL");
+    expect(l[1]).toBe("50% (R$ 5.000,00) — SALDO NO CARTÃO — 02x de R$ 2.500,00 – CARTÃO DE CRÉDITO");
+    expect(linhasDaForma(100, [], "a combinar", { caixaAlta: true })).toEqual(["A COMBINAR"]);
   });
 
   it("à vista 50% + 50% mantém a redação de sempre; texto livre sai como está", () => {
@@ -76,7 +88,7 @@ describe("linhasDaForma (estilo das propostas do Marcelo)", () => {
 
   it("cartão como parte do cronograma: saldo de 50% em 2x", () => {
     const l = linhasDaForma(1_000_000, [parcela(5000), parcela(5000, { forma: "CARTAO_CREDITO", parcelasCartao: 2, descricao: "Saldo no cartão" })], null).map(espacos);
-    expect(l[1]).toBe("50% (R$ 5.000,00) — Saldo no cartão — 02X R$ 2.500,00 CARTÃO");
+    expect(l[1]).toBe("50% (R$ 5.000,00) — Saldo no cartão — 02x de R$ 2.500,00 – CARTÃO DE CRÉDITO");
   });
 });
 
@@ -104,6 +116,38 @@ describe("compararRevisoes: formas de pagamento", () => {
     expect(r.formas[1].mudancas[0]).toMatchObject({ opcaoNome: "Opção 1", antesCentavos: 1_620_000, depoisCentavos: 1_650_000 });
     expect(r.semMudancas).toBe(false);
     expect(compararRevisoes(depois, antes).formas.find((f) => f.nome === "Cartão 10x")?.situacao).toBe("REMOVIDA");
+  });
+
+  describe("parcelamentos do quadro 'À prazo'", () => {
+    const linha = (nome: string, total: number, parcela: number | null) => ({ nome, parcelamento: parcela !== null, totais: [{ opcaoNome: "Opção 1", totalCentavos: total, parcelaCentavos: parcela }] });
+
+    it("parcela alterada: mostra a parcela e o total antes e depois", () => {
+      const r = compararRevisoes(base([linha("Cartão 3x", 369_000, 123_000)]), base([linha("Cartão 3x", 375_000, 125_000)]));
+      expect(r.formas).toHaveLength(1);
+      expect(r.formas[0]).toMatchObject({ nome: "Cartão 3x", situacao: "MANTIDA", parcelamento: true });
+      expect(r.formas[0].mudancas).toEqual([{ opcaoNome: "Opção 1", antesCentavos: 369_000, depoisCentavos: 375_000, parcelaAntesCentavos: 123_000, parcelaDepoisCentavos: 125_000 }]);
+      expect(r.semMudancas).toBe(false);
+    });
+
+    it("linha nova e linha removida", () => {
+      const antes = base([linha("Cartão 3x", 369_000, 123_000), linha("Cartão 6x", 378_000, 63_000)]);
+      const depois = base([linha("Cartão 3x", 369_000, 123_000), linha("Cartão 10x", 395_000, 39_500)]);
+      const r = compararRevisoes(antes, depois);
+      expect(r.formas.map((f) => [f.nome, f.situacao, f.parcelamento, f.mudancas.length])).toEqual([["Cartão 3x", "MANTIDA", true, 0], ["Cartão 6x", "REMOVIDA", true, 1], ["Cartão 10x", "NOVA", true, 1]]);
+      expect(r.formas[2].mudancas[0]).toMatchObject({ antesCentavos: null, depoisCentavos: 395_000 });
+    });
+
+    it("sem mudança nenhuma nas linhas: nada aparece", () => {
+      const r = compararRevisoes(base([linha("Cartão 3x", 369_000, 123_000)]), base([linha("Cartão 3x", 369_000, 123_000)]));
+      expect(r.semMudancas).toBe(true);
+    });
+
+    it("snapshot antigo (sem parcela) contra novo: compara só o total, sem inventar parcela", () => {
+      const r = compararRevisoes(base([{ nome: "Cartão 3x", totais: [{ opcaoNome: "Opção 1", totalCentavos: 369_000 }] }]), base([linha("Cartão 3x", 375_000, 125_000)]));
+      expect(r.formas[0].parcelamento).toBe(true);
+      expect(r.formas[0].mudancas[0]).toEqual({ opcaoNome: "Opção 1", antesCentavos: 369_000, depoisCentavos: 375_000 });
+      expect(compararRevisoes(base([{ nome: "Cartão 3x", totais: [{ opcaoNome: "Opção 1", totalCentavos: 369_000 }] }]), base([linha("Cartão 3x", 369_000, 123_000)])).semMudancas).toBe(true);
+    });
   });
 
   it("uma revisão sem formas extras contra uma com formas: todas contam como novas", () => {

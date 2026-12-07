@@ -58,7 +58,7 @@ export type ConteudoProposta = {
   exibirValorPorItem: boolean;
   descricoesMaiusculas: boolean;
   opcoes: OpcaoConteudo[];
-  prazo: { modo: "NENHUM" | "TOTAL" | "POR_ETAPA"; totalMinDias: number | null; totalMaxDias: number | null; materialDias: number | null; execucaoDias: number | null; vidrosDias: number | null; tipoDias: "UTEIS" | "CORRIDOS" };
+  prazo: { modo: "NENHUM" | "TOTAL" | "POR_ETAPA"; totalMinDias: number | null; totalMaxDias: number | null; materialDias: number | null; execucaoDias: number | null; vidrosDias: number | null; tipoDias: "UTEIS" | "CORRIDOS"; /** Título do prazo no PDF, congelado (Fase 3.6c). Ausente em snapshot antigo: vale o texto antigo (`TITULO_PRAZO_ANTIGO`). */ titulo?: string };
   validade: { texto: string | null; ate: string | null; encerradaPorReajuste: boolean };
   pagamento: { condicaoNome: string | null; textoLivre: string | null; dadosPagamento: string | null; parcelas: ParcelaConteudo[] };
   notas: string[];

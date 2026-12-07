@@ -6,7 +6,7 @@ import { CabecalhoPagina } from "@/components/layout/cabecalho-pagina";
 import { Badge } from "@/components/ui/badge";
 import { exigirModulo } from "@/lib/auth/modulo";
 import { prisma } from "@/lib/db";
-import { compararRevisoes, type ConteudoComparavel, type DiferencaItem } from "@/lib/dominio/ciclo-proposta";
+import { compararRevisoes, type ConteudoComparavel, type DiferencaForma, type DiferencaItem } from "@/lib/dominio/ciclo-proposta";
 import { marcaDoDesenho, marcaDoTamanho } from "@/lib/dominio/desenho-item";
 import { formatarRevisao } from "@/lib/dominio/numeracao-proposta";
 import { formatarMoeda } from "@/lib/formatadores";
@@ -28,13 +28,19 @@ function paraComparavel(c: ConteudoProposta): ConteudoComparavel {
     numero: c.numero,
     revisao: c.revisao,
     comNotaFiscal: c.comNotaFiscal,
-    formas: (c.formasPagamento ?? []).map((f) => ({ nome: f.nome, totais: f.porOpcao.map((t) => ({ opcaoNome: c.opcoes.find((o) => o.id === t.opcaoId)?.nome ?? "", totalCentavos: t.totalCentavos })) })),
+    formas: (c.formasPagamento ?? []).map((f) => ({ nome: f.nome, parcelamento: !!f.parcelamento, totais: f.porOpcao.map((t) => ({ opcaoNome: c.opcoes.find((o) => o.id === t.opcaoId)?.nome ?? "", totalCentavos: t.totalCentavos, parcelaCentavos: t.parcelaCentavos ?? null })) })),
     opcoes: c.opcoes.map((o) => ({
       nome: o.nome,
       totalCentavos: o.totais.totalCentavos,
       itens: o.secoes.flatMap((s) => s.itens).map((i) => ({ descricao: i.descricao, medidas: i.medidas.map((m) => `${m.larguraMm} X ${m.alturaMm}`).join(" / "), precoTotalCentavos: i.precoTotalCentavos, desenho: marcaDoDesenho(i), tamanho: marcaDoTamanho(i) })),
     })),
   };
+}
+
+/** Rótulo da forma de pagamento; as linhas do quadro "À prazo" falam de parcelamento e de parcela, não de "forma" e "total". */
+function rotuloDaForma(f: DiferencaForma): string {
+  if (f.parcelamento) return f.situacao === "NOVA" ? "Novo parcelamento" : f.situacao === "REMOVIDA" ? "Parcelamento removido" : "Parcela alterada";
+  return f.situacao === "NOVA" ? "Nova forma" : f.situacao === "REMOVIDA" ? "Forma removida" : "Total alterado";
 }
 
 const ROTULO_DO_DESENHO = { ADICIONADO: "Desenho personalizado adicionado", TROCADO: "Desenho personalizado trocado", REMOVIDO: "Desenho personalizado removido" } as const;
@@ -80,7 +86,7 @@ export default async function PaginaComparar({ params, searchParams }: { params:
                 .map((f) => (
                   <li key={f.nome} className="flex flex-wrap items-baseline justify-between gap-2 border-t pt-1 first:border-t-0 first:pt-0">
                     <span>
-                      <Badge variant={f.situacao === "REMOVIDA" ? "destructive" : "secondary"}>{f.situacao === "NOVA" ? "Nova forma" : f.situacao === "REMOVIDA" ? "Forma removida" : "Total alterado"}</Badge> {f.nome}
+                      <Badge variant={f.situacao === "REMOVIDA" ? "destructive" : "secondary"}>{rotuloDaForma(f)}</Badge> {f.nome}
                     </span>
                     <span className="text-muted-foreground tabular-nums">
                       {f.mudancas.map((m, k) => (
@@ -89,6 +95,7 @@ export default async function PaginaComparar({ params, searchParams }: { params:
                           {m.antesCentavos === null ? "" : formatarMoeda(m.antesCentavos)}
                           {m.antesCentavos !== null && m.depoisCentavos !== null ? " → " : ""}
                           {m.depoisCentavos === null ? "" : formatarMoeda(m.depoisCentavos)}
+                          {m.parcelaAntesCentavos !== undefined && m.parcelaDepoisCentavos !== undefined && m.parcelaAntesCentavos !== m.parcelaDepoisCentavos ? ` (parcela ${formatarMoeda(m.parcelaAntesCentavos)} → ${formatarMoeda(m.parcelaDepoisCentavos)})` : ""}
                         </span>
                       ))}
                     </span>

@@ -3,7 +3,7 @@ import { Fragment, type ReactNode } from "react";
 
 import type { FormaPagamentoConteudo } from "@/lib/dominio/alternativas-pagamento";
 import { resolverDesenhoDoItem } from "@/lib/dominio/desenho-item";
-import { itensDoRodape, linhasDaForma, linhasDePagamento, linhasDePrazo, notasNumeradas } from "@/lib/dominio/texto-proposta";
+import { itensDoRodape, linhasDaForma, linhasDePagamento, linhasDePrazo, notasNumeradas, textoDoCartao, TITULO_PRAZO_ANTIGO } from "@/lib/dominio/texto-proposta";
 import { formatarTelefone } from "@/lib/formatadores";
 import { pontosBaseParaPercentual } from "@/lib/dominio/preco";
 import { linhasDoTexto } from "@/lib/validadores/texto-multilinha";
@@ -14,6 +14,9 @@ import { notasIndivisiveis } from "./notas";
 import { CAIXAS_DA_IMAGEM, CAIXAS_DO_DESENHO_AUTOMATICO, imagemParaPdf, type CaixasPorTamanho, type ImagensDoDesenho } from "./imagens";
 
 export type LogoPdf = { data: Buffer; format: "png" | "jpg" } | null;
+
+/** Títulos dos termos comerciais sublinhados (Fase 3.6c). */
+const SUBLINHADO = { textDecoration: "underline" as const };
 
 /** Nome genérico dado pelo sistema a opções sem nome próprio ("Opção 1"): não vai para o "VALOR TOTAL". */
 const nomeGenerico = (nome: string) => /^op[cç][aã]o\s*\d+$/i.test(nome.trim());
@@ -167,7 +170,7 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
                   <Text minPresenceAhead={200} style={{ backgroundColor: COR_PDF.fundoSuave, borderWidth: 1, borderColor: COR_PDF.texto, paddingVertical: 5, marginBottom: 8, fontSize: 9.5, ...NEGRITO, textAlign: "center" }}>
                     TERMOS COMERCIAIS
                   </Text>
-                  <Text minPresenceAhead={170} style={{ ...NEGRITO, fontSize: 9.5, marginBottom: 4 }}>
+                  <Text minPresenceAhead={170} style={{ ...NEGRITO, ...SUBLINHADO, fontSize: 9.5, marginBottom: 4 }}>
                     1.0 FORMA DE PAGAMENTO:
                   </Text>
                 </>
@@ -176,7 +179,7 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
           ) : (
             <>
               <CaixaTitulo texto="TERMOS COMERCIAIS" />
-              <Text style={{ ...NEGRITO, fontSize: 9.5, marginBottom: 4 }}>1.0 FORMA DE PAGAMENTO:</Text>
+              <Text style={{ ...NEGRITO, ...SUBLINHADO, fontSize: 9.5, marginBottom: 4 }}>1.0 FORMA DE PAGAMENTO:</Text>
             </>
           )}
           {comFormas ? null : c.opcoes.map((o) => (
@@ -197,7 +200,8 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
             // Uma linha de texto por linha digitada (favorecido, banco, agência, conta, Pix). Linha em branco vira espaço.
             // Peso NORMAL, não negrito: no negrito (Geist SemiBold) o "c" minúsculo some do texto copiado do PDF (ver PENDENCIAS),
             // e quem copia a chave Pix não pode perder letra.
-            <View style={{ marginTop: 4 }} {...quebravel}>
+            <View style={{ marginTop: 6 }} {...quebravel}>
+              <Text style={{ ...NEGRITO, ...SUBLINHADO, fontSize: 9, marginBottom: 2 }}>• DADOS PARA PAGAMENTOS:</Text>
               {linhasDoTexto(c.pagamento.dadosPagamento).map((l, i) => (
                 <Text key={i} style={{ fontFamily: FAMILIA_PDF, fontWeight: 400, fontSize: 8.5 }}>
                   {l === "" ? " " : l}
@@ -208,7 +212,7 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
 
           {prazo.length > 0 ? (
             <View style={{ marginTop: 8 }} {...quebravel}>
-              <Text style={{ ...NEGRITO, fontSize: 9 }}>• PRAZO DE ENTREGA (APÓS MEDIÇÃO EXATA PARA PRODUÇÃO):</Text>
+              <Text style={{ ...NEGRITO, ...SUBLINHADO, fontSize: 9 }}>• {c.prazo.titulo ?? TITULO_PRAZO_ANTIGO}</Text>
               {prazo.map((l, i) => (
                 <Text key={i} style={{ fontSize: 8.5, marginLeft: 14, marginTop: 1 }}>
                   {l};
@@ -218,7 +222,7 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
           ) : null}
 
           <View style={{ marginTop: 8 }} {...quebravel}>
-            <Text style={{ ...NEGRITO, fontSize: 9 }}>• Validade da proposta:</Text>
+            <Text style={{ ...NEGRITO, ...SUBLINHADO, fontSize: 9 }}>• Validade da proposta:</Text>
             <Text style={{ fontSize: 8.5, marginLeft: 14, marginTop: 1 }}>
               {c.validade.encerradaPorReajuste ? "Encerrada por reajuste de fornecedor." : `${[c.validade.texto, c.validade.ate ? `até ${dataBr(c.validade.ate)}` : null].filter(Boolean).join(" — ") || "Até alteração dos fornecedores"}.`}
             </Text>
@@ -237,50 +241,90 @@ export function PropostaPdf({ c, logo, aviso = null, imagens = {}, caixas = CAIX
   );
 }
 
+/** Um quadro de pagamento: uma forma só, ou o quadro "À PRAZO" que reúne todos os parcelamentos no cartão (Fase 3.6c). */
+type QuadroDePagamento = { tipo: "forma"; f: FormaPagamentoConteudo } | { tipo: "aprazo"; formas: FormaPagamentoConteudo[] };
+
+/** Ordem dos quadros: a principal, o "À PRAZO" (parcelamentos com a parcela digitada, por número de parcelas), depois as outras formas. */
+function quadrosDePagamento(formas: FormaPagamentoConteudo[]): QuadroDePagamento[] {
+  const aPrazo = formas.filter((f) => f.parcelamento).sort((a, b) => (a.parcelamento?.vezes ?? 0) - (b.parcelamento?.vezes ?? 0));
+  const quadros: QuadroDePagamento[] = [];
+  let colocou = aPrazo.length === 0;
+  for (const f of formas.filter((x) => !x.parcelamento)) {
+    quadros.push({ tipo: "forma", f });
+    if (f.principal && !colocou) {
+      quadros.push({ tipo: "aprazo", formas: aPrazo });
+      colocou = true;
+    }
+  }
+  if (!colocou) quadros.unshift({ tipo: "aprazo", formas: aPrazo });
+  return quadros;
+}
+
 /**
  * Formas de pagamento no estilo das propostas do Marcelo: por opção de produto, quadros VERTICAIS em no máximo DUAS colunas
- * (nunca três). Cada quadro tem o nome da forma, o valor total e as parcelas ("03X R$ 5.400,00 CARTÃO"). Um quadro nunca se
- * parte entre páginas; a linha de dois quadros também não. Títulos em negrito; as linhas de valores em peso normal.
+ * (nunca três). Cada quadro tem o nome da forma, as parcelas ("03x de R$ 5.400,00 – CARTÃO DE CRÉDITO") e o VALOR TOTAL no pé. Os
+ * parcelamentos no cartão ficam juntos num quadro "À PRAZO", uma linha para cada, com o total do próprio parcelamento logo abaixo
+ * (não existe um total único para o quadro). Um quadro nunca se parte entre páginas; a linha de dois quadros também não.
  */
 function FormasDePagamento({ c, formas, cor, varias, cabecalho }: { c: ConteudoProposta; formas: FormaPagamentoConteudo[]; cor: string; varias: boolean; cabecalho: ReactNode }) {
-  const linhas: FormaPagamentoConteudo[][] = [];
-  for (let i = 0; i < formas.length; i += 2) linhas.push(formas.slice(i, i + 2));
+  const quadros = quadrosDePagamento(formas);
+  const linhas: QuadroDePagamento[][] = [];
+  for (let i = 0; i < quadros.length; i += 2) linhas.push(quadros.slice(i, i + 2));
+  // Peso normal no sufixo: no negrito (Geist SemiBold) o "c" minúsculo some do texto copiado do PDF (ver o bloco dos dados bancários).
+  const nota = c.comNotaFiscal ? <Text style={{ fontFamily: FAMILIA_PDF, fontWeight: 400 }}> (com nota fiscal)</Text> : null;
   // Tudo irmão no mesmo nível (sem Views de agrupamento): `minPresenceAhead` mantém o título e o rótulo da opção junto do 1º quadro,
   // e cada linha de quadros é indivisível. Agrupar tudo num wrap={false} aninhado desmonta o desenho no react-pdf.
   return (
     <>
       {cabecalho}
-      {c.opcoes.map((o) => (
-        <Fragment key={o.id}>
-          {varias ? (
-            <Text minPresenceAhead={150} style={{ ...NEGRITO, fontSize: 9, marginTop: 4, marginBottom: 3, color: cor }}>
-              • {o.nome.toUpperCase()}:
-            </Text>
-          ) : null}
-          {linhas.map((par, k) => (
-            <View key={k} wrap={false} style={{ flexDirection: "row", marginBottom: 5 }}>
-              {par.map((f, j) => {
-                const total = f.porOpcao.find((x) => x.opcaoId === o.id)?.totalCentavos ?? o.totais.totalCentavos;
-                return (
-                  <View key={`${f.nome}-${j}`} style={{ flex: 1, borderWidth: 1, borderColor: COR_PDF.linha, padding: 6, marginRight: j === 0 && par.length > 1 ? 6 : 0 }}>
-                    <Text style={{ ...NEGRITO, fontSize: 9.5, color: cor }}>{f.nome.toUpperCase()}</Text>
-                    <Text style={{ ...NEGRITO, fontSize: 9, marginTop: 2, marginBottom: 3 }}>
-                      VALOR TOTAL {moeda(total)}
-                      {c.comNotaFiscal ? " (com nota fiscal)" : ""}
-                    </Text>
-                    {linhasDaForma(total, f.parcelas, f.textoLivre).map((l, i) => (
-                      <Text key={i} style={{ fontSize: 8.5, marginTop: 1 }}>
-                        {l.toUpperCase()};
-                      </Text>
-                    ))}
+      {c.opcoes.map((o) => {
+        const totalDe = (f: FormaPagamentoConteudo) => f.porOpcao.find((x) => x.opcaoId === o.id)?.totalCentavos ?? o.totais.totalCentavos;
+        return (
+          <Fragment key={o.id}>
+            {varias ? (
+              <Text minPresenceAhead={150} style={{ ...NEGRITO, fontSize: 9, marginTop: 4, marginBottom: 3, color: cor }}>
+                • {o.nome.toUpperCase()}:
+              </Text>
+            ) : null}
+            {linhas.map((par, k) => (
+              <View key={k} wrap={false} style={{ flexDirection: "row", marginBottom: 5 }}>
+                {par.map((q, j) => (
+                  <View key={q.tipo === "forma" ? `${q.f.nome}-${j}` : "a-prazo"} style={{ flex: 1, borderWidth: 1.5, borderColor: COR_PDF.quadro, padding: 6, marginRight: j === 0 && par.length > 1 ? 6 : 0 }}>
+                    {q.tipo === "forma" ? (
+                      <>
+                        <Text style={{ ...NEGRITO, fontSize: 9.5, color: cor }}>{q.f.nome.toUpperCase()}</Text>
+                        {linhasDaForma(totalDe(q.f), q.f.parcelas, q.f.textoLivre, { caixaAlta: true }).map((l, i) => (
+                          <Text key={i} style={{ fontSize: 8.5, marginTop: 2 }}>
+                            {l};
+                          </Text>
+                        ))}
+                        <Text style={{ ...NEGRITO, fontSize: 9, marginTop: 5 }}>
+                          VALOR TOTAL {moeda(totalDe(q.f))}
+                          {nota}
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={{ ...NEGRITO, fontSize: 9.5, color: cor }}>À PRAZO</Text>
+                        {q.formas.map((f) => (
+                          <View key={f.nome} style={{ marginTop: 3 }}>
+                            <Text style={{ fontSize: 8.5 }}>{textoDoCartao(totalDe(f), f.parcelamento?.vezes ?? 1)};</Text>
+                            <Text style={{ ...NEGRITO, fontSize: 8.5, marginLeft: 14, marginTop: 1 }}>
+                              Total {moeda(totalDe(f))}
+                              {nota}
+                            </Text>
+                          </View>
+                        ))}
+                      </>
+                    )}
                   </View>
-                );
-              })}
-              {par.length === 1 ? <View style={{ flex: 1, marginLeft: 6 }} /> : null}
-            </View>
-          ))}
-        </Fragment>
-      ))}
+                ))}
+                {par.length === 1 ? <View style={{ flex: 1, marginLeft: 6 }} /> : null}
+              </View>
+            ))}
+          </Fragment>
+        );
+      })}
     </>
   );
 }

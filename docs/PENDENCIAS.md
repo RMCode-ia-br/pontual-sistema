@@ -451,3 +451,7 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 
 ## Numeração de propostas: restauro do contador no E2E (07/12/2026, decisão 222)
 - **Corrigir ANTES de qualquer rodada de E2E, inclusive a suíte da 3.6c:** a limpeza em `tests/e2e/banco.ts` (linhas ~114-120) só devolve `proximoNumeroProposta` quando ele está acima do maior emitido + 1. O restauro deve devolver o valor salvo no início, sem condição (seguro com a regra do próximo livre). Sem isso, cada rodada de E2E consome números reais da sequência do Marcelo (não repete, só avança). Não corrigido no ajuste da decisão 222 porque o E2E não roda nele.
+
+## Fase 3.6c: melhorias futuras do PDF (07/12/2026)
+- **Página 2 quase vazia:** quando a primeira página enche, a "Validade da proposta" e a assinatura podem ir sozinhas para uma segunda página (visto nas variantes com nota fiscal e com snapshot antigo). O comportamento já era assim antes da 3.6c (regra de paginação das notas importantes) e o Régis pediu para NÃO mexer agora. Melhoria futura: manter a assinatura com o último quadro de pagamento.
+- **Teste de integração de que o envio grava `prazo.titulo` no snapshot** entra no Bloco 4 da 3.6c.

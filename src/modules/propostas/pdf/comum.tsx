@@ -23,6 +23,8 @@ export const COR_PDF = {
   textoForte: "#414853",
   suave: "#5e646c",
   linha: "#b9bec4",
+  /** Borda dos quadros de forma de pagamento (cinza mais firme, com traço mais grosso; Fase 3.6c). */
+  quadro: "#8a9099",
   borda: "#dee2e5",
   fundoSuave: "#e8ebef",
   /** Preenchimento do vidro nos desenhos esquemáticos (accent do site). */

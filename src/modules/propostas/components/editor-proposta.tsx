@@ -436,7 +436,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
               {campo("Vidros e finalização (dias)", f.prazoVidrosDias, (v) => set("prazoVidrosDias", v), { modo: "numeric", max: 3, className: "sm:col-span-2" })}
             </>
           ) : null}
-          <p className="text-muted-foreground text-xs sm:col-span-2">O prazo conta a partir da medição exata para produção. No prazo total, vale o valor máximo.</p>
+          <p className="text-muted-foreground text-xs sm:col-span-2">O prazo conta a partir da confirmação do pedido. No prazo total, vale o valor máximo.</p>
           {campo("Validade (texto)", f.validadeTexto, (v) => set("validadeTexto", v), { max: 200 })}
           {campo("Data limite (opcional)", f.validadeAte, (v) => set("validadeAte", v), { tipo: "date", erro: errosCampo.validadeAte })}
         </section>

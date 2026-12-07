@@ -43,22 +43,36 @@ export function linhasDePagamento(totalCentavos: number, parcelas: ParcelaTexto[
   });
 }
 
+/** Título do prazo de entrega até 07/12/2026 (propostas enviadas antes disso, sem `prazo.titulo` no snapshot, seguem com ele). */
+export const TITULO_PRAZO_ANTIGO = "PRAZO DE ENTREGA (APÓS MEDIÇÃO EXATA PARA PRODUÇÃO):";
+/** Título do prazo de entrega desde a Fase 3.6c (decisão do Marcelo, 07/12/2026): congelado no snapshot de cada proposta. */
+export const TITULO_PRAZO_NOVO = "PRAZO DE ENTREGA (APÓS CONFIRMAÇÃO DO PEDIDO):";
+
 /**
- * Linhas de uma forma de pagamento no estilo das propostas do Marcelo: cartão vira "03X R$ 5.400,00 CARTÃO" (total ÷ vezes, a última
- * absorve a diferença de centavos); o resto segue a mesma redação de `linhasDePagamento`.
+ * O parcelamento no cartão como a proposta imprime: "03x de R$ 665,00 – CARTÃO DE CRÉDITO" (total ÷ vezes; a última absorve a
+ * diferença de centavos e, quando ela difere, aparece "(última R$ …)"). É o valor que o cliente paga em cada parcela.
  */
-export function linhasDaForma(totalCentavos: number, parcelas: ParcelaTexto[], textoLivre: string | null): string[] {
-  if (parcelas.length === 0) return textoLivre ? [textoLivre] : [];
+export function textoDoCartao(totalCentavos: number, vezes: number): string {
+  const iguais = parcelasDoCartao(totalCentavos, vezes);
+  const ultima = iguais[vezes - 1] !== iguais[0] ? ` (última ${moeda(iguais[vezes - 1])})` : "";
+  return `${String(vezes).padStart(2, "0")}x de ${moeda(iguais[0])}${ultima} – CARTÃO DE CRÉDITO`;
+}
+
+/**
+ * Linhas de uma forma de pagamento no estilo das propostas do Marcelo: cartão vira "03x de R$ 5.400,00 – CARTÃO DE CRÉDITO"; o resto
+ * segue a mesma redação de `linhasDePagamento`. Com `caixaAlta` (PDF) o texto sai em maiúsculas, menos o trecho do cartão.
+ */
+export function linhasDaForma(totalCentavos: number, parcelas: ParcelaTexto[], textoLivre: string | null, opcoes: { caixaAlta?: boolean } = {}): string[] {
+  const alta = (t: string) => (opcoes.caixaAlta ? t.toUpperCase() : t);
+  if (parcelas.length === 0) return textoLivre ? [alta(textoLivre)] : [];
   const valores = valoresDasParcelas(totalCentavos, parcelas);
   const padrao = linhasDePagamento(totalCentavos, parcelas, null);
   return parcelas.map((p, i) => {
     const n = p.forma === "CARTAO_CREDITO" ? p.parcelasCartao : null;
-    if (!n || n < 1 || n > 12 || valores[i] <= 0) return padrao[i];
-    const iguais = parcelasDoCartao(valores[i], n);
-    const ultima = iguais[n - 1] !== iguais[0] ? ` (última ${moeda(iguais[n - 1])})` : "";
-    const cartao = `${String(n).padStart(2, "0")}X ${moeda(iguais[0])} CARTÃO${ultima}`;
+    if (!n || n < 1 || n > 12 || valores[i] <= 0) return alta(padrao[i]);
+    const cartao = textoDoCartao(valores[i], n);
     if (p.percentualPb === PONTOS_BASE_100) return cartao;
-    return [`${percentual(p.percentualPb)} (${moeda(valores[i])})`, p.descricao.trim(), cartao].filter(Boolean).join(" — ");
+    return [alta(`${percentual(p.percentualPb)} (${moeda(valores[i])})`), alta(p.descricao.trim()), cartao].filter(Boolean).join(" — ");
   });
 }
 

@@ -56,16 +56,20 @@ export function problemasParaEnviar(d: DadosParaEnvio): string[] {
 /** `tamanho`: "NORMAL" ou "GRANDE" do desenho personalizado; ausente = Normal. */
 export type ItemComparavel = { descricao: string; medidas: string; precoTotalCentavos: number; desenho?: string; tamanho?: string };
 export type OpcaoComparavel = { nome: string; totalCentavos: number; itens: ItemComparavel[] };
-/** Forma de pagamento para comparar: o total dela em cada opção (pelo nome da opção). */
-export type FormaComparavel = { nome: string; totais: { opcaoNome: string; totalCentavos: number }[] };
+/**
+ * Forma de pagamento para comparar: o total dela em cada opção (pelo nome da opção). `parcelamento` marca a linha do quadro "À prazo"
+ * (Fase 3.6c); `parcelaCentavos` é a parcela digitada daquela opção (ausente em snapshot antigo).
+ */
+export type FormaComparavel = { nome: string; parcelamento?: boolean; totais: { opcaoNome: string; totalCentavos: number; parcelaCentavos?: number | null }[] };
 export type ConteudoComparavel = { numero: string; revisao: number; comNotaFiscal: boolean; opcoes: OpcaoComparavel[]; formas?: FormaComparavel[] };
 
 /** Mudança do desenho do item entre as revisões (só aparece quando o desenho mudou de verdade). */
 export type MudancaDeDesenho = "ADICIONADO" | "TROCADO" | "REMOVIDO";
 export type DiferencaItem = { tipo: "ADICIONADO" | "REMOVIDO" | "ALTERADO"; descricao: string; medidas: string; antesCentavos: number | null; depoisCentavos: number | null; desenho?: MudancaDeDesenho; tamanhoDoDesenhoAlterado?: true };
 export type DiferencaOpcao = { nome: string; situacao: "NOVA" | "REMOVIDA" | "MANTIDA"; totalAntesCentavos: number | null; totalDepoisCentavos: number | null; itens: DiferencaItem[] };
-export type MudancaDeTotalDaForma = { opcaoNome: string; antesCentavos: number | null; depoisCentavos: number | null };
-export type DiferencaForma = { nome: string; situacao: "NOVA" | "REMOVIDA" | "MANTIDA"; mudancas: MudancaDeTotalDaForma[] };
+export type MudancaDeTotalDaForma = { opcaoNome: string; antesCentavos: number | null; depoisCentavos: number | null; /** Parcela digitada antes e depois, quando os DOIS lados a têm (parcelamento do "À prazo"). */ parcelaAntesCentavos?: number; parcelaDepoisCentavos?: number };
+/** `parcelamento`: a forma é uma linha do quadro "À prazo" em pelo menos um dos lados (o rótulo vira "Parcela alterada", "Novo parcelamento"…). */
+export type DiferencaForma = { nome: string; situacao: "NOVA" | "REMOVIDA" | "MANTIDA"; parcelamento: boolean; mudancas: MudancaDeTotalDaForma[] };
 export type ResultadoComparacao = { notaFiscalMudou: boolean; opcoes: DiferencaOpcao[]; formas: DiferencaForma[]; semMudancas: boolean };
 
 const chaveDoItem = (i: ItemComparavel) => `${i.descricao.trim().toLowerCase()}|${i.medidas}`;
@@ -125,11 +129,16 @@ export function compararRevisoes(antes: ConteudoComparavel, depois: ConteudoComp
     const nomesDasOpcoes = new Set([...(fa?.totais ?? []).map((t) => t.opcaoNome), ...(fd?.totais ?? []).map((t) => t.opcaoNome)]);
     const mudancas: MudancaDeTotalDaForma[] = [];
     for (const opcaoNome of nomesDasOpcoes) {
-      const a = fa?.totais.find((t) => t.opcaoNome === opcaoNome)?.totalCentavos ?? null;
-      const d = fd?.totais.find((t) => t.opcaoNome === opcaoNome)?.totalCentavos ?? null;
-      if (a !== d) mudancas.push({ opcaoNome, antesCentavos: a, depoisCentavos: d });
+      const ta = fa?.totais.find((t) => t.opcaoNome === opcaoNome);
+      const td = fd?.totais.find((t) => t.opcaoNome === opcaoNome);
+      const a = ta?.totalCentavos ?? null;
+      const d = td?.totalCentavos ?? null;
+      const pa = ta?.parcelaCentavos ?? null;
+      const pd = td?.parcelaCentavos ?? null;
+      const parcelaMudou = pa !== null && pd !== null && pa !== pd;
+      if (a !== d || parcelaMudou) mudancas.push({ opcaoNome, antesCentavos: a, depoisCentavos: d, ...(pa !== null && pd !== null ? { parcelaAntesCentavos: pa, parcelaDepoisCentavos: pd } : {}) });
     }
-    formas.push({ nome, situacao: fa && fd ? "MANTIDA" : fd ? "NOVA" : "REMOVIDA", mudancas });
+    formas.push({ nome, situacao: fa && fd ? "MANTIDA" : fd ? "NOVA" : "REMOVIDA", parcelamento: !!(fa?.parcelamento || fd?.parcelamento), mudancas });
   }
   const notaFiscalMudou = antes.comNotaFiscal !== depois.comNotaFiscal;
   const semMudancas = !notaFiscalMudou && formas.every((f) => f.situacao === "MANTIDA" && f.mudancas.length === 0) && opcoes.every((o) => o.situacao === "MANTIDA" && o.itens.length === 0 && o.totalAntesCentavos === o.totalDepoisCentavos);

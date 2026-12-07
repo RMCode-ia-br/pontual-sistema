@@ -140,11 +140,13 @@ describe.skipIf(pdftotext === undefined)("PDF com imagem: layout e texto", () =>
       expect(titulos.includes(ultima), `página ${n + 1} termina no título "${ultima}"`).toBe(false);
     }
 
-    // Cada forma de pagamento: o título "VALOR TOTAL" e a linha seguinte na mesma página (quadro não partido).
+    // Cada forma de pagamento: o nome e o "VALOR TOTAL" (agora no pé do quadro, Fase 3.6c) na mesma página (quadro não partido).
+    // O quadro À PRAZO (as formas de cartão com a parcela digitada) leva uma linha "Total R$ …" por parcelamento, as três na mesma página.
     for (const pagina of paginas) {
       const ls = pagina.split("\n").map((l) => l.trim()).filter(Boolean);
       ls.forEach((l, k) => {
-        if (/^(À VISTA|TRANSFERÊNCIA|CARTÃO-3X|CARTÃO-10X|BOLETO)\b/.test(l) && !/VALOR TOTAL/.test(l)) expect(ls.slice(k + 1, k + 4).some((x) => /VALOR TOTAL/.test(x)), `forma "${l}" sem o valor na mesma página`).toBe(true);
+        if (/^(À VISTA|TRANSFERÊNCIA|CARTÃO-3X|CARTÃO-10X|BOLETO)\b/.test(l) && !/VALOR TOTAL/.test(l)) expect(ls.slice(k + 1, k + 14).some((x) => /VALOR TOTAL/.test(x)), `forma "${l}" sem o valor na mesma página`).toBe(true);
+        if (/\bÀ PRAZO\b/.test(l)) expect(ls.slice(k, k + 14).filter((x) => /Total R\$/.test(x)).length, `quadro À PRAZO partido: "${l}"`).toBeGreaterThanOrEqual(2);
       });
     }
   }, 120_000);

@@ -8,6 +8,7 @@ import { problemasParaEnviar } from "@/lib/dominio/ciclo-proposta";
 import { lerTamanhoDoDesenho, resolverDesenhoDoItem, type ImagemDoDesenho } from "@/lib/dominio/desenho-item";
 import { montarSecoes } from "@/lib/dominio/estrutura-proposta";
 import { gerarParcelas, type ParcelaPlanejada } from "@/lib/dominio/parcelas";
+import { TITULO_PRAZO_NOVO } from "@/lib/dominio/texto-proposta";
 import { calcularTotais, MAXIMO_CENTAVOS, quantidadeTotal } from "@/lib/dominio/preco";
 import { chaveFollowUp, vencimentoAcompanharProposta } from "@/lib/dominio/followup";
 import { formatarMoeda, hojeCalendario } from "@/lib/formatadores";
@@ -156,7 +157,7 @@ export async function construirConteudo(db: Tx | Pick<Tx, "proposta" | "configur
         totais: { itensCentavos: t.itensCentavos, descontoCentavos: t.descontoCentavos, acrescimoNotaCentavos: t.acrescimoNotaCentavos, totalCentavos: t.totalCentavos, areaM2: t.areaM2 },
       };
     }),
-    prazo: { modo: p.modoPrazo, totalMinDias: p.prazoTotalMinDias, totalMaxDias: p.prazoTotalMaxDias, materialDias: p.prazoMaterialDias, execucaoDias: p.prazoExecucaoDias, vidrosDias: p.prazoVidrosDias, tipoDias: empresa?.tipoDias ?? "UTEIS" },
+    prazo: { modo: p.modoPrazo, totalMinDias: p.prazoTotalMinDias, totalMaxDias: p.prazoTotalMaxDias, materialDias: p.prazoMaterialDias, execucaoDias: p.prazoExecucaoDias, vidrosDias: p.prazoVidrosDias, tipoDias: empresa?.tipoDias ?? "UTEIS", titulo: TITULO_PRAZO_NOVO },
     validade: { texto: p.validadeTexto, ate: dia(p.validadeAte), encerradaPorReajuste: p.validadeEncerradaPorReajuste },
     pagamento: {
       condicaoNome: p.condicao?.nome ?? null,
