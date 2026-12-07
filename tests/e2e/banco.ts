@@ -7,6 +7,8 @@
  * Nunca tocam no usuário `admin`.
  */
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { createClient } from "@supabase/supabase-js";
 import { config } from "dotenv";
@@ -109,16 +111,8 @@ async function limpar(c: Client): Promise<void> {
   await c.query(`DELETE FROM "GrupoProposta" WHERE "propostaId" IN (${propostasE2E})`);
   await c.query(`DELETE FROM "OpcaoProposta" WHERE "propostaId" IN (${propostasE2E})`);
   await c.query(`DELETE FROM "Proposta" WHERE id IN (${propostasE2E})`);
-  // Os testes consomem números da fila de propostas: devolve o contador ao que sobrou (nunca deixa o número real avançado).
-  // Se não sobrou nenhuma proposta e o contador está na faixa inicial (2000 a 2500), volta a 2000; com propostas, vai a (maior + 1).
-  await c.query(
-    `UPDATE "ConfiguracaoEmpresa"
-        SET "proximoNumeroProposta" = COALESCE((SELECT max("numeroSequencial") + 1 FROM "Proposta"), 2000)
-      WHERE id = 'singleton'
-        AND "proximoNumeroProposta" IS NOT NULL
-        AND "proximoNumeroProposta" > COALESCE((SELECT max("numeroSequencial") + 1 FROM "Proposta"), 2000)
-        AND "proximoNumeroProposta" <= COALESCE((SELECT max("numeroSequencial") + 1 FROM "Proposta"), 2000) + 500`,
-  );
+  // O contador de propostas NÃO é mexido aqui: os testes consomem números da fila real e a rodada inteira o devolve no fim,
+  // sem condição, ao valor guardado no início (`guardarContadorDePropostas` / `devolverContadorDePropostas`, decisão 222).
   await c.query(`DELETE FROM "TabelaPreco" WHERE "tipologiaId" IN (SELECT id FROM "Tipologia" WHERE nome LIKE 'E2E %')`);
   await c.query(`DELETE FROM "ComposicaoInsumo" WHERE "tipologiaId" IN (SELECT id FROM "Tipologia" WHERE nome LIKE 'E2E %')`);
   await c.query(`DELETE FROM "ComposicaoMaoDeObra" WHERE "tipologiaId" IN (SELECT id FROM "Tipologia" WHERE nome LIKE 'E2E %')`);
@@ -468,6 +462,26 @@ export async function definirValorFechadoDaObra(projetoId: string, centavos: num
 
 export async function removerUsuarioE2E(): Promise<void> {
   await comConexao(limpar);
+}
+
+// ----- Contador de propostas: guardado no início da rodada e devolvido no fim, SEM condição (decisão 222) -----
+// A regra do "próximo número livre" pula os números ocupados, então devolver o valor antigo é seguro mesmo que alguém tenha criado
+// uma proposta real durante a rodada. O valor fica num arquivo (a rodada tem vários processos) que é APAGADO ao devolver; se sobrar
+// de uma rodada interrompida, o início da rodada seguinte o sobrescreve.
+const ARQUIVO_DO_CONTADOR = join(process.cwd(), "test-results", "contador-propostas.json");
+
+export async function guardarContadorDePropostas(): Promise<void> {
+  const linha = await comConexao(async (c) => (await c.query<{ proximo: number | null; ano: number | null }>(`SELECT "proximoNumeroProposta" AS proximo, "anoNumeracaoProposta" AS ano FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0]);
+  mkdirSync(join(process.cwd(), "test-results"), { recursive: true });
+  writeFileSync(ARQUIVO_DO_CONTADOR, JSON.stringify({ proximo: linha?.proximo ?? null, ano: linha?.ano ?? null }), "utf8");
+}
+
+/** Devolve o contador ao valor guardado (sem condição) e apaga o arquivo. Sem arquivo, não mexe em nada. */
+export async function devolverContadorDePropostas(): Promise<void> {
+  if (!existsSync(ARQUIVO_DO_CONTADOR)) return;
+  const guardado = JSON.parse(readFileSync(ARQUIVO_DO_CONTADOR, "utf8")) as { proximo: number | null; ano: number | null };
+  await comConexao((c) => c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [guardado.proximo, guardado.ano]));
+  rmSync(ARQUIVO_DO_CONTADOR, { force: true });
 }
 
 export async function definirUsuarioAtivo(ativo: boolean, login: string = USUARIO_E2E.login): Promise<void> {

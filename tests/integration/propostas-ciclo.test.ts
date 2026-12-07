@@ -10,10 +10,19 @@ import { aprovarProposta, construirConteudo, copiarProposta, enviarProposta } fr
 import { reservarNumeroDeProposta } from "@/modules/propostas/servico";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
+import { baseLivreDeFeriado, somarDias } from "./datas-teste";
+import { apagarModelosDeTeste, comModeloDeTeste, criarModeloDeTeste } from "./modelo-etapas-teste";
 
 const PREFIXO = "Int Cic";
 const LOGIN = "int-ciclo";
 const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE_URL);
+
+/** Base de todas as datas deste arquivo: a sexta-feira mais recente (30 dias de folga) cujas datas usadas não sejam feriado cadastrado. */
+const DESLOCAMENTOS = [-8, -3, 0, 7, 12, 18, 22];
+let BASE: string;
+const D = (dias: number) => somarDias(BASE, dias);
+/** Modelo de etapas PRÓPRIO do teste (9 etapas da seed, fora do padrão): o do dono é editável e não é lido aqui. */
+let modeloDeTeste: string;
 
 let usuario: { id: string; nome: string };
 let clienteId: string;
@@ -33,8 +42,7 @@ async function limpar() {
     // Fase 4: agenda e etapas da obra apontam para o projeto (e as parcelas para as etapas, já apagadas acima).
     await c.query(`DELETE FROM "EventoAgenda" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "EtapaProjeto" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
-    await c.query(`DELETE FROM "ModeloEtapaItem" WHERE "modeloId" IN (SELECT id FROM "ModeloEtapas" WHERE nome LIKE $1)`, [`${PREFIXO}%`]);
-    await c.query(`DELETE FROM "ModeloEtapas" WHERE nome LIKE $1`, [`${PREFIXO}%`]);
+    await apagarModelosDeTeste(c, PREFIXO);
     await c.query(`DELETE FROM "ItemPropostaMedida" WHERE "itemId" IN (SELECT id FROM "ItemProposta" WHERE "propostaId" IN (${propostas}))`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "ItemProposta" WHERE "propostaId" IN (${propostas})`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "Tipologia" WHERE nome LIKE $1`, [`${PREFIXO}%`]);
@@ -63,6 +71,9 @@ beforeAll(async () => {
   clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
   tipologiaSemEsquadria = (await prisma.tipologia.create({ data: { nome: `${PREFIXO} Box (sem esquadria)`, templateDescricao: "BOX", exigeEsquadria: false } })).id;
   tipologiaComEsquadria = (await prisma.tipologia.create({ data: { nome: `${PREFIXO} Janela (com esquadria)`, templateDescricao: "JANELA", exigeEsquadria: true } })).id;
+  modeloDeTeste = await criarModeloDeTeste(prisma, PREFIXO);
+  const feriados = datasDeFeriado((await prisma.feriado.findMany({ where: { ativo: true, deletadoEm: null } })).map((f) => ({ data: f.data.toISOString().slice(0, 10), dataFim: f.dataFim ? f.dataFim.toISOString().slice(0, 10) : null, tipo: f.tipo })));
+  BASE = baseLivreDeFeriado(feriados, 5, DESLOCAMENTOS);
 });
 
 afterAll(async () => {
@@ -127,7 +138,7 @@ async function montar(titulo: string, o: Opcoes = {}) {
 }
 
 const aprovar = (propostaId: string, opcaoId: string, extra: { aceitaEm?: string } = {}) =>
-  prisma.$transaction((tx) => aprovarProposta(tx, { usuario, propostaId, opcaoId, forma: "WHATSAPP", aceitaEm: extra.aceitaEm ?? "2026-11-13" }), { timeout: 30_000 });
+  prisma.$transaction((tx) => aprovarProposta(comModeloDeTeste(tx, modeloDeTeste), { usuario, propostaId, opcaoId, forma: "WHATSAPP", aceitaEm: extra.aceitaEm ?? D(0) }), { timeout: 30_000 });
 
 describe("custo de material informado (programa de corte): só interno", () => {
   const sessao = () => usuario as unknown as UsuarioSessao;
@@ -269,7 +280,7 @@ describe("aprovação transacional (R5/R6)", () => {
     const contas = await prisma.contaReceber.findMany({ where: { propostaId: m.propostaId }, orderBy: { ordem: "asc" } });
     expect(contas.map((c) => c.valorCentavos)).toEqual([991500, 495750, 495750]);
     expect(contas.map((c) => c.status)).toEqual(["ABERTA", "AGUARDANDO_GATILHO", "AGUARDANDO_GATILHO"]);
-    expect(contas[0].vencimento?.toISOString().slice(0, 10)).toBe("2026-11-13");
+    expect(contas[0].vencimento?.toISOString().slice(0, 10)).toBe(D(0));
     expect(contas[1].vencimento).toBeNull();
     expect(contas.every((c) => !c.comNotaFiscal)).toBe(true);
 
@@ -365,9 +376,9 @@ describe("aprovação transacional (R5/R6)", () => {
   });
 });
 
-/** Itens ativos do modelo de etapas padrão (o que a aprovação usa), na ordem. */
+/** Itens ativos do modelo de etapas DO TESTE (o que a aprovação usa aqui, via `comModeloDeTeste`), na ordem. */
 const itensDoModeloPadrao = () =>
-  prisma.modeloEtapaItem.findMany({ where: { deletadoEm: null, ativo: true, modelo: { padrao: true, deletadoEm: null } }, orderBy: { ordem: "asc" } });
+  prisma.modeloEtapaItem.findMany({ where: { deletadoEm: null, ativo: true, modeloId: modeloDeTeste }, orderBy: { ordem: "asc" } });
 const etapasDaObra = (projetoId: string) => prisma.etapaProjeto.findMany({ where: { projetoId, deletadoEm: null }, orderBy: { ordem: "asc" } });
 const dia = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
 
@@ -385,7 +396,7 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
     expect(etapas.every((e) => e.status === "PENDENTE")).toBe(true);
 
     const medicao = etapas.find((e) => e.tipo === "MEDICAO_EXATA")!;
-    expect(dia(medicao.fimPrevisto)).toBe("2026-11-13"); // sem medição agendada: parte do aceite
+    expect(dia(medicao.fimPrevisto)).toBe(D(0)); // sem medição agendada: parte do aceite
     expect(medicao.provisoria).toBe(true);
     for (const e of etapas.filter((x) => x.tipo !== "MEDICAO_EXATA")) {
       expect([e.inicioPrevisto, e.fimPrevisto], e.tipo).toEqual([null, null]); // sem prazo, nada de data inventada
@@ -407,17 +418,17 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
 
     const feriados = datasDeFeriado((await prisma.feriado.findMany({ where: { ativo: true, deletadoEm: null } })).map((f) => ({ data: dia(f.data)!, dataFim: dia(f.dataFim), tipo: f.tipo })));
     const etapas = await etapasDaObra(m.projetoId);
-    expect(dia(etapas[0].fimPrevisto)).toBe("2026-11-13");
+    expect(dia(etapas[0].fimPrevisto)).toBe(D(0));
     expect(etapas.every((e) => e.provisoria)).toBe(true);
 
     // As datas seguem em sequência e a última coincide com o prazo total contado da medição.
-    let anterior = "2026-11-13";
+    let anterior = D(0);
     for (const e of etapas.slice(1)) {
       expect(dia(e.inicioPrevisto)! >= anterior, e.tipo).toBe(true);
       expect(dia(e.fimPrevisto)! >= dia(e.inicioPrevisto)!, e.tipo).toBe(true);
       anterior = dia(e.fimPrevisto)!;
     }
-    expect(anterior).toBe(somarDiasDoTipo("2026-11-13", 12, cfg.tipoDias, feriados));
+    expect(anterior).toBe(somarDiasDoTipo(D(0), 12, cfg.tipoDias, feriados));
   });
 
   it("prazo total simples guarda o máximo (20 a 35 dias = 35)", async () => {
@@ -428,7 +439,7 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
     const cfg = await prisma.configuracaoEmpresa.findUniqueOrThrow({ where: { id: "singleton" }, select: { tipoDias: true } });
     const feriados = datasDeFeriado((await prisma.feriado.findMany({ where: { ativo: true, deletadoEm: null } })).map((f) => ({ data: dia(f.data)!, dataFim: dia(f.dataFim), tipo: f.tipo })));
     const etapas = await etapasDaObra(m.projetoId);
-    expect(dia(etapas[etapas.length - 1].fimPrevisto)).toBe(somarDiasDoTipo("2026-11-13", 35, cfg.tipoDias, feriados));
+    expect(dia(etapas[etapas.length - 1].fimPrevisto)).toBe(somarDiasDoTipo(D(0), 35, cfg.tipoDias, feriados));
   });
 
   it("a medição exata agendada (e não cancelada) é a base das datas provisórias", async () => {
@@ -436,13 +447,13 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
     // Uma medição cancelada antes e outra agendada depois: vale a agendada.
     await prisma.eventoAgenda.createMany({
       data: [
-        { tipo: "MEDICAO_EXATA", inicio: new Date("2026-11-20T13:00:00Z"), fim: new Date("2026-11-20T14:00:00Z"), projetoId: m.projetoId, status: "CANCELADO" },
-        { tipo: "MEDICAO_EXATA", inicio: new Date("2026-12-01T13:00:00Z"), fim: new Date("2026-12-01T14:00:00Z"), projetoId: m.projetoId, status: "AGENDADO" },
+        { tipo: "MEDICAO_EXATA", inicio: new Date(`${D(7)}T13:00:00Z`), fim: new Date(`${D(7)}T14:00:00Z`), projetoId: m.projetoId, status: "CANCELADO" },
+        { tipo: "MEDICAO_EXATA", inicio: new Date(`${D(18)}T13:00:00Z`), fim: new Date(`${D(18)}T14:00:00Z`), projetoId: m.projetoId, status: "AGENDADO" },
       ],
     });
     await aprovar(m.propostaId, m.opcaoId);
     const etapas = await etapasDaObra(m.projetoId);
-    expect(dia(etapas.find((e) => e.tipo === "MEDICAO_EXATA")!.fimPrevisto)).toBe("2026-12-01");
+    expect(dia(etapas.find((e) => e.tipo === "MEDICAO_EXATA")!.fimPrevisto)).toBe(D(18));
   });
 
   it("obra só com box e guarda-corpo: etapas de esquadria dispensadas e a parcela do material liberada no aceite", async () => {
@@ -468,7 +479,7 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
       if (etapa?.status === "DISPENSADA") {
         liberadas++;
         expect(c).toMatchObject({ status: "ABERTA", etapaProjetoId: etapa.id });
-        expect(dia(c.vencimento)).toBe("2026-11-13");
+        expect(dia(c.vencimento)).toBe(D(0));
       } else {
         expect(c.status).toBe("AGUARDANDO_GATILHO");
       }
@@ -489,7 +500,7 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
     await aprovar(m.propostaId, m.opcaoId);
     const antes = await etapasDaObra(m.projetoId);
     const r = await prisma.$transaction((tx) =>
-      gerarEtapasDaObra(tx, { projetoId: m.projetoId, propostaId: m.propostaId, opcaoId: m.opcaoId, usuario, aceitaEm: "2026-11-13", prazo: { modo: "NENHUM", tipoDias: "UTEIS" } }),
+      gerarEtapasDaObra(comModeloDeTeste(tx, modeloDeTeste), { projetoId: m.projetoId, propostaId: m.propostaId, opcaoId: m.opcaoId, usuario, aceitaEm: D(0), prazo: { modo: "NENHUM", tipoDias: "UTEIS" } }),
     );
     expect(r).toMatchObject({ jaExistiam: true, criadas: 0 });
     expect((await etapasDaObra(m.projetoId)).map((e) => e.id)).toEqual(antes.map((e) => e.id));
@@ -500,12 +511,12 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
     await aprovar(m.propostaId, m.opcaoId);
     const antes = await etapasDaObra(m.projetoId);
     await prisma.$transaction((tx) =>
-      gerarEtapasDaObra(tx, {
+      gerarEtapasDaObra(comModeloDeTeste(tx, modeloDeTeste), {
         projetoId: m.projetoId,
         propostaId: m.propostaId,
         opcaoId: m.opcaoId,
         usuario,
-        aceitaEm: "2026-11-20",
+        aceitaEm: D(7),
         prazo: { modo: "TOTAL", totalMinDias: 20, totalMaxDias: 35, materialDias: null, execucaoDias: null, vidrosDias: null, tipoDias: "CORRIDOS" },
       }),
     );
@@ -515,7 +526,7 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
 
     // Já com prazo, uma terceira parte não o sobrescreve.
     await prisma.$transaction((tx) =>
-      gerarEtapasDaObra(tx, { projetoId: m.projetoId, propostaId: m.propostaId, opcaoId: m.opcaoId, usuario, aceitaEm: "2026-11-25", prazo: { modo: "TOTAL", totalMaxDias: 99, tipoDias: "UTEIS" } }),
+      gerarEtapasDaObra(comModeloDeTeste(tx, modeloDeTeste), { projetoId: m.projetoId, propostaId: m.propostaId, opcaoId: m.opcaoId, usuario, aceitaEm: D(12), prazo: { modo: "TOTAL", totalMaxDias: 99, tipoDias: "UTEIS" } }),
     );
     expect(await prisma.projeto.findUniqueOrThrow({ where: { id: m.projetoId } })).toMatchObject({ prazoDias: 35, tipoDiasPrazo: "CORRIDOS" });
   });
@@ -527,10 +538,10 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
     const etapas = await etapasDaObra(m.projetoId);
     const dasEtapas = (gatilho: string) => etapas.find((e) => e.liberaGatilho === gatilho)!;
     // O material foi entregue ANTES do aceite da segunda parte; a instalação terminou DEPOIS dele.
-    await prisma.etapaProjeto.update({ where: { id: dasEtapas("ENTREGA_MATERIAL").id }, data: { status: "CONCLUIDA", inicioReal: new Date("2026-11-05T00:00:00Z"), fimReal: new Date("2026-11-10T00:00:00Z") } });
-    await prisma.etapaProjeto.update({ where: { id: dasEtapas("ENTREGA_E_INSTALACAO").id }, data: { status: "CONCLUIDA", inicioReal: new Date("2026-12-01T00:00:00Z"), fimReal: new Date("2026-12-05T00:00:00Z") } });
+    await prisma.etapaProjeto.update({ where: { id: dasEtapas("ENTREGA_MATERIAL").id }, data: { status: "CONCLUIDA", inicioReal: new Date(`${D(-8)}T00:00:00Z`), fimReal: new Date(`${D(-3)}T00:00:00Z`) } });
+    await prisma.etapaProjeto.update({ where: { id: dasEtapas("ENTREGA_E_INSTALACAO").id }, data: { status: "CONCLUIDA", inicioReal: new Date(`${D(18)}T00:00:00Z`), fimReal: new Date(`${D(22)}T00:00:00Z`) } });
     // As parcelas da primeira parte já foram abertas quando as etapas terminaram (aqui as etapas foram mexidas direto no banco).
-    await prisma.contaReceber.updateMany({ where: { projetoId: m.projetoId, status: "AGUARDANDO_GATILHO" }, data: { status: "ABERTA", vencimento: new Date("2026-11-10T00:00:00Z") } });
+    await prisma.contaReceber.updateMany({ where: { projetoId: m.projetoId, status: "AGUARDANDO_GATILHO" }, data: { status: "ABERTA", vencimento: new Date(`${D(-3)}T00:00:00Z`) } });
     // Parcelas da segunda parte (extras), aguardando os dois gatilhos.
     const nova = (ordem: number, descricao: string, gatilho: "ENTREGA_MATERIAL" | "ENTREGA_E_INSTALACAO") =>
       prisma.contaReceber.create({ data: { projetoId: m.projetoId, clienteId: projeto.clienteId, ordem, descricao, valorCentavos: 10000, gatilho, status: "AGUARDANDO_GATILHO" } });
@@ -538,14 +549,14 @@ describe("etapas da obra geradas na aprovação (R5 → R7)", () => {
     const final = await nova(92, "Extras — vidros", "ENTREGA_E_INSTALACAO");
 
     const gerar = () =>
-      prisma.$transaction((tx) => gerarEtapasDaObra(tx, { projetoId: m.projetoId, propostaId: m.propostaId, opcaoId: m.opcaoId, usuario, aceitaEm: "2026-11-20", prazo: { modo: "NENHUM", tipoDias: "UTEIS" } }));
+      prisma.$transaction((tx) => gerarEtapasDaObra(comModeloDeTeste(tx, modeloDeTeste), { projetoId: m.projetoId, propostaId: m.propostaId, opcaoId: m.opcaoId, usuario, aceitaEm: D(7), prazo: { modo: "NENHUM", tipoDias: "UTEIS" } }));
     expect(await gerar()).toMatchObject({ jaExistiam: true, criadas: 0, parcelasLiberadas: 2 });
 
     const [a, b] = await Promise.all([material, final].map((c) => prisma.contaReceber.findUniqueOrThrow({ where: { id: c.id } })));
     expect(a).toMatchObject({ status: "ABERTA", etapaProjetoId: dasEtapas("ENTREGA_MATERIAL").id });
-    expect(dia(a.vencimento)).toBe("2026-11-20"); // a etapa terminou antes do aceite: vence no aceite
+    expect(dia(a.vencimento)).toBe(D(7)); // a etapa terminou antes do aceite: vence no aceite
     expect(b).toMatchObject({ status: "ABERTA", etapaProjetoId: dasEtapas("ENTREGA_E_INSTALACAO").id });
-    expect(dia(b.vencimento)).toBe("2026-12-05"); // a etapa terminou depois: vence na conclusão
+    expect(dia(b.vencimento)).toBe(D(22)); // a etapa terminou depois: vence na conclusão
     expect(await prisma.tarefa.count({ where: { projetoId: m.projetoId, tipo: "COBRAR_PARCELA", chaveUnica: { in: [`cobranca:${material.id}`, `cobranca:${final.id}`] } } })).toBe(2);
 
     // Repetir não abre nada de novo.

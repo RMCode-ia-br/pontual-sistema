@@ -17,6 +17,9 @@ import { desfazerAprovacao, reabrirRevisao, trocarAprovacao } from "@/modules/pr
 import { reservarNumeroDeProposta } from "@/modules/propostas/servico";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
+import { datasDeFeriado } from "@/lib/dominio/dias-uteis";
+import { baseLivreDeFeriado, somarDias } from "./datas-teste";
+import { apagarModelosDeTeste, comModeloDeTeste, criarModeloDeTeste } from "./modelo-etapas-teste";
 
 /**
  * Fase 7A.1: desfazer, trocar e reabrir a aprovação de proposta. Só toca registros com o prefixo "Int Desf"
@@ -25,6 +28,13 @@ import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
 const PREFIXO = "Int Desf";
 const LOGIN = "int-desfazer";
 const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE_URL);
+
+/** Base das datas deste arquivo (as de 2020 são meses isolados de propósito): a segunda-feira mais recente (30 dias de folga) cujas datas usadas não sejam feriado cadastrado. */
+const DESLOCAMENTOS = [-6, -4, 0, 1, 15];
+let BASE: string;
+const D = (dias: number) => somarDias(BASE, dias);
+/** Modelo de etapas PRÓPRIO do teste (9 etapas da seed, fora do padrão): o do dono é editável e não é lido aqui. */
+let modeloDeTeste: string;
 
 let usuario: { id: string; nome: string };
 let clienteId: string;
@@ -53,6 +63,7 @@ async function limpar() {
     await c.query(`DELETE FROM "ContaReceber" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "EventoAgenda" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "EtapaProjeto" WHERE "projetoId" IN (${projetos})`, [`${PREFIXO}%`]);
+    await apagarModelosDeTeste(c, PREFIXO);
     await c.query(`DELETE FROM "ItemPropostaMedida" WHERE "itemId" IN (SELECT id FROM "ItemProposta" WHERE "propostaId" IN (${propostas}))`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "ItemProposta" WHERE "propostaId" IN (${propostas})`, [`${PREFIXO}%`]);
     await c.query(`DELETE FROM "PropostaParcela" WHERE "propostaId" IN (${propostas})`, [`${PREFIXO}%`]);
@@ -86,6 +97,9 @@ beforeAll(async () => {
   categoriaReceitaId = (await prisma.categoriaFinanceira.create({ data: { nome: `${PREFIXO} Receita`, tipo: "RECEITA" } })).id;
   fornecedorId = (await prisma.fornecedor.create({ data: { razaoSocial: `${PREFIXO} Fornecedor` } })).id;
   produtoId = (await prisma.produto.create({ data: { codigo: "INT-DESF-1", descricao: `${PREFIXO} Produto` } })).id;
+  modeloDeTeste = await criarModeloDeTeste(prisma, PREFIXO);
+  const feriados = datasDeFeriado((await prisma.feriado.findMany({ where: { ativo: true, deletadoEm: null } })).map((f) => ({ data: f.data.toISOString().slice(0, 10), dataFim: f.dataFim ? f.dataFim.toISOString().slice(0, 10) : null, tipo: f.tipo })));
+  BASE = baseLivreDeFeriado(feriados, 1, DESLOCAMENTOS);
 });
 
 afterAll(async () => {
@@ -133,8 +147,8 @@ async function montar(titulo: string, valores: number[] = [1200000, 80000], praz
 
 const enviar = (propostaId: string) => prisma.$transaction((tx) => enviarProposta(tx, { usuario, propostaId }));
 const revisar = (origemId: string) => prisma.$transaction((tx) => copiarProposta(tx, { usuarioId: usuario.id, origemId, modo: "REVISAO" }));
-const aprovar = (propostaId: string, opcaoId: string, aceitaEm = "2026-11-16") =>
-  prisma.$transaction((tx) => aprovarProposta(tx, { usuario, propostaId, opcaoId, forma: "WHATSAPP", aceitaEm }), { timeout: 30_000 });
+const aprovar = (propostaId: string, opcaoId: string, aceitaEm = D(0)) =>
+  prisma.$transaction((tx) => aprovarProposta(comModeloDeTeste(tx, modeloDeTeste), { usuario, propostaId, opcaoId, forma: "WHATSAPP", aceitaEm }), { timeout: 30_000 });
 
 describe("reprodução do caso real 2003-26: aprovar a original com a revisão ainda em rascunho", () => {
   it("o estado final é o relatado: original aprovada, revisão substituída, parcelas e tarefas da original, sem como voltar", async () => {
@@ -154,7 +168,7 @@ describe("reprodução do caso real 2003-26: aprovar a original com a revisão a
 
     const projeto = await prisma.projeto.findUniqueOrThrow({ where: { id: m.projetoId } });
     expect(projeto).toMatchObject({ status: "APROVADO", valorFechadoCentavos: 1280000 });
-    expect(projeto.dataFechamento?.toISOString().slice(0, 10)).toBe("2026-11-16");
+    expect(projeto.dataFechamento?.toISOString().slice(0, 10)).toBe(D(0));
 
     const contas = await prisma.contaReceber.findMany({ where: { projetoId: m.projetoId }, orderBy: { ordem: "asc" } });
     expect(contas.map((c) => [c.propostaId, c.ordem, c.valorCentavos, c.status])).toEqual([
@@ -219,8 +233,8 @@ describe("desfazer a aprovação", () => {
     await enviar(m.propostaId);
     const enviadaEm = (await prisma.proposta.findUniqueOrThrow({ where: { id: m.propostaId } })).enviadaEm;
     await aprovar(m.propostaId, m.opcaoId);
-    // Pré-condição: a aprovação gerou etapas (depende do modelo de etapas padrão semeado; se faltar, o teste avisa aqui).
-    expect(await prisma.etapaProjeto.count({ where: { projetoId: m.projetoId, deletadoEm: null } }), "o modelo de etapas padrão precisa estar semeado").toBeGreaterThan(0);
+    // Pré-condição: a aprovação gerou etapas (do modelo de etapas PRÓPRIO do teste, não do padrão do dono).
+    expect(await prisma.etapaProjeto.count({ where: { projetoId: m.projetoId, deletadoEm: null } }), "o modelo de etapas do teste precisa gerar etapas").toBeGreaterThan(0);
 
     const r = await desfazer(m.propostaId, { motivo: "Aprovei a original por engano" });
     expect(r).toMatchObject({ statusDaDesfeita: "ENVIADA", parcelasCanceladas: 2, tarefasCanceladas: 1, valorFechadoCentavos: null, faseDoProjeto: "PROPOSTA_ENVIADA", reaberta: null });
@@ -304,7 +318,7 @@ describe("desfazer a aprovação", () => {
     await enviar(m.propostaId);
     await aprovar(m.propostaId, m.opcaoId);
     const etapa = await prisma.etapaProjeto.findFirstOrThrow({ where: { projetoId: m.projetoId, deletadoEm: null, status: "PENDENTE" }, orderBy: { ordem: "asc" } });
-    await prisma.etapaProjeto.update({ where: { id: etapa.id }, data: { status: "EM_ANDAMENTO", inicioReal: new Date("2026-11-17T00:00:00Z") } });
+    await prisma.etapaProjeto.update({ where: { id: etapa.id }, data: { status: "EM_ANDAMENTO", inicioReal: new Date(`${D(1)}T00:00:00Z`) } });
 
     await expect(desfazer(m.propostaId)).rejects.toThrow(new RegExp(`etapa "${etapa.nome}" já andou`));
     await prisma.etapaProjeto.update({ where: { id: etapa.id }, data: { status: "PENDENTE", inicioReal: null } });
@@ -316,7 +330,7 @@ describe("desfazer a aprovação", () => {
     await enviar(m.propostaId);
     await aprovar(m.propostaId, m.opcaoId);
     await prisma.compra.create({ data: { numero: proximoNumeroDeCompra++, fornecedorId, destino: "OBRA", projetoId: m.projetoId, status: "PEDIDO" } });
-    await prisma.movimentoEstoque.create({ data: { produtoId, tipo: "SAIDA_OBRA", quantidade: 2, data: new Date("2026-11-17T00:00:00Z"), projetoId: m.projetoId } });
+    await prisma.movimentoEstoque.create({ data: { produtoId, tipo: "SAIDA_OBRA", quantidade: 2, data: new Date(`${D(1)}T00:00:00Z`), projetoId: m.projetoId } });
 
     const erro = await desfazer(m.propostaId).then(
       () => "",
@@ -329,10 +343,10 @@ describe("desfazer a aprovação", () => {
 
   it.each([
     ["foto de obra", /tem 1 foto/, async (projetoId: string) => { await prisma.anexo.create({ data: { entidadeTipo: "Projeto", entidadeId: projetoId, categoria: "foto-obra", nome: "foto.jpg", caminho: `${PREFIXO}/${projetoId}/foto.jpg`, mime: "image/jpeg", tamanhoBytes: 10 } }); }],
-    ["agendamento de instalação", /agendamento de instalação em \d{2}\/\d{2}\/\d{4}/, async (projetoId: string) => { await prisma.eventoAgenda.create({ data: { tipo: "INSTALACAO", inicio: new Date("2026-12-01T12:00:00Z"), fim: new Date("2026-12-01T14:00:00Z"), projetoId, status: "AGENDADO" } }); }],
-    ["despesa lançada na obra", /1 despesa lançada/, async (projetoId: string) => { await prisma.lancamento.create({ data: { data: new Date("2026-11-16T00:00:00Z"), tipo: "SAIDA", valorCentavos: 1000, contaFinanceiraId, descricao: `${PREFIXO} despesa`, projetoId } }); }],
-    ["registro de sucata", /1 registro de sucata/, async (projetoId: string) => { await prisma.movimentoSucata.create({ data: { tipo: "GERACAO", data: new Date("2026-11-16T00:00:00Z"), pesoKg: "1.500", projetoId } }); }],
-    ["pausa registrada", /1 pausa registrada/, async (projetoId: string) => { const motivo = await prisma.motivoBloqueio.create({ data: { nome: `${PREFIXO} motivo ${projetoId}` } }); await prisma.pausaProjeto.create({ data: { projetoId, inicio: new Date("2026-11-16T00:00:00Z"), motivoBloqueioId: motivo.id, justificada: true } }); }],
+    ["agendamento de instalação", /agendamento de instalação em \d{2}\/\d{2}\/\d{4}/, async (projetoId: string) => { await prisma.eventoAgenda.create({ data: { tipo: "INSTALACAO", inicio: new Date(`${D(15)}T12:00:00Z`), fim: new Date(`${D(15)}T14:00:00Z`), projetoId, status: "AGENDADO" } }); }],
+    ["despesa lançada na obra", /1 despesa lançada/, async (projetoId: string) => { await prisma.lancamento.create({ data: { data: new Date(`${D(0)}T00:00:00Z`), tipo: "SAIDA", valorCentavos: 1000, contaFinanceiraId, descricao: `${PREFIXO} despesa`, projetoId } }); }],
+    ["registro de sucata", /1 registro de sucata/, async (projetoId: string) => { await prisma.movimentoSucata.create({ data: { tipo: "GERACAO", data: new Date(`${D(0)}T00:00:00Z`), pesoKg: "1.500", projetoId } }); }],
+    ["pausa registrada", /1 pausa registrada/, async (projetoId: string) => { const motivo = await prisma.motivoBloqueio.create({ data: { nome: `${PREFIXO} motivo ${projetoId}` } }); await prisma.pausaProjeto.create({ data: { projetoId, inicio: new Date(`${D(0)}T00:00:00Z`), motivoBloqueioId: motivo.id, justificada: true } }); }],
   ])("bloqueado por %s (a consulta real, não só a regra pura)", async (_nome, texto, criar) => {
     const m = await montar(`Bloqueio ${_nome}`);
     await enviar(m.propostaId);
@@ -525,8 +539,8 @@ describe('"partes": desfazer uma parte e manter a outra', () => {
       return { id: p.id, opcaoId: p.opcoes[0].id };
     });
     await enviar(parte2.id);
-    await aprovar(a.propostaId, a.opcaoId, "2026-11-10");
-    await aprovar(parte2.id, parte2.opcaoId, "2026-11-12");
+    await aprovar(a.propostaId, a.opcaoId, D(-6));
+    await aprovar(parte2.id, parte2.opcaoId, D(-4));
     expect((await prisma.projeto.findUniqueOrThrow({ where: { id: a.projetoId } })).valorFechadoCentavos).toBe(1280000 + 300000);
     const etapasAntes = await prisma.etapaProjeto.count({ where: { projetoId: a.projetoId, deletadoEm: null } });
 
@@ -534,7 +548,7 @@ describe('"partes": desfazer uma parte e manter a outra', () => {
     expect(r).toMatchObject({ valorFechadoCentavos: 1280000, faseDoProjeto: "APROVADO", etapasRemovidas: 0, parcelasCanceladas: 1 });
     const projeto = await prisma.projeto.findUniqueOrThrow({ where: { id: a.projetoId } });
     expect(projeto).toMatchObject({ status: "APROVADO", valorFechadoCentavos: 1280000 });
-    expect(dia(projeto.dataFechamento)).toBe("2026-11-10");
+    expect(dia(projeto.dataFechamento)).toBe(D(-6));
     expect(await prisma.etapaProjeto.count({ where: { projetoId: a.projetoId, deletadoEm: null } })).toBe(etapasAntes);
     expect(await prisma.contaReceber.count({ where: { propostaId: a.propostaId, deletadoEm: null } })).toBe(2); // a parte 1 segue intacta
   });
@@ -563,7 +577,7 @@ describe("Lixeira: o que o desfazer exclui não aparece nem volta", () => {
 // ------------------------------------------------------------------------------------------------------------------
 
 const trocar = (deId: string, paraId: string, opcaoId: string, extra: { aceitaEm?: string; motivo?: string } = {}) =>
-  prisma.$transaction((tx) => trocarAprovacao(tx, { usuario, deId, paraId, opcaoId, forma: "WHATSAPP", aceitaEm: extra.aceitaEm ?? "2026-11-16", motivo: extra.motivo ?? "Aprovei a original por engano" }), { timeout: 30_000 });
+  prisma.$transaction((tx) => trocarAprovacao(comModeloDeTeste(tx, modeloDeTeste), { usuario, deId, paraId, opcaoId, forma: "WHATSAPP", aceitaEm: extra.aceitaEm ?? D(0), motivo: extra.motivo ?? "Aprovei a original por engano" }), { timeout: 30_000 });
 
 /** A revisão em rascunho do caso real: outro valor e outro prazo (por etapa). */
 async function ajustarRevisao(revId: string, valores: number[], prazo: PrazoDaProposta = PRAZO_DA_REVISAO) {
@@ -591,7 +605,7 @@ describe("trocar a aprovação (desfazer a original e aprovar a revisão, numa t
 
     const projeto = await prisma.projeto.findUniqueOrThrow({ where: { id: c.projetoId } });
     expect(projeto).toMatchObject({ status: "APROVADO", valorFechadoCentavos: 1080000 });
-    expect(dia(projeto.dataFechamento)).toBe("2026-11-16");
+    expect(dia(projeto.dataFechamento)).toBe(D(0));
     expect(await prisma.historicoFaseProjeto.count({ where: { projetoId: c.projetoId } })).toBe(fasesAntes); // sem estado intermediário
 
     const vivas = await prisma.contaReceber.findMany({ where: { projetoId: c.projetoId, deletadoEm: null }, orderBy: { ordem: "asc" } });
@@ -681,7 +695,7 @@ describe("prévias: o que a tela mostra bate com o que acontece", () => {
     const c = await cenarioDoEngano("Prévia desfazer");
     const p = await previaDoDesfazer(prisma, c.propostaId);
     expect(p).toMatchObject({ aprovada: true, bloqueios: [] });
-    expect(p.aceite).toMatchObject({ aceitaEm: "2026-11-16", forma: "WHATSAPP", valorCentavos: 1280000 });
+    expect(p.aceite).toMatchObject({ aceitaEm: D(0), forma: "WHATSAPP", valorCentavos: 1280000 });
     expect(p.efeitos).toMatchObject({ parcelas: 2, tarefas: 1, valorFechadoDepoisCentavos: null, faseDepois: "PROPOSTA_ENVIADA", etapasMantidasPorOutraParte: false });
     expect(p.efeitos.etapasRemovidas).toBeGreaterThan(0);
     expect(p.revisoes).toEqual([expect.objectContaining({ id: c.revId, revisao: 1, voltaComo: "RASCUNHO" })]);
@@ -706,7 +720,7 @@ describe("prévias: o que a tela mostra bate com o que acontece", () => {
     await ajustarRevisao(c.revId, [1000000, 80000], PRAZO_DA_REVISAO);
 
     const p = await previaDaTroca(prisma, { deId: c.propostaId, paraId: c.revId });
-    expect(p).toMatchObject({ erro: null, bloqueios: [], problemasDaRevisao: [], deRotulo: "original", paraRotulo: "Rev. 1", aceite: { aceitaEm: "2026-11-16", forma: "WHATSAPP" } });
+    expect(p).toMatchObject({ erro: null, bloqueios: [], problemasDaRevisao: [], deRotulo: "original", paraRotulo: "Rev. 1", aceite: { aceitaEm: D(0), forma: "WHATSAPP" } });
     expect(p.opcoes).toEqual([expect.objectContaining({ id: c.revOpcaoId, totalCentavos: 1080000 })]);
     expect(p.opcaoPadraoId).toBe(c.revOpcaoId);
     expect(p.parcelas.antes.map((x) => x.valorCentavos)).toEqual([640000, 640000]);
@@ -765,7 +779,7 @@ describe("indicadores depois de desfazer e de trocar (Vendido pela data do aceit
     expect((await listarVendas(JUN)).linhas.some((l) => l.id === m.propostaId)).toBe(true);
 
     // Desfazer: foi engano de operação, deixa de contar (decisão 126).
-    const previa = await previaDoDesfazer(prisma, m.propostaId, new Date("2026-11-16T12:00:00Z"));
+    const previa = await previaDoDesfazer(prisma, m.propostaId, new Date(`${D(0)}T12:00:00Z`));
     expect(previa.avisoDeMes).toContain("junho/2020");
     await desfazer(m.propostaId, { reabrirId: rev.id });
     f = await foto();
