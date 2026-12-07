@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import type { TipoDesenho } from "@/lib/dominio/desenho";
 import { montarSecoes } from "@/lib/dominio/estrutura-proposta";
 import { calcularAlternativa } from "@/lib/dominio/alternativas-pagamento";
-import { calcularTotais, percentualParaPontosBase } from "@/lib/dominio/preco";
+import { percentualParaPontosBase } from "@/lib/dominio/preco";
 import { formatarMoeda } from "@/lib/formatadores";
 import { aoColarMoeda, centavosParaCampo, mascararMoeda } from "@/lib/formatadores/mascaras";
 import { useProtecaoDeSaida } from "@/lib/hooks/usar-protecao-de-saida";
@@ -24,9 +24,11 @@ import { salvarProposta } from "../actions/propostas";
 import { DICA_DADOS_PAGAMENTO, EXEMPLO_DADOS_PAGAMENTO, LIMITE_DADOS_PAGAMENTO } from "../schemas";
 import type { ItemSer, OpcoesEditor, PropostaSer } from "../tipos";
 import { DialogoItem } from "./dialogo-item";
-import { alternativaDeSer, entradaDeAlternativa, FormasDePagamentoExtras, type LinhaAlternativa } from "./formas-de-pagamento-extras";
+import { FormasDePagamentoExtras, type LinhaAlternativa } from "./formas-de-pagamento-extras";
 import { entradaDeParcela, linhaDeParcela, LinhasDeParcelas, pct, type LinhaParcela } from "./linhas-de-parcelas";
 import { PainelTotais } from "./painel-totais";
+import { QuadroAPrazo } from "./quadro-a-prazo";
+import { alternativasParaSalvar, limiteDeFormasAtingido, problemaDoParcelamento, referenciasDasOpcoes, separarFormas, type LinhaParcelamento } from "../parcelamento-editor";
 
 type Props = { proposta: PropostaSer; opcoes: OpcoesEditor; somenteLeitura?: boolean; temMedidasDaVisita: boolean };
 
@@ -72,7 +74,10 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
     observacoesInternas: proposta.observacoesInternas ?? "",
   }));
   const [parcelas, setParcelas] = useState<LinhaParcela[]>(() => proposta.parcelas.map((p) => linhaDeParcela(p)));
-  const [alternativas, setAlternativas] = useState<LinhaAlternativa[]>(() => proposta.alternativas.map(alternativaDeSer));
+  // Formas de cartão em uma parcela de 100% com base que divide certo entram no quadro "À prazo" (o total não muda; nada é gravado até salvar).
+  const [formasIniciais] = useState(() => separarFormas(proposta.alternativas, proposta.opcoes, referenciasDasOpcoes(proposta, proposta.comNotaFiscal, proposta.acrescimoNotaPb)));
+  const [parcelamentos, setParcelamentos] = useState<LinhaParcelamento[]>(formasIniciais.parcelamentos);
+  const [alternativas, setAlternativas] = useState<LinhaAlternativa[]>(formasIniciais.extras);
   const [erroSalvar, setErroSalvar] = useState<string | null>(null);
   const [errosCampo, setErrosCampo] = useState<Record<string, string>>({});
 
@@ -128,6 +133,13 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
   function salvar() {
     setErroSalvar(null);
     setErrosCampo({});
+    for (const p of parcelamentos) {
+      const problema = problemaDoParcelamento(p, proposta.opcoes);
+      if (problema) {
+        setErroSalvar(problema);
+        return;
+      }
+    }
     iniciar(async () => {
       const r = await salvarProposta({
         id: proposta.id,
@@ -136,7 +148,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
         comNotaFiscal: f.comNotaFiscal,
         notas: f.notas.split("\n").map((n) => n.trim()).filter(Boolean),
         parcelas: parcelas.map(entradaDeParcela),
-        alternativas: alternativas.map(entradaDeAlternativa),
+        alternativas: alternativasParaSalvar(parcelamentos, alternativas, proposta.opcoes),
       });
       if (r.ok) {
         setSujo(false);
@@ -162,7 +174,12 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
   }));
   const pbNota = percentualParaPontosBase(f.acrescimoNota) ?? 0;
   // Valor de cada opção (itens − desconto), o ponto de partida do ajuste de cada forma de pagamento.
-  const referencias = Object.fromEntries(calcularTotais(totaisItens.map((i) => ({ opcaoId: i.opcaoId, precoTotalCentavos: i.precoTotalCentavos, medidas: [] })), proposta.opcoes, f.comNotaFiscal, pbNota).map((t) => [t.opcaoId, t.baseCentavos]));
+  const referencias = referenciasDasOpcoes(proposta, f.comNotaFiscal, pbNota);
+  const temOutrasFormas = alternativas.length + parcelamentos.length > 0;
+  const mudarParcelamentos = (fn: (a: LinhaParcelamento[]) => LinhaParcelamento[]) => {
+    setParcelamentos(fn);
+    setSujo(true);
+  };
   const mudarAlternativas = (fn: (a: LinhaAlternativa[]) => LinhaAlternativa[]) => {
     setAlternativas(fn);
     setSujo(true);
@@ -436,7 +453,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
               {opcoes.condicoes.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
             </Selecao>
           </label>
-          {alternativas.length > 0 ? (
+          {temOutrasFormas ? (
             <div className="grid gap-2 rounded-lg border border-dashed p-3">
               <label className="grid gap-1 text-sm sm:max-w-sm">
                 Nome desta forma (a principal)
@@ -453,7 +470,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
           ) : (
             <LinhasDeParcelas linhas={parcelas} somenteLeitura={L} aoMudar={mudarParcelas} />
           )}
-          {alternativas.length > 0 ? (
+          {temOutrasFormas ? (
             <div className="grid gap-1 text-sm">
               {proposta.opcoes.map((o) => {
                 const ref = referencias[o.id] ?? 0;
@@ -463,10 +480,12 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
             </div>
           ) : null}
 
+          <QuadroAPrazo parcelamentos={parcelamentos} aoMudar={mudarParcelamentos} opcoesDaProposta={proposta.opcoes.map((o) => ({ id: o.id, nome: o.nome }))} referencias={referencias} comNotaFiscal={f.comNotaFiscal} acrescimoNotaPb={pbNota} somenteLeitura={L} cheio={limiteDeFormasAtingido(parcelamentos.length, alternativas.length)} convertidas={formasIniciais.convertidas} />
+
           <div className="grid gap-3 border-t pt-3">
             <h3 className="text-sm font-semibold">Outras formas de pagamento</h3>
             <p className="text-muted-foreground text-xs">Ofereça mais de uma forma (à vista com desconto, cartão em vezes...). Na aprovação você escolhe a que o cliente fechou.</p>
-            <FormasDePagamentoExtras alternativas={alternativas} aoMudar={mudarAlternativas} opcoesDaProposta={proposta.opcoes.map((o) => ({ id: o.id, nome: o.nome }))} referencias={referencias} condicoes={opcoes.condicoes} comNotaFiscal={f.comNotaFiscal} acrescimoNotaPb={pbNota} somenteLeitura={L} />
+            <FormasDePagamentoExtras alternativas={alternativas} aoMudar={mudarAlternativas} opcoesDaProposta={proposta.opcoes.map((o) => ({ id: o.id, nome: o.nome }))} referencias={referencias} condicoes={opcoes.condicoes} comNotaFiscal={f.comNotaFiscal} acrescimoNotaPb={pbNota} somenteLeitura={L} qtdNoQuadroAPrazo={parcelamentos.length} />
           </div>
           <label className="grid gap-1 text-sm">
             Dados para pagamento (aparecem nos termos)

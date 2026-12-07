@@ -32,6 +32,8 @@ export type LinhaAlternativa = {
   parcelas: LinhaParcela[];
   /** Modo "total": texto do dinheiro por opção de produto. */
   totais: Record<string, string>;
+  /** Forma de cartão de antes do quadro "À prazo" que não deu para converter (a base não divide certo pelas parcelas). */
+  avisoCartaoAntigo?: boolean;
 };
 
 export function ajusteParaCampo(pb: number): string {
@@ -79,9 +81,11 @@ type Props = {
   comNotaFiscal: boolean;
   acrescimoNotaPb: number;
   somenteLeitura: boolean;
+  /** Linhas do quadro "À prazo": também contam no limite de formas da proposta. */
+  qtdNoQuadroAPrazo?: number;
 };
 
-export function FormasDePagamentoExtras({ alternativas, aoMudar, opcoesDaProposta, referencias, condicoes, comNotaFiscal, acrescimoNotaPb, somenteLeitura: L }: Props) {
+export function FormasDePagamentoExtras({ alternativas, aoMudar, opcoesDaProposta, referencias, condicoes, comNotaFiscal, acrescimoNotaPb, somenteLeitura: L, qtdNoQuadroAPrazo = 0 }: Props) {
   const mudar = (chave: string, f: (a: LinhaAlternativa) => LinhaAlternativa) => aoMudar((lista) => lista.map((x) => (x.chave === chave ? f(x) : x)));
 
   function aplicarCondicao(chave: string, id: string) {
@@ -100,7 +104,7 @@ export function FormasDePagamentoExtras({ alternativas, aoMudar, opcoesDaPropost
     });
   }
 
-  const cheio = alternativas.length >= MAXIMO_FORMAS_PAGAMENTO - 1;
+  const cheio = alternativas.length + qtdNoQuadroAPrazo >= MAXIMO_FORMAS_PAGAMENTO - 1;
 
   return (
     <div className="grid gap-3">
@@ -112,6 +116,11 @@ export function FormasDePagamentoExtras({ alternativas, aoMudar, opcoesDaPropost
         const ajusteLido = a.ajuste.trim() === "" ? 0 : lerEscalado(a.ajuste, { casas: 2, negativo: true });
         return (
           <fieldset key={a.chave} className="grid min-w-0 gap-3 rounded-lg border p-3" aria-label={`${rotulo}: ${a.nome || "sem nome"}`}>
+            {a.avisoCartaoAntigo ? (
+              <p role="status" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2 text-xs">
+                Esta forma foi criada antes do quadro «À prazo». Para digitar o valor da parcela, crie a linha em «À prazo» e apague esta.
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-end gap-2">
               <label className="grid min-w-0 basis-full gap-1 text-sm sm:flex-1 sm:basis-0">
                 {rotulo}: nome
@@ -233,6 +242,7 @@ export function FormasDePagamentoExtras({ alternativas, aoMudar, opcoesDaPropost
             <Plus aria-hidden /> Adicionar forma de pagamento
           </Button>
           {cheio ? <span className="text-muted-foreground text-xs">No máximo {MAXIMO_FORMAS_PAGAMENTO} formas por proposta.</span> : null}
+          {cheio && qtdNoQuadroAPrazo > 0 ? <span className="text-muted-foreground text-xs">Cada parcelamento do «À prazo» conta como uma forma.</span> : null}
         </div>
       ) : null}
     </div>
