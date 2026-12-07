@@ -137,7 +137,7 @@ export function EditorProposta({ proposta, opcoes, somenteLeitura = false, temMe
     setErroSalvar(null);
     setErrosCampo({});
     for (const p of parcelamentos) {
-      const problema = problemaDoParcelamento(p, proposta.opcoes);
+      const problema = problemaDoParcelamento(p, proposta.opcoes, referenciasDasOpcoes(proposta, f.comNotaFiscal, percentualParaPontosBase(f.acrescimoNota) ?? 0));
       if (problema) {
         setErroSalvar(problema);
         return;

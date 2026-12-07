@@ -7,15 +7,25 @@
  * O valor a devolver no fim da rodada: o que foi guardado no início, mas NUNCA abaixo de (maior número emitido + 1). Quando só o
  * E2E criou propostas, elas já foram apagadas e vale o guardado. Se alguém criou proposta REAL durante a rodada (ex.: a 2018), o
  * contador não volta para 2016: a próxima proposta real seguiria fora de ordem, com número menor que a anterior.
- * `guardado` nulo = nada foi guardado: não mexe em nada.
+ * `guardado` NULO é o valor original (configuração sem número): devolve NULO. "Não havia arquivo" é outra coisa e nem chega aqui.
  */
 export function contadorADevolver(guardado: number | null, maiorNumeroEmitido: number | null): number | null {
   if (guardado === null) return null;
   return maiorNumeroEmitido === null ? guardado : Math.max(guardado, maiorNumeroEmitido + 1);
 }
 
+/** Horas depois das quais o arquivo guardado é considerado esquecido: o dono pode ter mudado o contador em Configurações desde então. */
+export const HORAS_ATE_O_ARQUIVO_VENCER = 24;
+
+/** O arquivo vence depois de 24 horas, ou se a data não existe ou é ilegível. */
+export function arquivoVencido(guardadoEm: string | undefined, agora: Date = new Date()): boolean {
+  const t = guardadoEm ? Date.parse(guardadoEm) : Number.NaN;
+  return Number.isNaN(t) || agora.getTime() - t > HORAS_ATE_O_ARQUIVO_VENCER * 3_600_000;
+}
+
 /**
- * Guarda o contador só se NÃO existe arquivo. O arquivo de uma rodada interrompida tem o valor ORIGINAL (o atual já foi avançado pelos
- * testes); sobrescrevê-lo perderia números da sequência real. Duas rodadas na mesma pasta também não se sobrescrevem.
+ * Guarda o contador só se NÃO existe arquivo ou ele está vencido. O arquivo RECENTE de uma rodada interrompida tem o valor ORIGINAL
+ * (o atual já foi avançado pelos testes); sobrescrevê-lo perderia números da sequência real. Duas rodadas na mesma pasta também não
+ * se sobrescrevem. O vencido (mais de 24 h) é substituído, para não desfazer uma mudança que o dono fez no contador depois.
  */
-export const deveGuardarContador = (arquivoJaExiste: boolean): boolean => !arquivoJaExiste;
+export const deveGuardarContador = (arquivoJaExiste: boolean, vencido: boolean): boolean => !arquivoJaExiste || vencido;

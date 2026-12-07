@@ -141,6 +141,16 @@ export function vezesDoParcelamento(f: FormaParaReconhecer): number | null {
 }
 
 /**
+ * O nome da forma só diz o número de parcelas no cartão ("3x no cartão", "Cartão em 3 vezes", "3x")? Então trocá-lo pelo nome
+ * gerado ("Cartão 3x") não perde informação. Nome com outra coisa ("Promo Black Friday 3x") é dado da pessoa e não é trocado.
+ */
+export function nomeGenericoDoParcelamento(nome: string, vezes: number): boolean {
+  const limpo = nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const m = /^(?:cartao(?:decredito)?)?(?:em)?(\d{1,2})(?:x|vezes)(?:nocartao(?:decredito)?|nocredito|semjuros)?$/.exec(limpo);
+  return m !== null && Number(m[1]) === vezes;
+}
+
+/**
  * Linha JÁ SALVA do quadro "À prazo" (reconhecida ao abrir o editor): o formato, o NOME GERADO ("Cartão Nx") e os totais que existem
  * dividindo certo. Aceita que alguma opção ainda não tenha parcela (opção sem itens, opção criada depois): essa parcela fica em
  * branco no quadro e o erro aparece lá, em vez de a linha cair em "Outras formas" com um aviso falso.

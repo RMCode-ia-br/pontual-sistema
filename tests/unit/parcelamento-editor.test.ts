@@ -209,3 +209,50 @@ describe("abreComAlteracaoPendente: o editor abre 'alterado' quando houve conver
     expect(abreComAlteracaoPendente(separarFormas([], opcoes, refs))).toBe(false);
   });
 });
+
+// ----- Revisão sênior 3.6c, passe 3 -----
+describe("problemaDoParcelamento: opção sem itens (referência 0) não exige parcela, como o servidor (que pula a base 0)", () => {
+  it("a linha só com a parcela da opção que tem valor está pronta para salvar", () => {
+    expect(problemaDoParcelamento(linha("3", { a: "1.230,00" }), duas, { a: 348_000, b: 0 })).toBeNull();
+  });
+
+  it("a opção COM valor continua obrigatória", () => {
+    expect(problemaDoParcelamento(linha("3", { b: "1.500,00" }), duas, { a: 348_000, b: 420_000 })).toBe("Cartão 3x, Linha Suprema: digite o valor da parcela.");
+  });
+
+  it("sem as referências, o comportamento é o de antes (todas as opções exigem parcela)", () => {
+    expect(problemaDoParcelamento(linha("3", { a: "1.230,00" }), duas)).toBe("Cartão 3x, Linha Gold: digite o valor da parcela.");
+  });
+});
+
+describe("separarFormas: a forma com NOME PRÓPRIO não é renomeada nem perde a descrição na abertura (só nome genérico converte)", () => {
+  const um = [{ id: "a" }];
+  const converte = (nome: string, vezes = 3) => separarFormas([antiga(vezes, { nome })], um, refs).parcelamentos.length === 1;
+
+  it.each(["3x no cartão", "Cartão 3x", "Cartão em 3 vezes", "3x", "3X NO CARTÃO", "3x no crédito", "cartao 3x sem juros", "3 vezes"])("nome genérico '%s' converte", (nome) => {
+    expect(converte(nome)).toBe(true);
+  });
+
+  it.each(["Promo Black Friday 3x", "Cartão Gold 3x", "3x Black Friday", "Parcelado da Maria 3x", "Cartão 6x", "Pix"])("nome próprio '%s' fica em 'Outras formas', com o nome e sem conversão", (nome) => {
+    const r = separarFormas([antiga(3, { nome })], um, refs);
+    expect(r.parcelamentos).toHaveLength(0);
+    expect(r.convertidas).toBe(0);
+    expect(r.extras.map((e) => e.nome)).toEqual([nome]);
+  });
+
+  it("o editor não abre 'alterado' por causa de uma forma de nome próprio", () => {
+    expect(abreComAlteracaoPendente(separarFormas([antiga(3, { nome: "Promo Black Friday 3x" })], um, refs))).toBe(false);
+  });
+});
+
+describe("separarFormas: não depende da ordem das formas", () => {
+  it("uma forma antiga conversível em 3x gravada ANTES da linha salva 'Cartão 3x' não toma o número dela", () => {
+    const velha = antiga(3, { id: "velha", nome: "3x no cartão", modoAjuste: "PERCENTUAL", ajustePb: 500, totais: [] });
+    const salva = antiga(3, { id: "salva", nome: "Cartão 3x" });
+    const r = separarFormas([velha, salva], opcoes, refs);
+    expect(r.parcelamentos).toHaveLength(1);
+    expect(r.parcelamentos[0].parcelas.a).toBe("1.230,00"); // é a linha salva (3.690,00 ÷ 3), não a conversão em %
+    expect(r.extras.map((e) => e.nome)).toEqual(["3x no cartão"]);
+    expect(r.convertidas).toBe(0);
+  });
+});

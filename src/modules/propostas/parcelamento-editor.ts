@@ -3,7 +3,7 @@
  * parcela por opção de produto) e vira, no banco, uma forma de pagamento comum em total digitado (`AlternativaPagamento`).
  */
 
-import { converterParaParcelamento, MAXIMO_FORMAS_PAGAMENTO, nomeDoParcelamento, parcelaDoParcelamento, PARCELAS_CARTAO_MAXIMAS, totalDoParcelamento, vezesDaLinhaSalva } from "@/lib/dominio/alternativas-pagamento";
+import { converterParaParcelamento, MAXIMO_FORMAS_PAGAMENTO, nomeDoParcelamento, parcelaDoParcelamento, PARCELAS_CARTAO_MAXIMAS, nomeGenericoDoParcelamento, totalDoParcelamento, vezesDaLinhaSalva } from "@/lib/dominio/alternativas-pagamento";
 import { valorParaCentavos } from "@/lib/dominio/numeros";
 import { calcularTotais } from "@/lib/dominio/preco";
 import { centavosParaCampo } from "@/lib/formatadores/mascaras";
@@ -71,10 +71,18 @@ export function separarFormas(alternativas: AlternativaSer[], opcoes: { id: stri
   const extras: LinhaAlternativa[] = [];
   const usadas = new Set<number>();
   let convertidas = 0;
+  // 1ª passagem: as linhas JÁ SALVAS ocupam o número delas antes de qualquer conversão (a ordem das formas não importa).
+  const salvas = new Map<AlternativaSer, number>();
   for (const a of alternativas) {
-    const salva = vezesDaLinhaSalva({ nome: a.nome, modoAjuste: a.modoAjuste, repasseCartao: a.repasseCartao, textoLivre: a.textoLivre, parcelas: a.parcelas.map((p) => ({ ...p })), totais: a.totais });
-    if (salva !== null && !usadas.has(salva)) {
-      usadas.add(salva);
+    const n = vezesDaLinhaSalva({ nome: a.nome, modoAjuste: a.modoAjuste, repasseCartao: a.repasseCartao, textoLivre: a.textoLivre, parcelas: a.parcelas.map((p) => ({ ...p })), totais: a.totais });
+    if (n !== null && !usadas.has(n)) {
+      usadas.add(n);
+      salvas.set(a, n);
+    }
+  }
+  for (const a of alternativas) {
+    const salva = salvas.get(a);
+    if (salva !== undefined) {
       parcelamentos.push({ chave: novaChave(), vezes: String(salva), parcelas: Object.fromEntries(a.totais.filter((t) => opcoes.some((x) => x.id === t.opcaoId)).map((t) => [t.opcaoId, centavosParaCampo(t.baseCentavos / salva)])) });
       continue;
     }
@@ -86,8 +94,9 @@ export function separarFormas(alternativas: AlternativaSer[], opcoes: { id: stri
       { modoAjuste: a.modoAjuste, ajustePb: a.ajustePb, textoLivre: a.textoLivre, parcelas: a.parcelas.map((p) => ({ ...p })), totais: a.totais },
       opcoes.map((o) => ({ id: o.id, referenciaCentavos: referencias[o.id] ?? 0 })),
     );
-    // Sem a marca de repasse a forma NÃO converte: o quadro liga a marca sozinho e isso mudaria a margem da obra.
-    if (conv.ok && a.repasseCartao && !usadas.has(conv.vezes)) {
+    // Sem a marca de repasse a forma NÃO converte: o quadro liga a marca sozinho e isso mudaria a margem da obra. Forma com NOME PRÓPRIO
+    // ("Promo Black Friday 3x") também não: a conversão a renomearia para "Cartão 3x" e perderia o nome; ela já sai certa no PDF, em quadro próprio.
+    if (conv.ok && a.repasseCartao && nomeGenericoDoParcelamento(a.nome, conv.vezes) && !usadas.has(conv.vezes)) {
       usadas.add(conv.vezes);
       convertidas += 1; // a linha já salva (nome gerado) foi tratada acima: aqui é sempre conversão de forma antiga
       parcelamentos.push({ chave: novaChave(), vezes: String(conv.vezes), parcelas: Object.fromEntries(conv.totais.map((t) => [t.opcaoId, centavosParaCampo(t.baseCentavos / conv.vezes)])) });
@@ -120,10 +129,12 @@ export function entradaDeParcelamento(p: LinhaParcelamento, opcoes: { id: string
 }
 
 /** O que falta numa linha para ela poder ser salva, em português simples (ou `null` se está pronta). */
-export function problemaDoParcelamento(p: LinhaParcelamento, opcoes: { id: string; nome: string }[]): string | null {
+export function problemaDoParcelamento(p: LinhaParcelamento, opcoes: { id: string; nome: string }[], referencias?: Record<string, number>): string | null {
   const n = numeroDeVezes(p);
   if (n < 1 || n > PARCELAS_CARTAO_MAXIMAS) return "Escolha o número de parcelas.";
   for (const o of opcoes) {
+    // Opção sem itens com valor (referência 0): o servidor a pula, então ela não exige parcela (o quadro só diz "adicione itens").
+    if (referencias && (referencias[o.id] ?? 0) <= 0) continue;
     const c = valorParaCentavos(p.parcelas[o.id] ?? "");
     const t = c === null ? null : totalDoParcelamento(n, c);
     if (!t?.ok) return `${nomeDoParcelamento(n)}${opcoes.length > 1 ? `, ${o.nome}` : ""}: ${t ? t.erro : "digite o valor da parcela."}`;

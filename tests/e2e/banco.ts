@@ -16,7 +16,7 @@ import { Client } from "pg";
 
 import { gerarHashSenha } from "../../src/lib/auth/senha";
 
-import { contadorADevolver, deveGuardarContador } from "./contador";
+import { arquivoVencido, contadorADevolver, deveGuardarContador } from "./contador";
 import { LOGINS_E2E, USUARIO_E2E } from "./dados";
 
 config({ path: ".env.local", quiet: true });
@@ -473,17 +473,34 @@ export async function removerUsuarioE2E(): Promise<void> {
 const PASTA_DO_ESTADO = join(process.cwd(), ".e2e-estado");
 const ARQUIVO_DO_CONTADOR = join(PASTA_DO_ESTADO, "contador-propostas.json");
 
+/** Conteúdo do arquivo; o arquivo de versão antiga (sem `guardadoEm`) conta como vencido. */
+type ContadorGuardado = { proximo: number | null; ano: number | null; guardadoEm?: string };
+
+function lerContadorGuardado(): ContadorGuardado | null {
+  try {
+    return JSON.parse(readFileSync(ARQUIVO_DO_CONTADOR, "utf8")) as ContadorGuardado;
+  } catch {
+    return null;
+  }
+}
+
 export async function guardarContadorDePropostas(): Promise<void> {
-  if (!deveGuardarContador(existsSync(ARQUIVO_DO_CONTADOR))) return;
+  const existente = existsSync(ARQUIVO_DO_CONTADOR) ? lerContadorGuardado() : null;
+  if (!deveGuardarContador(existsSync(ARQUIVO_DO_CONTADOR), existente === null || arquivoVencido(existente.guardadoEm))) return;
   const linha = await comConexao(async (c) => (await c.query<{ proximo: number | null; ano: number | null }>(`SELECT "proximoNumeroProposta" AS proximo, "anoNumeracaoProposta" AS ano FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0]);
   mkdirSync(PASTA_DO_ESTADO, { recursive: true });
-  writeFileSync(ARQUIVO_DO_CONTADOR, JSON.stringify({ proximo: linha?.proximo ?? null, ano: linha?.ano ?? null }), "utf8");
+  writeFileSync(ARQUIVO_DO_CONTADOR, JSON.stringify({ proximo: linha?.proximo ?? null, ano: linha?.ano ?? null, guardadoEm: new Date().toISOString() } satisfies ContadorGuardado), "utf8");
 }
 
 /** Devolve o contador (sem baixar de um número já emitido) e apaga o arquivo. Sem arquivo, não mexe em nada. */
 export async function devolverContadorDePropostas(): Promise<void> {
   if (!existsSync(ARQUIVO_DO_CONTADOR)) return;
-  const guardado = JSON.parse(readFileSync(ARQUIVO_DO_CONTADOR, "utf8")) as { proximo: number | null; ano: number | null };
+  const guardado = lerContadorGuardado();
+  // Arquivo vencido (esquecido de uma rodada de mais de 24 h) ou ilegível: o dono pode ter mudado o contador depois; só apaga o arquivo.
+  if (guardado === null || arquivoVencido(guardado.guardadoEm)) {
+    rmSync(ARQUIVO_DO_CONTADOR, { force: true });
+    return;
+  }
   await comConexao(async (c) => {
     const cfg = (await c.query<{ reinicia: boolean }>(`SELECT "reiniciaNumeracaoPorAno" AS reinicia FROM "ConfiguracaoEmpresa" WHERE id = 'singleton'`)).rows[0];
     // Com reinício por ano só conta o ano da numeração (a mesma regra de `reservarNumeroDeProposta`).
@@ -492,7 +509,8 @@ export async function devolverContadorDePropostas(): Promise<void> {
       : await c.query<{ m: number | null }>(`SELECT max("numeroSequencial") AS m FROM "Proposta"`);
     const maior = consulta.rows[0]?.m ?? null;
     const valor = contadorADevolver(guardado.proximo, maior);
-    if (valor !== null) await c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [valor, guardado.ano]);
+    // Valor original nulo também é devolvido (nulo): o arquivo existe porque a rodada o guardou.
+    await c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [valor, guardado.ano]);
   });
   rmSync(ARQUIVO_DO_CONTADOR, { force: true });
 }

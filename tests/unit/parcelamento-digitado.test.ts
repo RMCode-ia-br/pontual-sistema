@@ -241,3 +241,15 @@ describe("vezesDaLinhaSalva: a linha já salva do 'À prazo' é reconhecida mesm
     expect(vezesDaLinhaSalva(salva({ totais: [{ opcaoId: "a", baseCentavos: 0 }] }))).toBeNull();
   });
 });
+
+describe("montarFormasDePagamento: o mesmo nome gerado duas vezes (defesa): só a primeira é a linha do quadro", () => {
+  it("duas entradas 'Cartão 3x' idênticas: só uma recebe a marca", () => {
+    const r = montarFormasDePagamento({
+      nomePrincipal: "À vista", principal,
+      extras: [linha(3, [{ opcaoId: "a", baseCentavos: 369_000 }]), linha(3, [{ opcaoId: "a", baseCentavos: 369_000 }])],
+      opcoes: [opcao("a", 348_000)], comNotaFiscal: false, acrescimoNotaPb: 500,
+    });
+    expect(r.ok && r.formas.filter((f) => f.parcelamento)).toHaveLength(1);
+    expect(r.ok && r.formas[2]).not.toHaveProperty("parcelamento");
+  });
+});
