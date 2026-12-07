@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { aguardarAvisosSumirem, capturar, entrarEEsperarPainel, semRolagemHorizontal, toast } from "./ajudantes";
+import { aguardarAvisosSumirem, aguardarHidratado, capturar, entrarEEsperarPainel, semRolagemHorizontal, toast } from "./ajudantes";
 import { contasDaProposta, criarPropostaRascunhoDeTeste, prepararUsuarioE2E, type PropostaDeTeste } from "./banco";
 import { ipFalso, USUARIO_E2E } from "./dados";
 
@@ -9,6 +9,8 @@ import { ipFalso, USUARIO_E2E } from "./dados";
  * "Pix com desconto" −5% e "Cartão 10x" com o total digitado de R$ 14.080,00 e a marca de taxa da maquininha): criar, enviar, ver o
  * PDF, aprovar escolhendo o cartão, conferir parcelas a receber, Vendido, painel e margem da obra; depois mudar a forma (desfazer e
  * aprovar de novo, o caminho que a tela ensina). O aceite é em setembro de 2020 (sem dado real); a proposta sem formas, em outubro.
+ * Fase 3.6c: o "Cartão 10x" é montado no quadro "À prazo" (10 parcelas de R$ 1.408,00), com o mesmo total e o mesmo repasse de antes;
+ * o "Pix com desconto" segue em "Outras formas" (agora "Forma 2").
  */
 test.describe.configure({ mode: "serial" });
 test.use({ extraHTTPHeaders: { "x-forwarded-for": ipFalso(95) } });
@@ -52,11 +54,18 @@ async function aprovar(page: Page, p: PropostaDeTeste, forma: string | null, dat
 test("cria as três formas pela tela: principal, Pix com desconto e cartão 10x com a marca da maquininha", async ({ page }) => {
   await page.goto(`/propostas/${comFormas.propostaId}`);
   await expect(page.getByRole("heading", { name: "Formas de pagamento", exact: true })).toBeVisible();
+  await aguardarHidratado(page.getByRole("button", { name: "Adicionar parcelamento" }));
 
-  await page.getByRole("button", { name: "Adicionar forma de pagamento" }).click();
+  // Quadro "À prazo": cartão em 10x com a parcela digitada (10 × R$ 1.408,00 = R$ 14.080,00); a marca da taxa da maquininha é automática.
+  await page.getByRole("button", { name: "Adicionar parcelamento" }).click();
   await page.getByLabel("Nome da forma principal").fill("À vista");
+  await page.getByLabel("Cartão 3x: número de parcelas").selectOption("10");
+  await page.getByLabel("Cartão 10x: valor da parcela").fill("140800");
+  const aPrazo = page.getByRole("group", { name: "À prazo", exact: true });
+  await expect(aPrazo.getByText(/10x de R\$\s1\.408,00 · Total R\$\s14\.080,00/)).toBeVisible();
 
-  // Forma 2: Pix com desconto de 5%, uma parcela só.
+  // Forma 2 (Outras formas): Pix com desconto de 5%, uma parcela só.
+  await page.getByRole("button", { name: "Adicionar forma de pagamento" }).click();
   await page.getByLabel("Forma 2: nome").fill("Pix com desconto");
   const f2 = page.getByRole("group", { name: /^Forma 2:/ });
   await f2.getByRole("button", { name: "Parcela", exact: true }).click();
@@ -65,21 +74,6 @@ test("cria as três formas pela tela: principal, Pix com desconto e cartão 10x 
   await page.getByLabel("Forma 2 — Forma da parcela 1").selectOption("PIX");
   await page.getByLabel("Forma 2 — Ajuste em porcentagem").fill("-5");
   await expect(f2.getByText("Total desta forma: R$ 12.160,00")).toBeVisible();
-
-  // Forma 3: cartão em 10x com o total digitado; a marca de taxa da maquininha liga sozinha (há parcela no cartão).
-  await page.getByRole("button", { name: "Adicionar forma de pagamento" }).click();
-  await page.getByLabel("Forma 3: nome").fill("Cartão 10x");
-  const f3 = page.getByRole("group", { name: /^Forma 3:/ });
-  await f3.getByRole("button", { name: "Parcela", exact: true }).click();
-  await page.getByLabel("Forma 3 — Descrição da parcela 1").fill("No cartão");
-  await page.getByLabel("Forma 3 — Percentual da parcela 1").fill("100");
-  await page.getByLabel("Forma 3 — Forma da parcela 1").selectOption("CARTAO_CREDITO");
-  await page.getByLabel("Forma 3 — Parcelas do cartão da parcela 1").fill("10");
-  await page.getByLabel("Forma 3 — Como informar o valor").selectOption("TOTAL_DIGITADO");
-  await page.getByLabel("Forma 3 — Total desta forma").fill("1408000");
-  await expect(f3.getByText("Total desta forma: R$ 14.080,00")).toBeVisible();
-  await expect(f3.getByLabel("O acréscimo desta forma é taxa da maquininha (repasse)")).toBeChecked();
-  await expect(f3.getByText(/10x R\$\s1\.408,00/)).toBeVisible();
   await expect(f2.getByLabel("O acréscimo desta forma é taxa da maquininha (repasse)")).not.toBeChecked();
 
   await page.getByRole("button", { name: "Salvar proposta" }).click();
@@ -109,7 +103,8 @@ test("o aceite pede a forma (em branco), mostra a prévia e o texto de desfazer;
   await dialogo.getByLabel("Forma de pagamento escolhida").selectOption("Cartão 10x");
   const previa = dialogo.getByRole("group", { name: "Prévia da forma de pagamento" });
   await expect(previa.getByText("R$ 14.080,00").first()).toBeVisible();
-  await expect(previa.getByText(/10X R\$\s1\.408,00 CARTÃO/)).toBeVisible();
+  await expect(previa.getByText(/10x de R\$\s1\.408,00 – CARTÃO DE CRÉDITO/)).toBeVisible();
+  await expect(dialogo.getByLabel("Forma de pagamento escolhida").getByRole("option", { name: /Cartão em 10x de R\$\s1\.408,00 \(total R\$\s14\.080,00\)/ })).toHaveCount(1);
   await expect(dialogo.getByRole("button", { name: "Aprovar proposta" })).toBeEnabled();
   await semRolagemHorizontal(page);
   await capturar(page, "fase-formas-aceite");
