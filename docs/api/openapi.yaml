@@ -351,7 +351,8 @@ paths:
         agente avança a marca d'água até o último `statusAtualizadoEm` recebido e consulta de novo (o filtro é inclusivo, `>=`,
         e a última visita volta; trate por `id` e `status`). O estado
         `PENDENTE_CONFIRMACAO` é calculado na leitura: prazo vencido nunca aparece como pendente. Enquanto pendente a visita traz
-        `codigoConfirmacao`, `expiraEm` e as marcas do lembrete.
+        `codigoConfirmacao`, `expiraEm` e as marcas do lembrete. **Teto:** se o filtro alcançar mais de 1.000 visitas, a resposta é 422
+        `DADOS_INVALIDOS` (nunca uma lista incompleta em silêncio): restrinja por `data` ou `status`, ou use um `atualizadasDesde` mais recente.
       parameters:
         - { name: data, in: query, required: false, schema: { type: string, format: date }, example: '2026-12-02' }
         - { name: origem, in: query, required: false, schema: { type: string, enum: [AGENTE_WHATSAPP] } }

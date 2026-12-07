@@ -18,7 +18,7 @@ import { mudarStatusDoChamado } from "@/modules/obras/servico-chamados";
 import { mudarFaseDoProjeto } from "@/modules/projetos/servico";
 
 import { avisosDoEvento } from "../servico";
-import { travarVisita } from "../visita-agente";
+import { travarAgendaDeVisitas, travarVisita } from "../visita-agente";
 import { eventoEditadoSchema, eventoSchema, idUnicoSchema, mudarStatusSchema, ROTULO_STATUS_EVENTO, ROTULO_TIPO_EVENTO } from "../schemas";
 
 const campos = {
@@ -206,6 +206,9 @@ export async function editarEvento(_anterior: ResultadoAcao<{ id: string }> | nu
 
     await prisma.$transaction(async (tx) => {
       // A mesma trava de confirmar, recusar e expirar: a edição não corre contra a decisão do responsável nem contra o job.
+      // Visita técnica: mesma ordem do agente (agenda de visitas, depois a visita), para que mover o horário não corra contra uma reserva nova do POST /visitas.
+      const tipoAtual = await tx.eventoAgenda.findFirst({ where: { id, deletadoEm: null }, select: { tipo: true } });
+      if (tipoAtual?.tipo === "VISITA_TECNICA") await travarAgendaDeVisitas(tx);
       await travarVisita(tx, id);
       const antes = await tx.eventoAgenda.findFirst({ where: { id, deletadoEm: null }, select: campos });
       if (!antes) throw new ErroNegocio("Compromisso não encontrado.");
