@@ -1,6 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 export async function entrarComo(page: Page, login: string, senha: string) {
+  // Troca de usuário na MESMA página: respostas de prefetch ainda em voo devolvem o `Set-Cookie` da sessão DEPOIS de um `clearCookies`
+  // feito pelo teste, o `/login` redireciona ao painel e o campo "Usuário" nunca aparece (corrida medida em 08/12/2026, anterior à
+  // proposta rápida). Sair para `about:blank` descarta a página antiga e as requisições dela; só então limpa os cookies e abre o login.
+  // Página nova (já em `about:blank`) não precisa disso.
+  if (page.url() !== "about:blank") {
+    await page.goto("about:blank");
+    await page.context().clearCookies();
+  }
   await page.goto("/login");
   await page.getByLabel("Usuário").fill(login);
   await page.getByLabel("Senha", { exact: true }).fill(senha);
