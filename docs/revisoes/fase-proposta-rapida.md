@@ -22,17 +22,24 @@ Numeração e contador de propostas; regras de aprovação, parcelas, margem e r
 ## Revisão sênior (3 passes, subagentes de contexto limpo, clone congelado sem `.env`)
 Nenhum achado crítico ou alto em nenhum passe. Corrigidos (cada um com teste que falha sem a correção; provado rodando os testes contra o `src` anterior): cliente inativo reaproveitado pelo telefone; replay devolvendo proposta excluída; endereço travado enviado; usar cliente sem poder ver Clientes; nome revalidado com cliente escolhido; rótulo do campo apontando para `span`; aviso de telefone compartilhado ignorando cadastro arquivado; aviso e mensagem vazando a existência do telefone para quem não vê Clientes; selo do projeto em projeto encerrado; aviso ao reaproveitar cadastro; `aria-live` e `aria-describedby`. Defeito próprio pego pelo teste antes da revisão: busca do nome equivalente falhava com hífen e "Sobrenome, Nome". Falsos alarmes: extração do `registrarLead` idêntica; contador devolvido "sem condição" nos testes de integração é o padrão documentado. Detalhe na decisão 234.
 
-## Testes (linha de base: 3.6c, 07/12/2026 = 2.572 unitários, 783 de integração, 811 E2E)
-**A suíte completa NÃO foi rodada** (aguarda o seu aviso de equipe fora do sistema, e `npm run banco:latencia` antes). Números da área nesta fase, rodados isoladamente:
-- Unitários (suíte unitária inteira, 131 arquivos): **2.595 verdes** (+23 sobre a base; 17 do arquivo novo, mais a derivação, o menu e os testes de defeito).
-- Integração: `proposta-rapida.test.ts` **31 verdes** (arquivo novo); `criacao-manual-vs-lead.test.ts` 4 (um novo, o terceiro caminho); `api-leads.test.ts`, `clientes`, `funil`, `propostas`, `propostas-ciclo` e `propostas-numeracao-livre` verdes na rodada do Bloco 1.
-- E2E: `proposta-rapida.spec.ts` **9 testes × 2 projetos = 18 verdes**; `propostas.spec.ts` e `perfis.spec.ts` verdes (34 juntos no Bloco 2); `propostas.spec.ts` de novo na rodada final (36 com o spec novo).
-- Typecheck, lint e build limpos. Capturas de 390 px e de desktop examinadas.
+## Suíte completa (08/12/2026, uma vez, no código congelado 27e9f33, equipe fora do sistema)
+Antes: `npm run banco:latencia` = **SEGUIR** (conexão nova na 5432, mediana 123 ms, p95 131 ms; a 6543, 117 ms). Rodada de 17:02 às 18:44, em sequência.
+
+| Etapa | Resultado | Base da 3.6c (07/12/2026) |
+|---|---|---|
+| Typecheck, lint e build | limpos | limpos |
+| Unitários | **2.595 verdes** (131 arquivos) | 2.572 (+23) |
+| Integração | **815 verdes** (62 arquivos) | 783 (+32: 31 do `proposta-rapida.test.ts` e 1 do terceiro caso da paridade) |
+| E2E | **827 verdes, 2 falhas, 23 ignorados de propósito** | 811 verdes, 23 ignorados (+18 do spec novo: 9 testes × 2 projetos; 829 esperados, 827 + 2 falhas) |
+
+**As 2 falhas (nada corrigido): `visita-confirmacao.spec.ts:167`, "o Escritório vê os botões; o Campo vê o painel mas NÃO os botões", desktop e celular. Classificação: instabilidade de tempo do TESTE, anterior à fase e já registrada** (PENDENCIAS, "visita-confirmacao instável por tempo"). Erro: `locator.fill` esperou 30 s por "Usuário" na tela de login: depois do `clearCookies`, o `/login` redireciona ao painel porque o Escritório ainda está logado (o print mostra o painel). Reexecução isolada: desktop passou; celular falhou 2 de 2. Como no commit-base (`419b9cd`) o teste passou nas duas, **não bastou chamar de instabilidade: investiguei.** Causa: toda resposta autenticada devolve `Set-Cookie` da sessão e os prefetches de rotas (`/agenda`, `/relatorios/vendas`, `/financeiro`…) ainda em voo recolocam o cookie DEPOIS do `clearCookies`. Experimento (6 ciclos "entrar, abrir a agenda, limpar cookies, abrir /login" com um usuário comum): no código desta fase, desktop 2 e celular 3 de 6 caíram em `/`; **no commit-base, desktop 2 e celular 5 de 6**, ou seja, a corrida já existia e não piorou. Correção possível, NÃO aplicada (fora do escopo): sair de `about:blank` ou usar contexto novo antes do segundo login em `entrarComo`.
+
+Capturas de 390 px e de desktop examinadas nos blocos 2 e 3.
 
 ## Estado do banco (08/12/2026, depois da última rodada)
-Contador de propostas **2016** (ano 2026), **18 propostas**, **zero** clientes, projetos ou usuários com "Int ", "Int-" ou "E2E " sobrando.
+Conferido de novo DEPOIS da suíte completa e das reexecuções: contador de propostas **2016** (ano 2026), **18 propostas**, **zero** clientes, projetos, usuários, propostas, tipologias e produtos de teste ("Int ", "Int-", "E2E ", "INT-", "E2E-") sobrando.
 
 ## O que o Régis precisa conferir
 1. **CI no GitHub Actions e Vercel** de cada push: `991cd33` (Bloco 1), `223126e` (Bloco 2), `671050f` (Bloco 3), `024cfe8` (correções dos passes 1 e 2) e o commit de fechamento (passe 3, documentação e remoção do prompt).
-2. **Avisar quando a equipe estiver fora** para eu rodar `npm run banco:latencia` e a suíte completa uma vez, no código congelado, classificando falhas sem corrigir.
+2. A suíte completa já rodou (acima). Decidir se a instabilidade do `visita-confirmacao` (corrida de cookie, anterior à fase) merece o ajuste do `entrarComo`.
 3. Decidir, depois do mês de testes, o selo ou filtro nas listas e o endereço digitável no projeto (PENDENCIAS).
