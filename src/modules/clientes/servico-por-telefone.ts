@@ -40,14 +40,14 @@ export async function acharOuCriarClientePorTelefone(
   const candidatos = await tx.cliente.findMany({
     where: {
       deletadoEm: null,
-      ...(somenteAtivos ? { ativo: true } : {}),
       OR: [{ telefone: { in: telefone.variantes } }, { whatsapp: { in: telefone.variantes } }],
     },
     // Cliente ATIVO primeiro, depois o mais antigo; o id desempata (a escolha é sempre a mesma para o mesmo estado).
     orderBy: [{ ativo: "desc" }, { criadoEm: "asc" }, { id: "asc" }],
-    select: { id: true, nome: true },
+    select: { id: true, nome: true, ativo: true },
   });
-  const existente = candidatos.find((c) => nomesEquivalentes(c.nome, nome));
+  // Com `somenteAtivos` o cadastro arquivado não vira "o mesmo cliente", mas continua contando para o aviso de telefone compartilhado.
+  const existente = candidatos.find((c) => (!somenteAtivos || c.ativo) && nomesEquivalentes(c.nome, nome));
   if (existente) return { clienteId: existente.id, criado: false, telefoneDeOutroNome: false };
 
   const novo = await tx.cliente.create({
@@ -72,7 +72,7 @@ export async function acharOuCriarClientePorTelefone(
     depois: auditoria.extra ? { ...novo, ...auditoria.extra } : novo,
     ip: auditoria.ip,
   });
-  return { clienteId: novo.id, criado: true, telefoneDeOutroNome: candidatos.length > 0 };
+  return { clienteId: novo.id, criado: true, telefoneDeOutroNome: candidatos.some((c) => !nomesEquivalentes(c.nome, nome)) };
 }
 
 /**

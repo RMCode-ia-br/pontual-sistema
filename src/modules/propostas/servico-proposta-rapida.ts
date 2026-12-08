@@ -17,7 +17,7 @@ import { criarRascunhoDeProposta } from "./servico-rascunho";
 type Db = Pick<PrismaClient, "$transaction">;
 
 export const ORIGEM_PROPOSTA_RAPIDA = "PROPOSTA_RAPIDA";
-const SEM_PERMISSAO_DE_USAR_CLIENTE = "Você não tem permissão para usar um cliente já cadastrado (Clientes). Peça acesso ou use um telefone que ainda não esteja cadastrado.";
+const SEM_PERMISSAO_DE_USAR_CLIENTE = "Você não tem permissão para usar cadastros de clientes (Clientes). Peça acesso a quem administra o sistema.";
 /** Janela em que repetir o mesmo envio devolve a mesma proposta (a tela gera um envio novo a cada abertura). */
 const HORAS_DO_ENVIO = 24;
 
@@ -114,7 +114,8 @@ export async function criarPropostaRapida(
             const r = await acharOuCriarClientePorTelefone(tx, { telefone, nome: nomeDigitado, criacao, auditoria, somenteAtivos: true });
             clienteId = r.clienteId;
             criado = r.criado;
-            telefoneDeOutroNome = r.criado && r.telefoneDeOutroNome;
+            // Quem não vê Clientes não recebe o aviso (ele revelaria que o telefone já está cadastrado em nome de outra pessoa).
+            telefoneDeOutroNome = r.criado && r.telefoneDeOutroNome && entrada.podeVerCliente;
           } else {
             // Sem telefone não há como saber se é a mesma pessoa: sempre cliente novo (nunca se mescla pelo nome).
             if (!entrada.podeCriarCliente) throw new ErroNegocio("Você não tem permissão para cadastrar cliente novo. Escolha um cliente já cadastrado.");

@@ -416,8 +416,8 @@ describe("proposta rápida: correções da revisão sênior (testes de defeito)"
     const semVer = { ...permitido, podeVerCliente: false };
     const antes = await contagens();
     const numero = await contadorAtual();
-    await expect(chamar({ nome: "Int Rapida Reservado", clienteId: base.clienteId }, semVer)).rejects.toThrow(/permissão para usar um cliente já cadastrado/);
-    await expect(chamar({ nome: "Int Rapida Reservado", telefone: "22980020142" }, semVer)).rejects.toThrow(/permissão para usar um cliente já cadastrado/);
+    await expect(chamar({ nome: "Int Rapida Reservado", clienteId: base.clienteId }, semVer)).rejects.toThrow(/permissão para usar cadastros de clientes/);
+    await expect(chamar({ nome: "Int Rapida Reservado", telefone: "22980020142" }, semVer)).rejects.toThrow(/permissão para usar cadastros de clientes/);
     expect(await contagens()).toEqual(antes);
     expect(await contadorAtual()).toBe(numero);
     // Telefone que ainda não está cadastrado: cria o cliente novo normalmente.
@@ -440,5 +440,27 @@ describe("proposta rápida: correções da revisão sênior (testes de defeito)"
     const r = await criarPropostaRapidaAcao({ envioId: envio(), nome: "", clienteId: base.clienteId });
     expect(r.ok, JSON.stringify(r)).toBe(true);
     if (r.ok && r.dados) expect((await prisma.proposta.findUniqueOrThrow({ where: { id: r.dados.id } })).clienteNome).toBe("Int Rapida Escolhido");
+  });
+});
+
+describe("proposta rápida: aviso de telefone compartilhado (revisão, passe 3)", () => {
+  it("telefone de um cadastro ARQUIVADO com outro nome: cliente novo E o aviso aparece; mesmo nome arquivado cria o novo sem dizer 'outra pessoa'", async () => {
+    const ana = await chamar({ nome: "Int-Ana Rapida", telefone: "22980020150" });
+    await prisma.cliente.update({ where: { id: ana.clienteId }, data: { ativo: false } });
+    const pedro = await chamar({ nome: "Int-Pedro Rapida", telefone: "22980020150" });
+    expect(pedro).toMatchObject({ clienteReaproveitado: false, telefoneDeOutroNome: true });
+    const mesmo = await chamar({ nome: "Int-Ana Rapida", telefone: "22980020150" });
+    expect(mesmo.clienteId).not.toBe(ana.clienteId);
+    expect(mesmo.telefoneDeOutroNome).toBe(true); // existe também o "Pedro" no mesmo número
+    const sozinho = await chamar({ nome: "Int-Rita Rapida", telefone: "22980020151" });
+    await prisma.cliente.update({ where: { id: sozinho.clienteId }, data: { ativo: false } });
+    const de_novo = await chamar({ nome: "Int-Rita Rapida", telefone: "22980020151" });
+    expect(de_novo.telefoneDeOutroNome).toBe(false); // só havia a mesma pessoa, arquivada
+  });
+
+  it("quem não vê Clientes não recebe o aviso de telefone de outra pessoa (nem confirma que o telefone existe)", async () => {
+    await chamar({ nome: "Int-Sara Rapida", telefone: "22980020152" });
+    const r = await chamar({ nome: "Int-Tomas Rapida", telefone: "22980020152" }, { ...permitido, podeVerCliente: false });
+    expect(r).toMatchObject({ clienteReaproveitado: false, telefoneDeOutroNome: false });
   });
 });
