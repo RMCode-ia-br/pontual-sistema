@@ -34,6 +34,8 @@ type Props = {
   revisaoMaisNova?: { id: string; rotulo: string; aviso: string } | null;
   /** Formas de pagamento (principal + extras) do conteúdo que vale: quando há mais de uma, o aceite pede a escolha (Fase 3.6a). */
   formas?: FormaParaAceite[];
+  /** Lembrete (nunca obriga): o cadastro do cliente ou do projeto tem dados que faltam. Os atalhos só vêm para quem pode editar. */
+  cadastroIncompleto?: { texto: string; clienteHref: string | null; projetoHref: string | null } | null;
 };
 
 /** Uma forma de pagamento para a tela de aceite: o total e as parcelas dela em cada opção de produto (textos prontos). */
@@ -184,6 +186,28 @@ export function PainelCiclo(p: Props) {
                 <Link href={`/propostas/${p.revisaoMaisNova.id}`} className={buttonVariants({ variant: "outline", size: "sm" }) + " w-fit"}>
                   Abrir a {p.revisaoMaisNova.rotulo}
                 </Link>
+              </div>
+            ) : null}
+            {p.cadastroIncompleto ? (
+              <div role="status" className="flex flex-col gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+                <p className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+                  <span>
+                    <strong>Cadastro incompleto:</strong> {p.cadastroIncompleto.texto}. Pode aprovar assim e completar depois.
+                  </span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {p.cadastroIncompleto.clienteHref ? (
+                    <Link href={p.cadastroIncompleto.clienteHref} className={buttonVariants({ variant: "outline", size: "sm" })}>
+                      Completar o cliente
+                    </Link>
+                  ) : null}
+                  {p.cadastroIncompleto.projetoHref ? (
+                    <Link href={p.cadastroIncompleto.projetoHref} className={buttonVariants({ variant: "outline", size: "sm" })}>
+                      Completar o projeto
+                    </Link>
+                  ) : null}
+                </div>
               </div>
             ) : null}
             {p.opcoes.length > 1 ? (

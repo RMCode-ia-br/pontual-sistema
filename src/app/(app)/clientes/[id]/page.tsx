@@ -4,8 +4,10 @@ import { notFound } from "next/navigation";
 
 import { AcoesDoCadastro } from "@/components/acoes-do-cadastro";
 import { CabecalhoPagina } from "@/components/layout/cabecalho-pagina";
+import { SeloCadastroIncompleto } from "@/components/selo-cadastro-incompleto";
 import { Badge } from "@/components/ui/badge";
 import { exigirModulo } from "@/lib/auth/modulo";
+import { faltaNoCliente } from "@/lib/dominio/proposta-rapida";
 import { semValoresNaLinhaDoTempo } from "@/lib/dominio/texto-sem-valores";
 import { can, permissoesDe, podeVerModulo } from "@/lib/permissoes";
 import { prisma } from "@/lib/db";
@@ -139,6 +141,7 @@ export default async function PaginaCliente({ params, searchParams }: { params: 
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {cliente.ativo ? null : <Badge variant="destructive">Inativo</Badge>}
+        <SeloCadastroIncompleto itens={faltaNoCliente(cliente)} />
         {cliente.marcacoes.map((m) => (
           <Badge key={m} variant={m === "arquiteto" || m === "construtora" ? "default" : "secondary"}>
             {ROTULO_MARCACAO[m]}

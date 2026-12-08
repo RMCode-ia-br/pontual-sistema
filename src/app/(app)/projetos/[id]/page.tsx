@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 
 import { CabecalhoPagina } from "@/components/layout/cabecalho-pagina";
 import { EstadoVazio } from "@/components/layout/estado-vazio";
+import { SeloCadastroIncompleto } from "@/components/selo-cadastro-incompleto";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { exigirModulo } from "@/lib/auth/modulo";
@@ -17,6 +18,7 @@ import { BotoesDeContato } from "@/modules/clientes/components/botoes-de-contato
 import { LinhaDoTempo } from "@/modules/clientes/components/linha-do-tempo";
 import { listarInteracoesDoVinculo } from "@/modules/clientes/queries";
 import { obterConfiguracao } from "@/modules/configuracoes/queries";
+import { lerCadastroDoProjeto } from "@/modules/projetos/cadastro-incompleto";
 import { EventosDoProjeto } from "@/modules/agenda/components/eventos-do-projeto";
 import { listarEventosDoProjeto, proximaVisitaDoProjeto, variaveisDaVisita } from "@/modules/agenda/queries";
 import { listarMensagensProntas } from "@/modules/clientes/queries";
@@ -52,7 +54,7 @@ export default async function PaginaProjeto({ params, searchParams }: { params: 
   const projeto = await obterProjeto(id);
   if (!projeto) notFound();
   const aba = ABAS.find((a) => a.valor === abaBruta)?.valor ?? "resumo";
-  const [motivos, config, visita] = await Promise.all([listarMotivosPerda(), obterConfiguracao(), proximaVisitaDoProjeto(projeto.id)]);
+  const [motivos, config, visita, cadastro] = await Promise.all([listarMotivosPerda(), obterConfiguracao(), proximaVisitaDoProjeto(projeto.id), lerCadastroDoProjeto(projeto.id)]);
   const mensagens = await listarMensagensProntas({
     cliente: primeiroNome(projeto.cliente.nome),
     nomeFantasia: config?.nomeFantasia ?? undefined,
@@ -86,6 +88,7 @@ export default async function PaginaProjeto({ params, searchParams }: { params: 
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Badge variant={projeto.status === "PERDIDO" ? "destructive" : projeto.status === "APROVADO" ? "default" : "secondary"}>{ROTULO_STATUS_PROJETO[projeto.status]}</Badge>
+        <SeloCadastroIncompleto itens={cadastro?.faltaNoProjeto ?? []} />
         {projeto.qtdTarefasAbertas > 0 ? (
           <span className="text-muted-foreground text-sm">
             {projeto.qtdTarefasAbertas} {projeto.qtdTarefasAbertas === 1 ? "tarefa aberta" : "tarefas abertas"}

@@ -29,6 +29,7 @@ vi.mock("@/modules/propostas/servico", async (importarOriginal) => {
 });
 
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
+import { lerCadastroDoProjeto } from "@/modules/projetos/cadastro-incompleto";
 import { criarPropostaRapidaAcao, sugerirClientesParaPropostaRapida, verificarNomeNaPropostaRapida } from "@/modules/propostas/actions/proposta-rapida";
 import { criarPropostaRapida } from "@/modules/propostas/servico-proposta-rapida";
 
@@ -362,5 +363,31 @@ describe("proposta rápida: sugestões e pergunta do nome repetido (Server Actio
     // Outro primeiro nome, ou só um pedaço do nome, não pergunta.
     expect(await verificarNomeNaPropostaRapida("Int-Zeli Rapida")).toMatchObject({ ok: true, dados: [] });
     expect(await verificarNomeNaPropostaRapida("Fulano Inexistente Rapida")).toMatchObject({ ok: true, dados: [] });
+  });
+});
+
+describe("cadastro incompleto: derivado dos dados, some sozinho quando completam", () => {
+  it("só o nome: falta telefone e endereço; completando os dados, nada falta; endereço excluído volta a faltar", async () => {
+    const r = await chamar({ nome: "Int Rapida Selo" });
+    expect(await lerCadastroDoProjeto(r.projetoId)).toEqual({ clienteId: r.clienteId, projetoId: r.projetoId, faltaNoCliente: ["telefone"], faltaNoProjeto: ["endereço da obra"] });
+
+    await prisma.cliente.update({ where: { id: r.clienteId }, data: { telefone: "+5522980020130" } });
+    expect((await lerCadastroDoProjeto(r.projetoId))?.faltaNoCliente).toEqual([]);
+
+    // Endereço só com a cidade: falta a rua. Completo: não falta nada.
+    const e = await prisma.enderecoCliente.create({ data: { clienteId: r.clienteId, tipo: "OBRA", cidade: "Macaé" } });
+    await prisma.projeto.update({ where: { id: r.projetoId }, data: { enderecoObraId: e.id } });
+    expect((await lerCadastroDoProjeto(r.projetoId))?.faltaNoProjeto).toEqual(["rua da obra"]);
+    await prisma.enderecoCliente.update({ where: { id: e.id }, data: { logradouro: "Rua Selo 5" } });
+    expect(await lerCadastroDoProjeto(r.projetoId)).toMatchObject({ faltaNoCliente: [], faltaNoProjeto: [] });
+    await prisma.enderecoCliente.update({ where: { id: e.id }, data: { deletadoEm: new Date() } });
+    expect((await lerCadastroDoProjeto(r.projetoId))?.faltaNoProjeto).toEqual(["endereço da obra"]);
+  });
+
+  it("projeto inexistente ou excluído não tem cadastro", async () => {
+    expect(await lerCadastroDoProjeto("nao-existe")).toBeNull();
+    const r = await chamar({ nome: "Int Rapida Selo Excluido" });
+    await prisma.projeto.update({ where: { id: r.projetoId }, data: { deletadoEm: new Date() } });
+    expect(await lerCadastroDoProjeto(r.projetoId)).toBeNull();
   });
 });

@@ -21,6 +21,8 @@ import { AcoesDeAprovacao } from "@/modules/propostas/components/acoes-de-aprova
 import { EditorProposta } from "@/modules/propostas/components/editor-proposta";
 import { PainelCiclo, type FormaParaAceite } from "@/modules/propostas/components/painel-ciclo";
 import type { ConteudoProposta } from "@/modules/propostas/conteudo";
+import { textoDoQueFalta } from "@/lib/dominio/proposta-rapida";
+import { lerCadastroDoProjeto } from "@/modules/projetos/cadastro-incompleto";
 import { construirConteudo } from "@/modules/propostas/servico-ciclo";
 import { itensComCustoDesatualizado, listarMotivosDeRecusa, listarOpcoesDoEditor, listarRevisoes, obterMensagemDeEnvio, obterPropostaParaEditor, urlsDosDesenhosDoEditor } from "@/modules/propostas/queries";
 import { ROTULO_STATUS_PROPOSTA } from "@/modules/propostas/schemas";
@@ -47,6 +49,9 @@ export default async function PaginaProposta({ params }: { params: Promise<{ id:
     prisma.configuracaoEmpresa.findUnique({ where: { id: "singleton" }, select: { nomeFantasia: true, emailPropostas: true } }),
   ]);
   const rascunho = proposta.status === "RASCUNHO";
+  // Lembrete ao aprovar (nunca obriga): só calculado para quem ainda pode aprovar.
+  const cadastro = rascunho || proposta.status === "ENVIADA" ? await lerCadastroDoProjeto(proposta.projetoId) : null;
+  const faltas = cadastro ? [...cadastro.faltaNoCliente.map((f) => `${f} do cliente`), ...cadastro.faltaNoProjeto] : [];
   const status = proposta.status as StatusProposta;
 
   const totais = calcularTotais(
@@ -144,6 +149,15 @@ export default async function PaginaProposta({ params }: { params: Promise<{ id:
           motivos={motivos}
           linkWhatsApp={wa}
           linkEmail={email}
+          cadastroIncompleto={
+            cadastro && faltas.length > 0
+              ? {
+                  texto: textoDoQueFalta(faltas),
+                  clienteHref: cadastro.faltaNoCliente.length > 0 && can(sessao, "editar", "cliente") ? `/clientes/${cadastro.clienteId}` : null,
+                  projetoHref: cadastro.faltaNoProjeto.length > 0 && can(sessao, "editar", "projeto") ? `/projetos/${cadastro.projetoId}?aba=dados` : null,
+                }
+              : null
+          }
           revisaoMaisNova={maisNova ? { id: maisNova.id, rotulo: rotuloDaRevisao(maisNova.revisao), aviso: textoDoAvisoDeRevisaoMaisNova({ revisao: proposta.revisao }, maisNova) } : null}
         />
         {status === "APROVADA" || status === "SUBSTITUIDA" ? (

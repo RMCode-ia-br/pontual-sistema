@@ -146,3 +146,45 @@ test("telefone inválido é recusado na própria tela, sem criar nada", async ({
   await expect(page.getByText(/Telefone: informe DDD e número/)).toBeVisible({ timeout: 20_000 });
   await expect(page).toHaveURL(/\/propostas\/rapida$/);
 });
+
+test("cadastro incompleto: lembrete ao aprovar, selo nas fichas, e some quando o telefone é completado", async ({ page }) => {
+  await page.goto("/propostas/rapida");
+  await page.getByLabel("Nome do cliente").fill("E2E Rapida Selo");
+  await criarPropostaRapida(page);
+  const urlDaProposta = page.url();
+
+  // Lembrete ao aprovar: amigável, com atalhos, sem obrigar nada.
+  await page.getByRole("button", { name: "Aprovar", exact: true }).click();
+  const dialogo = page.getByRole("dialog");
+  await expect(dialogo.getByText(/Cadastro incompleto:/)).toBeVisible();
+  await expect(dialogo.getByText(/faltam telefone do cliente e endereço da obra/)).toBeVisible();
+  await expect(dialogo.getByRole("link", { name: "Completar o cliente" })).toBeVisible();
+  await expect(dialogo.getByRole("link", { name: "Completar o projeto" })).toBeVisible();
+  await expect(dialogo.getByRole("button", { name: "Aprovar proposta" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await capturar(page, "rapida-lembrete");
+
+  // Ficha do projeto: selo (falta o endereço da obra).
+  await page.locator('a[href^="/projetos/"]').first().click();
+  await expect(page).toHaveURL(/\/projetos\/[a-z0-9]+/);
+  const idDoProjeto = page.url().split("/projetos/")[1]!.split("?")[0];
+  await page.goto(`/projetos/${idDoProjeto}`);
+  await expect(page.getByText("Cadastro incompleto").first()).toBeVisible();
+
+  // Ficha do cliente: selo (falta o telefone). Completa o telefone e o selo some.
+  await page.locator('a[href^="/clientes/"]:visible').first().click();
+  await expect(page).toHaveURL(/\/clientes\/[a-z0-9]+$/);
+  await expect(page.getByText("Cadastro incompleto").first()).toBeVisible();
+  await page.getByLabel("Telefone", { exact: true }).fill("22980020301");
+  await page.getByRole("button", { name: "Salvar alterações" }).click();
+  await expect(toast(page, /Cliente atualizado|salvo|atualizado/i)).toBeVisible();
+  await aguardarAvisosSumirem(page);
+  await page.reload();
+  await expect(page.getByText("Cadastro incompleto")).toHaveCount(0);
+
+  // O lembrete da proposta passa a pedir só o que ainda falta.
+  await page.goto(urlDaProposta);
+  await page.getByRole("button", { name: "Aprovar", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText(/falta endereço da obra/)).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("link", { name: "Completar o cliente" })).toHaveCount(0);
+});
