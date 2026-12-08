@@ -95,6 +95,25 @@ async function conferirItens(tx: Tx, itens: readonly ItemDeCompraEntrada[]) {
   }
 }
 
+/**
+ * Tipo e espessura de vidro vêm do catálogo (ativos). Só se confere o que é NOVO ou MUDOU em relação ao que a linha já tinha:
+ * uma linha antiga, salva quando o valor ainda estava no catálogo, continua editável mesmo que o dono inative o valor depois.
+ */
+async function conferirCatalogoDeVidro(tx: Tx, itens: readonly ItemDeCompraEntrada[], anteriores: ReadonlyMap<string, { tipoVidroId: string | null; espessuraMm: number | null }> = new Map()) {
+  for (const [i, it] of itens.entries()) {
+    const antes = it.id ? anteriores.get(it.id) : undefined;
+    const nome = `Item ${i + 1}`;
+    if (it.tipoVidroId && it.tipoVidroId !== (antes?.tipoVidroId ?? null)) {
+      const tipo = await tx.tipoVidro.findFirst({ where: { id: it.tipoVidroId, ativo: true, deletadoEm: null }, select: { id: true } });
+      if (!tipo) throw new ErroNegocio(`${nome}: o tipo de vidro não está no catálogo (ou está inativo). Escolha outro ou cadastre em Catálogos.`, { [`item:${i}:tipoVidroId`]: "Escolha um tipo de vidro da lista." });
+    }
+    if (it.espessuraMm != null && it.espessuraMm !== (antes?.espessuraMm ?? null)) {
+      const esp = await tx.espessuraVidro.findFirst({ where: { mm: it.espessuraMm, ativo: true, deletadoEm: null }, select: { id: true } });
+      if (!esp) throw new ErroNegocio(`${nome}: a espessura de ${it.espessuraMm} mm não está no catálogo (ou está inativa). Escolha outra ou cadastre em Catálogos.`, { [`item:${i}:espessuraMm`]: "Escolha uma espessura da lista." });
+    }
+  }
+}
+
 const dadosDoItem = (it: ItemDeCompraEntrada) => ({
   produtoId: it.produtoId,
   descricao: it.descricao?.trim() || null,
@@ -114,6 +133,7 @@ const dadosDoItem = (it: ItemDeCompraEntrada) => ({
 export async function criarCompra(tx: Tx, e: EntradaDeCompra & { fazerPedido?: boolean }, ctx: ContextoCompras) {
   await conferirCabecalho(tx, e);
   await conferirItens(tx, e.itens);
+  await conferirCatalogoDeVidro(tx, e.itens);
   const numero = await proximoNumeroDeCompra(tx);
   const hoje = dataLocalDoInstante(ctx.agora ?? new Date());
   const compra = await tx.compra.create({
@@ -159,6 +179,7 @@ export async function atualizarCompra(tx: Tx, compraId: string, e: EntradaDeComp
   }
   await conferirCabecalho(tx, e);
   await conferirItens(tx, e.itens);
+  await conferirCatalogoDeVidro(tx, e.itens, new Map(c.itens.map((i) => [i.id, { tipoVidroId: i.tipoVidroId, espessuraMm: i.espessuraMm }])));
 
   const existentes = new Map(c.itens.map((i) => [i.id, i]));
   const mantidos = new Set<string>();

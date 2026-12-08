@@ -21,7 +21,12 @@ let obraId: string;
 let leadId: string;
 let acabamentoId: string;
 let categoriaId: string;
+let tipoVidroId: string;
+let tipoVidroInativoId: string;
 let contadorAntes: number | null = null;
+// Espessuras de catálogo do PRÓPRIO teste (o dono edita as de verdade): 97 ativa, 96 inativa. Só estas duas são apagadas.
+const ESPESSURA_ATIVA = 97;
+const ESPESSURA_INATIVA = 96;
 
 const tx = <T>(fn: (t: Prisma.TransactionClient) => Promise<T>) => prisma.$transaction(fn, { timeout: 30_000 });
 const ctx = () => ({ usuario, ip: null, agora: AGORA });
@@ -53,6 +58,8 @@ async function limpar() {
     await c.query(`DELETE FROM "RecebimentoCompra" WHERE "compraId" IN (${compras})`);
     await c.query(`DELETE FROM "ItemCompra" WHERE "compraId" IN (${compras})`);
     await c.query(`DELETE FROM "Compra" WHERE id IN (${compras})`);
+    await c.query(`DELETE FROM "TipoVidro" WHERE nome LIKE '${PREFIXO}%'`);
+    await c.query(`DELETE FROM "EspessuraVidro" WHERE mm IN (${ESPESSURA_ATIVA}, ${ESPESSURA_INATIVA})`);
     await c.query(`DELETE FROM "PrecoKgAluminio" WHERE "acabamentoId" IN (SELECT id FROM "AcabamentoAluminio" WHERE nome LIKE '${PREFIXO}%')`);
     await c.query(`DELETE FROM "Produto" WHERE codigo LIKE 'INT-CMP-%'`);
     await c.query(`DELETE FROM "AcabamentoAluminio" WHERE nome LIKE '${PREFIXO}%'`);
@@ -73,6 +80,10 @@ beforeAll(async () => {
   fornecedorId = (await prisma.fornecedor.create({ data: { razaoSocial: `${PREFIXO} Fornecedor` } })).id;
   acabamentoId = (await prisma.acabamentoAluminio.create({ data: { nome: `${PREFIXO} Acabamento` } })).id;
   categoriaId = (await prisma.categoriaFinanceira.create({ data: { nome: `${PREFIXO} Despesa`, tipo: "DESPESA", grupo: "CUSTOS_DIRETOS", grupoDre: "Custos diretos" } })).id;
+  tipoVidroId = (await prisma.tipoVidro.create({ data: { nome: `${PREFIXO} Vidro tipo`, ordem: 9999 } })).id;
+  tipoVidroInativoId = (await prisma.tipoVidro.create({ data: { nome: `${PREFIXO} Vidro tipo inativo`, ativo: false, ordem: 9999 } })).id;
+  await prisma.espessuraVidro.create({ data: { mm: ESPESSURA_ATIVA, ordem: 9999 } });
+  await prisma.espessuraVidro.create({ data: { mm: ESPESSURA_INATIVA, ativo: false, ordem: 9999 } });
   const clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
   const projeto = (titulo: string, status: "APROVADO" | "NOVO_LEAD") => prisma.projeto.create({ data: { codigo: `P-0000-${randomUUID().slice(0, 8)}`, titulo: `${PREFIXO} ${titulo}`, clienteId, status, responsavelId: usuario.id } });
   obraId = (await projeto("Obra", "APROVADO")).id;
@@ -185,10 +196,47 @@ describe("receber: estoque, custo congelado e último custo", () => {
   });
 
   it("o valor digitado vale no lugar de quantidade × preço (pesou diferente); item de vidro sem produto não vai ao estoque", async () => {
-    const c = await criar([item({ descricao: `${PREFIXO} Vidro 8 mm`, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, larguraMm: 1180, alturaMm: 980, espessuraMm: 8 })], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
+    const c = await criar([item({ descricao: `${PREFIXO} Vidro 8 mm`, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, larguraMm: 1180, alturaMm: 980, espessuraMm: ESPESSURA_ATIVA })], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
     await receber(c.id, [{ itemCompraId: (await compraDe(c.id)).itens[0].id, quantidadeCompraMilesimos: 2_000, valorTotalCentavos: 19_500 }]);
     const ir = await prisma.itemRecebimento.findFirstOrThrow({ where: { itemCompra: { compraId: c.id } } });
     expect(ir.valorCentavos).toBe(19_500);
+  });
+});
+
+describe("vidro: tipo e espessura vêm do catálogo (ativos)", () => {
+  const vidro = (extra: Partial<ItemDeCompraEntrada>) => item({ descricao: `${PREFIXO} Vidro catálogo`, quantidadeMilesimos: 1_000, larguraMm: 1000, alturaMm: 1000, ...extra });
+  const criarVidro = (extra: Partial<ItemDeCompraEntrada>) => criar([vidro(extra)], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId, fazerPedido: false });
+
+  it("aceita tipo e espessura ativos do catálogo, inclusive 3 mm quando cadastrada (a espessura vem do cadastro, não de uma lista fixa)", async () => {
+    const c = await criarVidro({ tipoVidroId, espessuraMm: ESPESSURA_ATIVA });
+    expect((await compraDe(c.id)).itens[0]).toMatchObject({ tipoVidroId, espessuraMm: ESPESSURA_ATIVA });
+  });
+
+  it("recusa espessura que não está no catálogo e espessura inativa, sem criar a compra", async () => {
+    const antes = await prisma.compra.count({ where: { fornecedorId } });
+    await expect(criarVidro({ espessuraMm: 95 })).rejects.toThrow(/espessura de 95 mm não está no catálogo/);
+    await expect(criarVidro({ espessuraMm: ESPESSURA_INATIVA })).rejects.toThrow(/não está no catálogo/);
+    expect(await prisma.compra.count({ where: { fornecedorId } })).toBe(antes);
+  });
+
+  it("recusa tipo de vidro inativo ou inexistente", async () => {
+    await expect(criarVidro({ tipoVidroId: tipoVidroInativoId })).rejects.toThrow(/tipo de vidro não está no catálogo/);
+    await expect(criarVidro({ tipoVidroId: "nao-existe" })).rejects.toThrow(/tipo de vidro não está no catálogo/);
+  });
+
+  it("edição: valor que já estava na linha continua aceito depois de inativado no catálogo; valor trocado por inativo é recusado", async () => {
+    const c = await criarVidro({ tipoVidroId, espessuraMm: ESPESSURA_ATIVA });
+    const linha = (await compraDe(c.id)).itens[0];
+    await prisma.espessuraVidro.update({ where: { mm: ESPESSURA_ATIVA }, data: { ativo: false } });
+    try {
+      const mesma = vidro({ id: linha.id, tipoVidroId, espessuraMm: ESPESSURA_ATIVA, larguraMm: 1100 });
+      await tx((t) => atualizarCompra(t, c.id, cabecalho([mesma], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId }), ctx()));
+      expect((await compraDe(c.id)).itens[0].larguraMm).toBe(1100);
+      const trocada = vidro({ id: linha.id, tipoVidroId, espessuraMm: ESPESSURA_INATIVA });
+      await expect(tx((t) => atualizarCompra(t, c.id, cabecalho([trocada], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId }), ctx()))).rejects.toThrow(/não está no catálogo/);
+    } finally {
+      await prisma.espessuraVidro.update({ where: { mm: ESPESSURA_ATIVA }, data: { ativo: true } });
+    }
   });
 });
 

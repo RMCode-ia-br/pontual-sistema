@@ -11,12 +11,12 @@ import { obterCompra, opcoesDeCompra } from "@/modules/compras/queries";
 export const metadata: Metadata = { title: "Editar compra" };
 
 export default async function PaginaEditarCompra({ params }: { params: Promise<{ id: string }> }) {
-  await exigirModulo("ESTOQUE", { nivel: "alterar", exige: ["valores"] });
+  const usuario = await exigirModulo("ESTOQUE", { nivel: "alterar", exige: ["valores"] });
   const { id } = await params;
   const compra = await obterCompra(id, dataLocalDoInstante(new Date()));
   if (!compra) notFound();
   if (compra.status === "RECEBIDO" || compra.status === "CANCELADO") redirect(`/compras/${id}`);
-  const opcoes = await opcoesDeCompra();
+  const opcoes = await opcoesDeCompra(usuario);
 
   return (
     <>

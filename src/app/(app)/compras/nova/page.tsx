@@ -57,9 +57,9 @@ async function itensDeVidro(texto: string | undefined, projetoId: string | null)
 }
 
 export default async function PaginaNovaCompra({ searchParams }: { searchParams: Promise<{ obra?: string; tipo?: string; itens?: string; vidros?: string }> }) {
-  await exigirModulo("ESTOQUE", { nivel: "alterar", exige: ["valores"] });
+  const usuario = await exigirModulo("ESTOQUE", { nivel: "alterar", exige: ["valores"] });
   const { obra, tipo, itens: itensTexto, vidros: vidrosTexto } = await searchParams;
-  const opcoes = await opcoesDeCompra();
+  const opcoes = await opcoesDeCompra(usuario);
   const projeto = obra ? await prisma.projeto.findFirst({ where: { id: obra.slice(0, 64), deletadoEm: null }, select: { id: true, codigo: true, titulo: true } }) : null;
   const deMateriais = await itensDeMateriais(itensTexto);
   const deVidro = tipo === "VIDRO" ? await itensDeVidro(vidrosTexto, projeto?.id ?? null) : { itens: [] as ItemInicial[], observacao: "" };

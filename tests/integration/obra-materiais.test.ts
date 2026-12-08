@@ -27,6 +27,8 @@ let fornecedorId: string;
 let medidaVidroId: string;
 let numeroProposta: string;
 let contadorAntes: number | null = null;
+// A compra de vidro só aceita espessura do catálogo (o dono edita o de verdade): este arquivo cadastra a sua e só ela é apagada.
+const ESPESSURA_DE_CATALOGO = 94;
 
 const tx = <T>(fn: (t: Prisma.TransactionClient) => Promise<T>) => prisma.$transaction(fn, { timeout: 30_000 });
 
@@ -46,6 +48,7 @@ async function limpar() {
     await c.query(`DELETE FROM "Tipologia" WHERE nome LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "Produto" WHERE codigo LIKE 'INT-MAT-%'`);
     await c.query(`DELETE FROM "TipoVidro" WHERE nome LIKE '${PREFIXO}%'`);
+    await c.query(`DELETE FROM "EspessuraVidro" WHERE mm = ${ESPESSURA_DE_CATALOGO}`);
     await c.query(`DELETE FROM "Fornecedor" WHERE "razaoSocial" LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "Projeto" WHERE titulo LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "Cliente" WHERE nome LIKE '${PREFIXO}%'`);
@@ -82,6 +85,7 @@ beforeAll(async () => {
   });
   const semComposicao = await prisma.tipologia.create({ data: { nome: `${PREFIXO} Box sem composição`, templateDescricao: "BOX" } });
   const tipoVidro = await prisma.tipoVidro.create({ data: { nome: `${PREFIXO} Vidro` } });
+  await prisma.espessuraVidro.create({ data: { mm: ESPESSURA_DE_CATALOGO, ordem: 9999 } });
 
   numeroProposta = `INT-MAT-${randomUUID().slice(0, 5)}`;
   const proposta = await prisma.proposta.create({
@@ -192,7 +196,7 @@ describe("pedido de vidro", () => {
           condicoes: null,
           observacao: null,
           fazerPedido: true,
-          itens: [{ produtoId: null, descricao: `${PREFIXO} Vidro 8 mm`, unidadeCompra: "UN", quantidadeMilesimos: 2_000, precoUnitarioCentavos: null, larguraMm: 1180, alturaMm: 980, espessuraMm: 8, itemPropostaMedidaId: medidaVidroId }],
+          itens: [{ produtoId: null, descricao: `${PREFIXO} Vidro 8 mm`, unidadeCompra: "UN", quantidadeMilesimos: 2_000, precoUnitarioCentavos: null, larguraMm: 1180, alturaMm: 980, espessuraMm: ESPESSURA_DE_CATALOGO, itemPropostaMedidaId: medidaVidroId }],
         },
         { usuario, ip: null },
       ),

@@ -1,7 +1,9 @@
 import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
+import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
+import { can } from "@/lib/permissoes";
 import { idsDeCompras } from "@/modules/busca/ids-por-busca";
 import { entregaAtrasada, numeroDaCompra, totalDoPedido, type StatusDaCompra } from "@/lib/dominio/compras";
 
@@ -225,11 +227,15 @@ export async function obterCompra(id: string, hoje: string): Promise<CompraDetal
   };
 }
 
-/** Listas dos formulários: tipos de vidro e categorias de despesa ativas. */
-export async function opcoesDeCompra() {
-  const [tiposDeVidro, categoriasDeDespesa] = await Promise.all([
+/**
+ * Listas dos formulários: tipos e espessuras de vidro (do catálogo, só os ativos) e categorias de despesa ativas.
+ * `podeCadastrarCatalogo` diz se quem abre o formulário pode cadastrar tipo ou espessura nova em Catálogos (mostra o link).
+ */
+export async function opcoesDeCompra(usuario?: UsuarioSessao) {
+  const [tiposDeVidro, espessurasDeVidro, categoriasDeDespesa] = await Promise.all([
     prisma.tipoVidro.findMany({ where: { ativo: true, deletadoEm: null }, orderBy: [{ ordem: "asc" }, { nome: "asc" }], select: { id: true, nome: true } }),
+    prisma.espessuraVidro.findMany({ where: { ativo: true, deletadoEm: null }, orderBy: { mm: "asc" }, select: { mm: true } }),
     prisma.categoriaFinanceira.findMany({ where: { tipo: "DESPESA", ativo: true, deletadoEm: null }, orderBy: [{ ordem: "asc" }, { nome: "asc" }], select: { id: true, nome: true } }),
   ]);
-  return { tiposDeVidro, categoriasDeDespesa };
+  return { tiposDeVidro, espessurasDeVidro, categoriasDeDespesa, podeCadastrarCatalogo: usuario ? can(usuario, "criar", "catalogo") : false };
 }

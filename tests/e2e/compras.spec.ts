@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { aguardarAvisosSumirem, entrarEEsperarPainel, semRolagemHorizontal, toast } from "./ajudantes";
-import { contasPagarDasComprasDeTeste, criarAcabamentoDeTeste, criarCategoriaFinanceiraDeTeste, criarObraDeTeste, criarPerfilPorKgDeTeste, estoqueDoProdutoDeTeste, lerCustoNoBanco, prepararUsuarioE2E, recebimentosDasComprasDeTeste } from "./banco";
+import { contasPagarDasComprasDeTeste, criarAcabamentoDeTeste, criarCategoriaFinanceiraDeTeste, criarEspessuraDeVidroDeTeste, criarObraDeTeste, criarPerfilPorKgDeTeste, estoqueDoProdutoDeTeste, lerCustoNoBanco, prepararUsuarioE2E, recebimentosDasComprasDeTeste } from "./banco";
 import { ipFalso, USUARIO_E2E } from "./dados";
 
 /**
@@ -17,6 +17,7 @@ const CODIGO_PERFIL = "E2E-KGC-1";
 // Categoria de despesa do próprio teste (o dono pode renomear ou excluir as do catálogo).
 const CATEGORIA_DESPESA = "E2E Despesa Compras";
 let compraUrl = "";
+let espessuraDeTeste = 0;
 const dialogo = (page: Page) => page.getByRole("dialog");
 const item = (page: Page, n: number) => page.getByRole("listitem", { name: `Item ${n}`, exact: true });
 
@@ -24,6 +25,7 @@ test.beforeAll(async () => {
   await prepararUsuarioE2E({ senhaDefinitiva: true });
   await criarObraDeTeste("Compras");
   await criarCategoriaFinanceiraDeTeste(CATEGORIA_DESPESA, "DESPESA", "CUSTOS_DIRETOS");
+  espessuraDeTeste = await criarEspessuraDeVidroDeTeste();
   const acabamentoId = await criarAcabamentoDeTeste("E2E Acabamento Compras");
   await criarPerfilPorKgDeTeste(CODIGO_PERFIL, "E2E Perfil Compra", acabamentoId, "0.500");
 });
@@ -169,7 +171,8 @@ test("compra com destino à obra não passa pelo estoque; vidro sob medida entra
   await daObra.first().click();
   await item(page, 1).getByLabel("Largura (mm)").fill("1180");
   await item(page, 1).getByLabel("Altura (mm)").fill("980");
-  await item(page, 1).getByLabel("Espessura (mm)").fill("8");
+  // A espessura é escolhida na lista do catálogo: a do próprio teste (o dono pode alterar as de verdade).
+  await item(page, 1).getByLabel("Espessura (mm)").selectOption({ label: `${espessuraDeTeste} mm` });
   await item(page, 1).getByLabel("Beneficiamentos (opcional)").fill("Temperado");
   await item(page, 1).getByLabel("Quantidade").fill("2");
   await item(page, 1).getByLabel(/Preço por unidade/).fill("19500");

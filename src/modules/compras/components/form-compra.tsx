@@ -43,7 +43,7 @@ export type ItemInicial = {
 type ItemEstado = ItemInicial & { chave: string; avulso: boolean };
 
 type Props = {
-  opcoes: { tiposDeVidro: { id: string; nome: string }[] };
+  opcoes: { tiposDeVidro: { id: string; nome: string }[]; espessurasDeVidro: { mm: number }[]; podeCadastrarCatalogo: boolean };
   compra?: CompraDetalhe;
   /** Valores de partida de uma compra nova (ex.: vinda da lista de materiais ou do pedido de vidro da obra). */
   inicial?: { tipo?: "MATERIAL" | "VIDRO"; destino?: "ESTOQUE" | "OBRA"; projeto?: { id: string; rotulo: string } | null; itens?: ItemInicial[]; observacao?: string };
@@ -230,7 +230,21 @@ export function FormCompra({ opcoes, compra, inicial }: Props) {
                       <Input id={`a-${i.chave}`} inputMode="numeric" value={i.alturaMm ?? ""} onChange={(ev) => mudarItem(i.chave, { alturaMm: ev.target.value })} maxLength={6} autoComplete="off" />
                     </Campo>
                     <Campo id={`e-${i.chave}`} rotulo="Espessura (mm)" erro={e("espessuraMm")}>
-                      <Input id={`e-${i.chave}`} inputMode="numeric" value={i.espessuraMm ?? ""} onChange={(ev) => mudarItem(i.chave, { espessuraMm: ev.target.value })} maxLength={4} autoComplete="off" />
+                      <Selecao id={`e-${i.chave}`} value={i.espessuraMm ?? ""} onChange={(ev) => mudarItem(i.chave, { espessuraMm: ev.target.value })}>
+                        <option value="">—</option>
+                        {opcoes.espessurasDeVidro.map((x) => (
+                          <option key={x.mm} value={String(x.mm)}>
+                            {x.mm} mm
+                          </option>
+                        ))}
+                        {/* Valor já salvo que saiu do catálogo (inativa ou excluída): continua visível até a pessoa trocar. */}
+                        {i.espessuraMm && !opcoes.espessurasDeVidro.some((x) => String(x.mm) === i.espessuraMm) ? <option value={i.espessuraMm}>{i.espessuraMm} mm (fora do catálogo)</option> : null}
+                      </Selecao>
+                      {opcoes.podeCadastrarCatalogo ? (
+                        <Link href="/configuracoes/catalogos?c=espessuras-vidro" className="text-muted-foreground mt-1 block text-xs underline" target="_blank" rel="noopener">
+                          Espessura nova? Cadastre em Catálogos
+                        </Link>
+                      ) : null}
                     </Campo>
                     <Campo id={`t-${i.chave}`} rotulo="Tipo de vidro">
                       <Selecao id={`t-${i.chave}`} value={i.tipoVidroId ?? ""} onChange={(ev) => mudarItem(i.chave, { tipoVidroId: ev.target.value })}>
