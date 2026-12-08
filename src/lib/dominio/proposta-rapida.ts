@@ -35,6 +35,19 @@ export function faltaNoProjeto(endereco: { logradouro: string | null; cidade: st
   return falta;
 }
 
+/** Projeto que já terminou (concluído, perdido, cancelado): o selo "Cadastro incompleto" não faz sentido nele. */
+export function projetoEncerrado(status: string): boolean {
+  return status === "CONCLUIDO" || status === "PERDIDO" || status === "CANCELADO";
+}
+
+/**
+ * Endereço e cidade que a tela envia: se o perfil não grava endereço em cliente já cadastrado, os campos ficam travados na tela e
+ * NÃO podem ir (o texto digitado antes de escolher o cliente faria o servidor recusar sem a pessoa conseguir corrigir).
+ */
+export function camposDeEndereco(bloqueado: boolean, endereco: string, cidade: string): { endereco: string; cidade: string } {
+  return bloqueado ? { endereco: "", cidade: "" } : { endereco, cidade };
+}
+
 /** "falta telefone", "faltam rua da obra e cidade da obra": texto curto para o selo e para o lembrete. */
 export function textoDoQueFalta(itens: string[]): string {
   if (itens.length === 0) return "";

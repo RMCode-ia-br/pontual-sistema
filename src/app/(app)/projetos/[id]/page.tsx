@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 
 import { CabecalhoPagina } from "@/components/layout/cabecalho-pagina";
 import { EstadoVazio } from "@/components/layout/estado-vazio";
+import { projetoEncerrado } from "@/lib/dominio/proposta-rapida";
 import { SeloCadastroIncompleto } from "@/components/selo-cadastro-incompleto";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -88,7 +89,7 @@ export default async function PaginaProjeto({ params, searchParams }: { params: 
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Badge variant={projeto.status === "PERDIDO" ? "destructive" : projeto.status === "APROVADO" ? "default" : "secondary"}>{ROTULO_STATUS_PROJETO[projeto.status]}</Badge>
-        <SeloCadastroIncompleto itens={cadastro?.faltaNoProjeto ?? []} />
+        <SeloCadastroIncompleto itens={projetoEncerrado(projeto.status) ? [] : (cadastro?.faltaNoProjeto ?? [])} />
         {projeto.qtdTarefasAbertas > 0 ? (
           <span className="text-muted-foreground text-sm">
             {projeto.qtdTarefasAbertas} {projeto.qtdTarefasAbertas === 1 ? "tarefa aberta" : "tarefas abertas"}

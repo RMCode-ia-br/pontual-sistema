@@ -44,7 +44,7 @@ const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE
 let usuario: { id: string; nome: string };
 let contadorOriginal: { proximo: number | null; ano: number | null };
 
-const permitido = { podeCriarCliente: true, podeGravarEnderecoEmClienteExistente: true };
+const permitido = { podeCriarCliente: true, podeVerCliente: true, podeGravarEnderecoEmClienteExistente: true };
 const envio = () => `int-rapida-${randomUUID()}`;
 
 async function chamar(dados: { nome: string; telefone?: string; endereco?: string; cidade?: string; produto?: string; clienteId?: string; envioId?: string }, permissoes = permitido) {
@@ -389,5 +389,56 @@ describe("cadastro incompleto: derivado dos dados, some sozinho quando completam
     const r = await chamar({ nome: "Int Rapida Selo Excluido" });
     await prisma.projeto.update({ where: { id: r.projetoId }, data: { deletadoEm: new Date() } });
     expect(await lerCadastroDoProjeto(r.projetoId)).toBeNull();
+  });
+});
+
+describe("proposta rápida: correções da revisão sênior (testes de defeito)", () => {
+  it("cliente INATIVO com o mesmo telefone e nome NÃO recebe a proposta: nasce cliente novo (o inativo some das listas)", async () => {
+    const antigo = await chamar({ nome: "Int Rapida Arquivado", telefone: "22980020140" });
+    await prisma.cliente.update({ where: { id: antigo.clienteId }, data: { ativo: false } });
+    const r = await chamar({ nome: "Int Rapida Arquivado", telefone: "22980020140" });
+    expect(r.clienteId).not.toBe(antigo.clienteId);
+    expect(r.clienteReaproveitado).toBe(false);
+    expect((await prisma.cliente.findUniqueOrThrow({ where: { id: r.clienteId } })).ativo).toBe(true);
+  });
+
+  it("repetir um envio cuja proposta já foi excluída pede para recomeçar (não devolve a proposta excluída)", async () => {
+    const envioId = envio();
+    const a = await chamar({ nome: "Int Rapida Excluida", telefone: "22980020141", envioId });
+    await prisma.proposta.update({ where: { id: a.propostaId }, data: { deletadoEm: new Date() } });
+    const antes = await contagens();
+    await expect(chamar({ nome: "Int Rapida Excluida", telefone: "22980020141", envioId })).rejects.toThrow(/já foi criada e depois excluída/);
+    expect(await contagens()).toEqual(antes);
+  });
+
+  it("sem permissão de VER clientes: não usa cliente escolhido nem o achado pelo telefone, e não grava nada; cliente realmente novo funciona", async () => {
+    const base = await chamar({ nome: "Int Rapida Reservado", telefone: "22980020142" });
+    const semVer = { ...permitido, podeVerCliente: false };
+    const antes = await contagens();
+    const numero = await contadorAtual();
+    await expect(chamar({ nome: "Int Rapida Reservado", clienteId: base.clienteId }, semVer)).rejects.toThrow(/permissão para usar um cliente já cadastrado/);
+    await expect(chamar({ nome: "Int Rapida Reservado", telefone: "22980020142" }, semVer)).rejects.toThrow(/permissão para usar um cliente já cadastrado/);
+    expect(await contagens()).toEqual(antes);
+    expect(await contadorAtual()).toBe(numero);
+    // Telefone que ainda não está cadastrado: cria o cliente novo normalmente.
+    const novo = await chamar({ nome: "Int Rapida Reservado Novo", telefone: "22980020143" }, semVer);
+    expect(novo.clienteReaproveitado).toBe(false);
+  });
+
+  it("cliente escolhido que foi EXCLUÍDO é recusado e nada é criado", async () => {
+    const base = await chamar({ nome: "Int Rapida Removido", telefone: "22980020144" });
+    await prisma.cliente.update({ where: { id: base.clienteId }, data: { deletadoEm: new Date() } });
+    const antes = await contagens();
+    await expect(chamar({ nome: "Int Rapida Removido", clienteId: base.clienteId })).rejects.toThrow(/cliente escolhido/);
+    expect(await contagens()).toEqual(antes);
+  });
+
+  it("pela ação: cliente escolhido com nome vazio na entrada funciona (vale o nome do cadastro)", async () => {
+    estado.usuario.papel = "ESCRITORIO";
+    estado.usuario.permissoes = permissoesEfetivas("ESCRITORIO");
+    const base = await chamar({ nome: "Int Rapida Escolhido", telefone: "22980020145" });
+    const r = await criarPropostaRapidaAcao({ envioId: envio(), nome: "", clienteId: base.clienteId });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    if (r.ok && r.dados) expect((await prisma.proposta.findUniqueOrThrow({ where: { id: r.dados.id } })).clienteNome).toBe("Int Rapida Escolhido");
   });
 });

@@ -9,6 +9,7 @@ import { CampoMascarado } from "@/components/campo-mascarado";
 import { Campo, ariaDoCampo } from "@/components/formulario";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { camposDeEndereco } from "@/lib/dominio/proposta-rapida";
 import { mascararTelefone } from "@/lib/formatadores/mascaras";
 
 import { criarPropostaRapidaAcao, sugerirClientesParaPropostaRapida, verificarNomeNaPropostaRapida, type ClienteSugeridoNaTela } from "../actions/proposta-rapida";
@@ -90,17 +91,19 @@ export function FormPropostaRapida({ podeCriarCliente, podeVerClientes, podeGrav
         }
       }
       setEquivalentes(null);
+      const fim = camposDeEndereco(!!cliente && !podeGravarEndereco, endereco, cidade);
       const r = await criarPropostaRapidaAcao({
         envioId,
-        nome: cliente ? cliente.nome : nome,
+        nome: cliente ? "" : nome,
         clienteId: cliente?.id ?? "",
         telefone: cliente ? "" : telefone,
-        endereco,
-        cidade,
+        endereco: fim.endereco,
+        cidade: fim.cidade,
         produto,
       });
       if (r.ok && r.dados) {
         toast.success(r.mensagem ?? "Proposta criada.");
+        if (r.dados.clienteReaproveitado && !cliente) toast.info("Já havia cadastro com este telefone e este nome: usamos o cadastro existente.");
         if (r.dados.telefoneDeOutroNome) toast.info("Este telefone já era de outra pessoa: o cadastro ficou separado e a ficha do cliente avisa.");
         navegando = true; // segue travado até a navegação: nada de segundo clique
         router.push(`/propostas/${r.dados.id}`);
@@ -135,9 +138,7 @@ export function FormPropostaRapida({ podeCriarCliente, podeVerClientes, podeGrav
       <Campo id="rapida-nome" rotulo="Nome do cliente" obrigatorio erro={campos.nome} dica={escolhido ? undefined : "Nome e sobrenome, como o cliente se apresentou."}>
         {escolhido ? (
           <div className="flex items-center gap-2">
-            <span id="rapida-nome" className="bg-muted flex min-h-11 flex-1 items-center rounded-lg px-3 text-base">
-              {escolhido.nome}
-            </span>
+            <Input id="rapida-nome" readOnly value={escolhido.nome} className={`${ESTILO_GRANDE} bg-muted flex-1`} />
             <Button type="button" variant="outline" size="icon" className="size-11" aria-label="Tirar o cliente escolhido" onClick={() => setEscolhido(null)}>
               <X aria-hidden />
             </Button>
@@ -189,7 +190,7 @@ export function FormPropostaRapida({ podeCriarCliente, podeVerClientes, podeGrav
       )}
 
       {lista.length > 0 ? (
-        <div className="rounded-lg border p-2" role="group" aria-label="Clientes já cadastrados que combinam">
+        <div className="rounded-lg border p-2" role="group" aria-label="Clientes já cadastrados que combinam" aria-live="polite">
           <p className="text-muted-foreground px-1 pb-1 text-xs">Já existe? Toque para usar o cadastro:</p>
           <ul className="grid gap-1">
             {lista.map((c) => (
@@ -221,8 +222,8 @@ export function FormPropostaRapida({ podeCriarCliente, podeVerClientes, podeGrav
       ) : null}
 
       {equivalentes ? (
-        <div ref={perguntaRef} tabIndex={-1} role="alertdialog" aria-label="Já existe um cliente com esse nome" className="grid gap-3 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-          <p>
+        <div ref={perguntaRef} tabIndex={-1} role="alertdialog" aria-label="Já existe um cliente com esse nome" aria-describedby="rapida-pergunta-texto" className="grid gap-3 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+          <p id="rapida-pergunta-texto">
             Já existe <strong>{equivalentes.map((c) => c.nome).join(", ")}</strong>. Usar este cliente ou criar um novo mesmo assim?
           </p>
           <div className="flex flex-wrap gap-2">

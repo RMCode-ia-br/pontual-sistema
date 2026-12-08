@@ -33,6 +33,7 @@ export async function criarPropostaRapidaAcao(entradaBruta: unknown): Promise<Re
   if (!can(sessao, "criar", "proposta")) return falha("Sem permissão.");
   if (!can(sessao, "criar", "projeto")) return falha("Sem permissão.");
   const podeCriarCliente = can(sessao, "criar", "cliente");
+  const podeVerCliente = can(sessao, "ver", "cliente");
   const podeGravarEndereco = can(sessao, "criar", "endereco");
 
   const lido = propostaRapidaSchema.safeParse(entradaBruta);
@@ -45,6 +46,7 @@ export async function criarPropostaRapidaAcao(entradaBruta: unknown): Promise<Re
       dados: lido.data,
       ip,
       podeCriarCliente,
+      podeVerCliente,
       podeGravarEnderecoEmClienteExistente: podeGravarEndereco,
     });
     revalidatePath("/propostas");

@@ -98,6 +98,7 @@ test("escolher um cliente já cadastrado: sugere enquanto digita e cria só proj
   await page.getByLabel("Nome do cliente").fill(SOLO);
   const sugestoes = page.getByRole("group", { name: "Clientes já cadastrados que combinam" });
   await expect(sugestoes).toBeVisible();
+  await expect(sugestoes).toHaveAttribute("aria-live", "polite"); // o leitor de tela percebe que a lista surgiu
   await capturar(page, "rapida-sugestoes");
   await sugestoes.getByRole("button", { name: new RegExp(SOLO) }).first().click();
   await expect(page.getByText(/Cliente já cadastrado/)).toBeVisible();
@@ -114,6 +115,7 @@ test("sem telefone e sem escolha: pergunta uma vez se já existe cliente com ess
   const pergunta = page.getByRole("alertdialog", { name: /Já existe um cliente/ });
   await expect(pergunta).toBeVisible({ timeout: 20_000 });
   await expect(pergunta).toContainText("Usar este cliente ou criar um novo mesmo assim?");
+  await expect(pergunta).toHaveAttribute("aria-describedby", "rapida-pergunta-texto");
   await capturar(page, "rapida-pergunta");
   await semRolagemHorizontal(page);
   await pergunta.getByRole("button", { name: "Criar um novo mesmo assim" }).click();
@@ -136,6 +138,18 @@ test("com telefone, endereço e produto: cabeçalho completo e projeto com o nom
   await expect(page.getByRole("link", { name: "WhatsApp" })).toHaveAttribute("href", /wa\.me\/5522980020202/);
   await page.goto("/projetos?busca=E2E%20Box%20de%20banheiro");
   await expect(page.getByText("E2E Box de banheiro").locator("visible=true").first()).toBeVisible();
+});
+
+test("mesmo telefone e mesmo nome: reaproveita o cadastro e AVISA (sem cliente repetido)", async ({ page }) => {
+  for (const rodada of [1, 2]) {
+    await page.goto("/propostas/rapida");
+    await page.getByLabel("Nome do cliente").fill("E2E Rapida Reuso");
+    await page.getByLabel("Telefone (WhatsApp)").fill("22980020401");
+    await criarPropostaRapida(page);
+    if (rodada === 2) await expect(toast(page, /usamos o cadastro existente/)).toBeVisible();
+  }
+  await page.goto("/clientes?busca=E2E%20Rapida%20Reuso");
+  await expect(page.getByText("E2E Rapida Reuso").locator("visible=true")).toHaveCount(1);
 });
 
 test("telefone inválido é recusado na própria tela, sem criar nada", async ({ page }) => {

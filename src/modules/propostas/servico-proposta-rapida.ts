@@ -17,6 +17,7 @@ import { criarRascunhoDeProposta } from "./servico-rascunho";
 type Db = Pick<PrismaClient, "$transaction">;
 
 export const ORIGEM_PROPOSTA_RAPIDA = "PROPOSTA_RAPIDA";
+const SEM_PERMISSAO_DE_USAR_CLIENTE = "Você não tem permissão para usar um cliente já cadastrado (Clientes). Peça acesso ou use um telefone que ainda não esteja cadastrado.";
 /** Janela em que repetir o mesmo envio devolve a mesma proposta (a tela gera um envio novo a cada abertura). */
 const HORAS_DO_ENVIO = 24;
 
@@ -50,6 +51,8 @@ export async function criarPropostaRapida(
     dados: EntradaPropostaRapida;
     ip: string | null;
     podeCriarCliente: boolean;
+    /** Usar um cliente já cadastrado (escolhido na tela ou achado pelo telefone) exige poder VER clientes. */
+    podeVerCliente: boolean;
     podeGravarEnderecoEmClienteExistente: boolean;
     agora?: Date;
   },
@@ -75,7 +78,9 @@ export async function criarPropostaRapida(
           select: { entidadeId: true },
         });
         if (anterior) {
-          const p = await tx.proposta.findUnique({ where: { id: anterior.entidadeId }, select: { id: true, numero: true, projetoId: true, projeto: { select: { clienteId: true } } } });
+          const p = await tx.proposta.findUnique({ where: { id: anterior.entidadeId }, select: { id: true, numero: true, projetoId: true, deletadoEm: true, projeto: { select: { clienteId: true } } } });
+          // Repetir um envio cuja proposta já foi excluída não devolve a proposta 404: pede para recomeçar.
+          if (p?.deletadoEm) throw new ErroNegocio("Esta proposta rápida já foi criada e depois excluída. Recarregue a página para começar outra.");
           if (p) {
             return { propostaId: p.id, numero: p.numero, projetoId: p.projetoId, clienteId: p.projeto.clienteId, clienteReaproveitado: false, telefoneDeOutroNome: false, repetida: true };
           }
@@ -92,6 +97,7 @@ export async function criarPropostaRapida(
         let telefoneDeOutroNome = false;
 
         if (dados.clienteId) {
+          if (!entrada.podeVerCliente) throw new ErroNegocio(SEM_PERMISSAO_DE_USAR_CLIENTE);
           const escolhido = await tx.cliente.findFirst({ where: { id: dados.clienteId, deletadoEm: null, ativo: true }, select: { id: true, nome: true, origem: true } });
           if (!escolhido) throw new ErroNegocio("O cliente escolhido não foi encontrado. Escolha outro ou crie um novo.");
           clienteId = escolhido.id;
@@ -104,7 +110,8 @@ export async function criarPropostaRapida(
           const criacao = { origem: null, origemDetalhe: null, chaveApiId: null, criadoPorId: usuario.id };
           let criado: boolean;
           if (telefone) {
-            const r = await acharOuCriarClientePorTelefone(tx, { telefone, nome: nomeDigitado, criacao, auditoria });
+            // Só cliente ATIVO conta como "o mesmo": um cadastro arquivado não recebe proposta nova sem ninguém ver (o inativo some das listas).
+            const r = await acharOuCriarClientePorTelefone(tx, { telefone, nome: nomeDigitado, criacao, auditoria, somenteAtivos: true });
             clienteId = r.clienteId;
             criado = r.criado;
             telefoneDeOutroNome = r.criado && r.telefoneDeOutroNome;
@@ -121,6 +128,7 @@ export async function criarPropostaRapida(
           }
           if (criado && !entrada.podeCriarCliente) throw new ErroNegocio("Você não tem permissão para cadastrar cliente novo. Escolha um cliente já cadastrado.");
           reaproveitado = !criado;
+          if (reaproveitado && !entrada.podeVerCliente) throw new ErroNegocio(SEM_PERMISSAO_DE_USAR_CLIENTE);
           const lido = await tx.cliente.findUniqueOrThrow({ where: { id: clienteId }, select: { nome: true, origem: true } });
           nomeDoCliente = lido.nome;
           origemDoCliente = lido.origem;

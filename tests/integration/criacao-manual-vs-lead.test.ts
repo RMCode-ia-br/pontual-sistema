@@ -215,6 +215,7 @@ describe("o caminho manual e o registrarLead criam cliente e projeto iguais", ()
       usuario: { id: usuarioId, nome: "Int Paridade Usuario" },
       ip: null,
       podeCriarCliente: true,
+      podeVerCliente: true,
       podeGravarEnderecoEmClienteExistente: true,
       dados: { envioId: `int-paridade-${Date.now()}`, nome: `${PREFIXO} Rapida Souza`, telefone: "22980010047", produto: `${PREFIXO} projeto rapida` },
     });

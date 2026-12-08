@@ -17,8 +17,7 @@ export const propostaRapidaSchema = z
     nome: z
       .string()
       .trim()
-      .max(LIMITES_RAPIDA.nome, `Use no máximo ${LIMITES_RAPIDA.nome} caracteres no nome.`)
-      .refine((v) => primeiroNomeNormalizado(v) !== "", "Informe o nome do cliente."),
+      .max(LIMITES_RAPIDA.nome, `Use no máximo ${LIMITES_RAPIDA.nome} caracteres no nome.`),
     /** Cliente escolhido entre as sugestões (revalidado no servidor). */
     clienteId: z
       .string()
@@ -44,6 +43,10 @@ export const propostaRapidaSchema = z
     cidade: campoTextoOpcional(LIMITES_RAPIDA.cidade),
     produto: campoTextoOpcional(LIMITES_RAPIDA.produto),
   })
-  .strict();
+  .strict()
+  // Com cliente escolhido o nome digitado não é usado (vale o cadastro): só sem cliente escolhido ele precisa ter uma letra.
+  .superRefine((d, ctx) => {
+    if (!d.clienteId && primeiroNomeNormalizado(d.nome) === "") ctx.addIssue({ code: "custom", path: ["nome"], message: "Informe o nome do cliente." });
+  });
 
 export type EntradaPropostaRapida = z.infer<typeof propostaRapidaSchema>;

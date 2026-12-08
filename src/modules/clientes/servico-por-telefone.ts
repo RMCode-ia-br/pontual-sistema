@@ -30,14 +30,17 @@ export async function acharOuCriarClientePorTelefone(
     nome: string;
     criacao: { origem: OrigemContato | null; origemDetalhe: string | null; chaveApiId: string | null; criadoPorId: string | null };
     auditoria: AuditoriaDaCriacao;
+    /** Só considera clientes ATIVOS como "o mesmo cliente" (proposta rápida). Padrão false: o lead do agente reaproveita também o inativo, como sempre. */
+    somenteAtivos?: boolean;
   },
 ): Promise<{ clienteId: string; criado: boolean; telefoneDeOutroNome: boolean }> {
-  const { telefone, nome, criacao, auditoria } = entrada;
+  const { telefone, nome, criacao, auditoria, somenteAtivos } = entrada;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cliente-tel:${telefone.e164}`}))`;
 
   const candidatos = await tx.cliente.findMany({
     where: {
       deletadoEm: null,
+      ...(somenteAtivos ? { ativo: true } : {}),
       OR: [{ telefone: { in: telefone.variantes } }, { whatsapp: { in: telefone.variantes } }],
     },
     // Cliente ATIVO primeiro, depois o mais antigo; o id desempata (a escolha é sempre a mesma para o mesmo estado).

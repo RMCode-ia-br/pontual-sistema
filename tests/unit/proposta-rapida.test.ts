@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { podeUsarPropostaRapida, type PermissoesDoMenu } from "@/components/layout/menu";
-import { faltaNoCliente, faltaNoProjeto, LIMITE_TITULO_PROJETO, textoDoQueFalta, tituloDoProjetoRapido } from "@/lib/dominio/proposta-rapida";
+import { camposDeEndereco, faltaNoCliente, faltaNoProjeto, LIMITE_TITULO_PROJETO, projetoEncerrado, textoDoQueFalta, tituloDoProjetoRapido } from "@/lib/dominio/proposta-rapida";
 import { nomesEquivalentes } from "@/lib/dominio/nome-cliente";
 import { telefoneBrasileiroParaAgente } from "@/lib/dominio/telefone-agente";
 import { propostaRapidaSchema } from "@/modules/propostas/schemas-rapida";
@@ -104,5 +104,27 @@ describe("atalho da proposta rápida no menu +Novo", () => {
     expect(podeUsarPropostaRapida({ modulos: modulos("VER"), verValores: true, verCustoMargem: false })).toBe(false);
     expect(podeUsarPropostaRapida({ modulos: modulos("SEM_ACESSO"), verValores: true, verCustoMargem: true })).toBe(false);
     expect(podeUsarPropostaRapida({ modulos: modulos("ALTERAR"), verValores: false, verCustoMargem: false })).toBe(false);
+  });
+});
+
+describe("correções da revisão sênior (testes de defeito)", () => {
+  it("projeto encerrado não mostra o selo de cadastro incompleto", () => {
+    for (const s of ["CONCLUIDO", "PERDIDO", "CANCELADO"]) expect(projetoEncerrado(s), s).toBe(true);
+    for (const s of ["NOVO_LEAD", "ELABORANDO_PROPOSTA", "PROPOSTA_ENVIADA", "APROVADO", "EM_EXECUCAO"]) expect(projetoEncerrado(s), s).toBe(false);
+  });
+
+  it("endereço travado na tela (perfil sem permissão de endereço) não vai no envio, mesmo com texto digitado antes", () => {
+    expect(camposDeEndereco(true, "Rua X", "Macaé")).toEqual({ endereco: "", cidade: "" });
+    expect(camposDeEndereco(false, "Rua X", "Macaé")).toEqual({ endereco: "Rua X", cidade: "Macaé" });
+  });
+
+  it("com cliente escolhido o nome digitado não é exigido nem validado (nome do cadastro sem letra ou muito longo continua escolhível)", () => {
+    expect(propostaRapidaSchema.safeParse({ ...base, nome: "", clienteId: "abc123" }).success).toBe(true);
+    expect(propostaRapidaSchema.safeParse({ ...base, nome: "???", clienteId: "abc123" }).success).toBe(true);
+    // Sem cliente escolhido, o nome continua obrigatório, com letra, e o erro aparece no campo "nome".
+    const r = propostaRapidaSchema.safeParse({ ...base, nome: "???" });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(r.error.issues[0]?.path).toEqual(["nome"]);
+    expect(propostaRapidaSchema.safeParse({ ...base, nome: "a".repeat(121), clienteId: "abc123" }).success).toBe(false);
   });
 });
