@@ -1,4 +1,4 @@
-import { FileText, Plus, Search } from "lucide-react";
+import { FileText, Plus, Search, Zap } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -8,6 +8,7 @@ import { PaginacaoLista } from "@/components/lista/paginacao-lista";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { exigirModulo } from "@/lib/auth/modulo";
+import { can } from "@/lib/permissoes";
 import { Selecao } from "@/components/formulario";
 import { listarPropostas, marcasDeRevisao } from "@/modules/propostas/queries";
 import { ROTULO_STATUS_PROPOSTA, STATUS_PROPOSTA } from "@/modules/propostas/schemas";
@@ -16,7 +17,9 @@ import { TabelaPropostas } from "@/modules/propostas/components/tabela-propostas
 export const metadata: Metadata = { title: "Propostas" };
 
 export default async function PaginaPropostas({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await exigirModulo("COMERCIAL", { exige: ["valores"] });
+  const sessao = await exigirModulo("COMERCIAL", { exige: ["valores"] });
+  const podeCriar = can(sessao, "criar", "proposta");
+  const podeCriarRapida = podeCriar && can(sessao, "criar", "projeto");
   const brutos = await searchParams;
   const { linhas, paginacao, parametros, filtros } = await listarPropostas(brutos);
   const filtrando = !!(parametros.busca || filtros.status || filtros.projeto || filtros.revisoes === "todas");
@@ -27,9 +30,18 @@ export default async function PaginaPropostas({ searchParams }: { searchParams: 
         titulo="Propostas"
         descricao="Propostas com opções, itens, PDF e aprovação. Cada número é único; revisões usam o mesmo número."
         acoes={
-          <Link href="/propostas/nova" className={buttonVariants()}>
-            <Plus aria-hidden /> Nova proposta
-          </Link>
+          <>
+            {podeCriarRapida ? (
+              <Link href="/propostas/rapida" className={buttonVariants({ variant: "outline" })}>
+                <Zap aria-hidden /> Proposta rápida
+              </Link>
+            ) : null}
+            {podeCriar ? (
+              <Link href="/propostas/nova" className={buttonVariants()}>
+                <Plus aria-hidden /> Nova proposta
+              </Link>
+            ) : null}
+          </>
         }
       />
 
@@ -62,11 +74,11 @@ export default async function PaginaPropostas({ searchParams }: { searchParams: 
               <Link href="/propostas" className={buttonVariants({ variant: "outline" })}>
                 Limpar filtros
               </Link>
-            ) : (
+            ) : podeCriar ? (
               <Link href="/propostas/nova" className={buttonVariants()}>
                 Nova proposta
               </Link>
-            )
+            ) : null
           }
         />
       ) : (

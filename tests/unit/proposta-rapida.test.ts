@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { podeUsarPropostaRapida, type PermissoesDoMenu } from "@/components/layout/menu";
 import { faltaNoCliente, faltaNoProjeto, LIMITE_TITULO_PROJETO, textoDoQueFalta, tituloDoProjetoRapido } from "@/lib/dominio/proposta-rapida";
 import { nomesEquivalentes } from "@/lib/dominio/nome-cliente";
 import { telefoneBrasileiroParaAgente } from "@/lib/dominio/telefone-agente";
@@ -93,5 +94,15 @@ describe("regras reaproveitadas do cliente (as mesmas do agente)", () => {
     expect(a?.e164).toBe("+5522999583288");
     expect(b?.e164).toBe(a?.e164);
     expect(a?.variantes).toContain("+552299583288");
+  });
+});
+
+describe("atalho da proposta rápida no menu +Novo", () => {
+  const modulos = (nivel: "SEM_ACESSO" | "VER" | "ALTERAR") => ({ COMERCIAL: { nivel, destrutivo: false } }) as unknown as PermissoesDoMenu["modulos"];
+  it("aparece só com alteração no Comercial e acesso a valores", () => {
+    expect(podeUsarPropostaRapida({ modulos: modulos("ALTERAR"), verValores: true, verCustoMargem: false })).toBe(true);
+    expect(podeUsarPropostaRapida({ modulos: modulos("VER"), verValores: true, verCustoMargem: false })).toBe(false);
+    expect(podeUsarPropostaRapida({ modulos: modulos("SEM_ACESSO"), verValores: true, verCustoMargem: true })).toBe(false);
+    expect(podeUsarPropostaRapida({ modulos: modulos("ALTERAR"), verValores: false, verCustoMargem: false })).toBe(false);
   });
 });

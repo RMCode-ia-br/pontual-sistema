@@ -9,6 +9,9 @@ import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissoes";
 
+import { formatarTelefone } from "@/lib/formatadores";
+import { buscarClientesParaProposta, clientesComNomeEquivalente } from "@/modules/clientes/queries";
+
 import { propostaRapidaSchema } from "../schemas-rapida";
 import { criarPropostaRapida } from "../servico-proposta-rapida";
 
@@ -53,4 +56,28 @@ export async function criarPropostaRapidaAcao(entradaBruta: unknown): Promise<Re
       `Proposta ${r.numero} criada.`,
     );
   });
+}
+
+export type ClienteSugeridoNaTela = { id: string; nome: string; telefone: string; cidade: string | null };
+
+function paraTela(lista: { id: string; nome: string; telefone: string | null; cidade: string | null }[]): ClienteSugeridoNaTela[] {
+  return lista.map((c) => ({ id: c.id, nome: c.nome, telefone: formatarTelefone(c.telefone), cidade: c.cidade }));
+}
+
+/** Sugestões de clientes enquanto a pessoa digita nome ou telefone na proposta rápida (até 8). Pede também ver Clientes. */
+export async function sugerirClientesParaPropostaRapida(termo: unknown): Promise<ResultadoAcao<ClienteSugeridoNaTela[]>> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "criar", "proposta")) return falha("Sem permissão.");
+  if (!can(sessao, "ver", "cliente")) return falha("Sem permissão.");
+  if (typeof termo !== "string" || termo.trim().length < 2 || termo.length > 120) return sucesso([]);
+  return sucesso(paraTela(await buscarClientesParaProposta(termo.trim())));
+}
+
+/** Pergunta única da tela quando não há telefone: já existe cliente com o mesmo primeiro nome? (só pergunta, nunca bloqueia.) */
+export async function verificarNomeNaPropostaRapida(nome: unknown): Promise<ResultadoAcao<ClienteSugeridoNaTela[]>> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "criar", "proposta")) return falha("Sem permissão.");
+  if (!can(sessao, "ver", "cliente")) return falha("Sem permissão.");
+  if (typeof nome !== "string" || nome.trim().length < 2 || nome.length > 120) return sucesso([]);
+  return sucesso(paraTela(await clientesComNomeEquivalente(nome.trim())));
 }

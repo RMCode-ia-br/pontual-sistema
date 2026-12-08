@@ -29,7 +29,7 @@ vi.mock("@/modules/propostas/servico", async (importarOriginal) => {
 });
 
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
-import { criarPropostaRapidaAcao } from "@/modules/propostas/actions/proposta-rapida";
+import { criarPropostaRapidaAcao, sugerirClientesParaPropostaRapida, verificarNomeNaPropostaRapida } from "@/modules/propostas/actions/proposta-rapida";
 import { criarPropostaRapida } from "@/modules/propostas/servico-proposta-rapida";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
@@ -315,5 +315,52 @@ describe("proposta rápida: a Server Action (sessão, permissão e validação)"
     expect((await criarPropostaRapidaAcao({ envioId: envio(), nome: "Int Rapida Sandro", chaveApiId: "x" })).ok).toBe(false);
     expect((await criarPropostaRapidaAcao(new FormData())).ok).toBe(false);
     expect(await contagens()).toEqual(antes);
+  });
+});
+
+describe("proposta rápida: sugestões e pergunta do nome repetido (Server Actions)", () => {
+  it("sugere clientes ativos pelo nome ou pelo telefone, com telefone formatado e cidade da última obra", async () => {
+    const a = await chamar({ nome: "Int Rapida Sugestao Silva", telefone: "22980020120", endereco: "Rua S 1", cidade: "Rio das Ostras" });
+    const inativo = await chamar({ nome: "Int Rapida Sugestao Inativa", telefone: "22980020121" });
+    await prisma.cliente.update({ where: { id: inativo.clienteId }, data: { ativo: false } });
+
+    const porNome = await sugerirClientesParaPropostaRapida("Rapida Sugestao");
+    expect(porNome.ok).toBe(true);
+    const lista = porNome.ok ? (porNome.dados ?? []) : [];
+    expect(lista.map((c) => c.id)).toEqual([a.clienteId]);
+    expect(lista[0]).toMatchObject({ nome: "Int Rapida Sugestao Silva", telefone: "(22) 98002-0120", cidade: "Rio das Ostras" });
+
+    const porTelefone = await sugerirClientesParaPropostaRapida("22980020120");
+    expect((porTelefone.ok ? porTelefone.dados : [])?.map((c) => c.id)).toEqual([a.clienteId]);
+  });
+
+  it("termo curto, vazio ou que não é texto não consulta nada", async () => {
+    for (const termo of ["", "a", "  ", 123, null, new FormData()]) {
+      const r = await sugerirClientesParaPropostaRapida(termo);
+      expect(r).toMatchObject({ ok: true, dados: [] });
+    }
+  });
+
+  it("o Campo não recebe sugestões nem a pergunta", async () => {
+    estado.usuario.papel = "CAMPO";
+    estado.usuario.permissoes = permissoesEfetivas("CAMPO");
+    expect(await sugerirClientesParaPropostaRapida("Rapida Sugestao")).toMatchObject({ ok: false, erro: "Sem permissão." });
+    expect(await verificarNomeNaPropostaRapida("Int-Zelia")).toMatchObject({ ok: false, erro: "Sem permissão." });
+  });
+
+  it("a pergunta acha só quem tem o MESMO primeiro nome (sem acento nem maiúscula) e ignora inativos", async () => {
+    const z = await chamar({ nome: "Int-Zélia Rapida Costa", telefone: "22980020122" });
+    const inativa = await chamar({ nome: "Int-Zélia Rapida Antiga", telefone: "22980020123" });
+    await prisma.cliente.update({ where: { id: inativa.clienteId }, data: { ativo: false } });
+
+    const r = await verificarNomeNaPropostaRapida("int-zelia Souza");
+    const achados = r.ok ? (r.dados ?? []) : [];
+    expect(achados.map((c) => c.id)).toEqual([z.clienteId]);
+    // Ordem invertida ("Sobrenome, Nome") também acha; nome com hífen só acha por inteiro.
+    const invertido = await verificarNomeNaPropostaRapida("Souza, Int-Zélia");
+    expect((invertido.ok ? (invertido.dados ?? []) : []).map((c) => c.id)).toEqual([z.clienteId]);
+    // Outro primeiro nome, ou só um pedaço do nome, não pergunta.
+    expect(await verificarNomeNaPropostaRapida("Int-Zeli Rapida")).toMatchObject({ ok: true, dados: [] });
+    expect(await verificarNomeNaPropostaRapida("Fulano Inexistente Rapida")).toMatchObject({ ok: true, dados: [] });
   });
 });

@@ -149,6 +149,11 @@ function liberado(p: PermissoesDoMenu, modulo?: Modulo, exige?: "valores" | "cus
   return true;
 }
 
+/** A proposta rápida cria projeto e proposta (Comercial, com valores): só aparece em "+ Novo" para quem pode alterar o Comercial. */
+export function podeUsarPropostaRapida(p: PermissoesDoMenu): boolean {
+  return p.modulos.COMERCIAL.nivel === "ALTERAR" && p.verValores;
+}
+
 /** Menu só com o que a pessoa pode ver. Grupo sem nenhum item liberado some. */
 export function menuVisivel(p: PermissoesDoMenu): GrupoMenu[] {
   const saida: GrupoMenu[] = [];

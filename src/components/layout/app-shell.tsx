@@ -21,7 +21,7 @@ import { sair } from "@/modules/usuarios/actions/sessao";
 
 import { AlternarTema } from "./alternar-tema";
 import { BuscaGlobal } from "./busca-global";
-import { menuCelularVisivel, rotaAtiva, type PermissoesDoMenu } from "./menu";
+import { menuCelularVisivel, podeUsarPropostaRapida, rotaAtiva, type PermissoesDoMenu } from "./menu";
 import { Navegacao } from "./navegacao";
 import { Sino } from "./sino";
 
@@ -105,6 +105,7 @@ export function AppShell({ usuario, marca, naoLidas, permissoes, children }: Pro
               <span className="hidden sm:inline">Novo</span>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {podeUsarPropostaRapida(permissoes) ? <DropdownMenuItem onClick={() => router.push("/propostas/rapida")}>Proposta rápida</DropdownMenuItem> : null}
               <DropdownMenuItem onClick={() => router.push("/projetos/novo")}>Novo projeto</DropdownMenuItem>
               <DropdownMenuItem onClick={() => router.push("/clientes/novo")}>Novo cliente</DropdownMenuItem>
               <DropdownMenuItem onClick={() => router.push("/fornecedores/novo")}>Novo fornecedor</DropdownMenuItem>

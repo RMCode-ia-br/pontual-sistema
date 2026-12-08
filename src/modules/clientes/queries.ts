@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { chavesDeDuplicidade } from "@/lib/dominio/duplicidade";
 import { preencherModelo } from "@/lib/dominio/modelos-texto";
+import { nomesEquivalentes, primeiroNomeNormalizado } from "@/lib/dominio/nome-cliente";
 import { telefoneBrasileiroParaAgente } from "@/lib/dominio/telefone-agente";
 import { calcularPaginacao, lerParametrosLista, padraoLike, type ParametrosBrutos, type ParametrosLista } from "@/lib/listas/parametros";
 import { somenteDigitos } from "@/lib/validadores";
@@ -389,4 +390,45 @@ export async function clientesComOMesmoTelefone(clienteId: string, telefones: re
     orderBy: { criadoEm: "asc" },
     take: 5,
   });
+}
+
+export type ClienteSugerido = { id: string; nome: string; telefone: string | null; cidade: string | null };
+
+const selecaoSugerido = {
+  id: true,
+  nome: true,
+  telefone: true,
+  whatsapp: true,
+  enderecos: { where: { tipo: "OBRA", deletadoEm: null }, orderBy: { criadoEm: "desc" }, take: 1, select: { cidade: true } },
+} as const satisfies Prisma.ClienteSelect;
+
+function paraSugerido(c: { id: string; nome: string; telefone: string | null; whatsapp: string | null; enderecos: { cidade: string | null }[] }): ClienteSugerido {
+  return { id: c.id, nome: c.nome, telefone: c.whatsapp || c.telefone, cidade: c.enderecos[0]?.cidade ?? null };
+}
+
+/** Sugestões da proposta rápida enquanto a pessoa digita nome ou telefone: só clientes ativos, até 8, com o necessário para escolher (nome, telefone, cidade da última obra). */
+export async function buscarClientesParaProposta(termo: string): Promise<ClienteSugerido[]> {
+  const ids = await idsPorBusca(termo);
+  if (ids.length === 0) return [];
+  const linhas = await prisma.cliente.findMany({ where: { id: { in: ids }, deletadoEm: null, ativo: true }, select: selecaoSugerido, orderBy: { nome: "asc" }, take: 8 });
+  return linhas.map(paraSugerido);
+}
+
+/**
+ * Clientes ativos cujo PRIMEIRO NOME é equivalente ao digitado (mesma regra do agente: sem acento, sem maiúsculas). Serve para a
+ * pergunta única "Já existe Fulano. Usar este cliente ou criar um novo?" quando não há telefone. Só pergunta; nunca mescla.
+ */
+export async function clientesComNomeEquivalente(nome: string): Promise<ClienteSugerido[]> {
+  if (primeiroNomeNormalizado(nome) === "") return [];
+  // Candidatos pelos dois primeiros termos COMO FORAM DIGITADOS (a chave normalizada tira a pontuação e perderia "Ana-Clara", "Sobrenome, Nome");
+  // a equivalência de verdade é decidida depois, por `nomesEquivalentes`.
+  const termos = nome
+    .split(/\s+/)
+    .map((t) => t.replace(/[,;]+$/, ""))
+    .filter((t) => /[\p{L}\p{N}]/u.test(t))
+    .slice(0, 2);
+  const ids = [...new Set((await Promise.all(termos.map((t) => idsPorBusca(t)))).flat())];
+  if (ids.length === 0) return [];
+  const linhas = await prisma.cliente.findMany({ where: { id: { in: ids }, deletadoEm: null, ativo: true }, select: selecaoSugerido, orderBy: [{ criadoEm: "asc" }, { id: "asc" }] });
+  return linhas.filter((c) => nomesEquivalentes(c.nome, nome)).slice(0, 5).map(paraSugerido);
 }
