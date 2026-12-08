@@ -9,10 +9,9 @@ import { extrairIp } from "@/lib/auth/autenticar";
 import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissoes";
-import { registrarInteracao } from "@/modules/interacoes/registrar";
 
 import { idsSchema, lerProjeto, lerProjetoEditado, type DadosProjeto } from "../schemas";
-import { proximoCodigoDoProjeto } from "../servico";
+import { criarProjetoNaTransacao } from "../servico";
 
 const campos = {
   id: true,
@@ -77,35 +76,15 @@ export async function criarProjeto(_anterior: ResultadoAcao<{ id: string }> | nu
     const cliente = await conferirVinculos(dados);
     const ip = extrairIp(await headers());
     const criado = await prisma.$transaction(async (tx) => {
-      const novo = await tx.projeto.create({
-        data: {
-          codigo: await proximoCodigoDoProjeto(tx),
-          titulo: dados.titulo,
-          clienteId: dados.clienteId,
-          enderecoObraId: dados.enderecoObraId ?? null,
-          arquitetoId: dados.arquitetoId ?? null,
-          construtoraId: dados.construtoraId ?? null,
-          responsavelId: dados.responsavelId ?? null,
-          tiposServico: dados.tiposServico,
+      const novo = await criarProjetoNaTransacao(tx, {
+        usuario: sessao,
+        ip,
+        dados: {
+          ...dados,
           // Sem origem informada, herda a do cadastro do cliente (a pessoa pode trocar depois).
           origem: dados.origem ?? cliente.origem ?? null,
-          origemDetalhe: dados.origemDetalhe ?? null,
-          porte: dados.porte ?? null,
-          interesse: dados.interesse,
-          temperatura: dados.temperatura ?? null,
-          faseDaObra: dados.faseDaObra ?? null,
-          investimentoPrevistoCentavos: dados.investimentoPrevistoCentavos ?? null,
-          valorEstimadoCentavos: dados.valorEstimadoCentavos ?? null,
-          prazoDesejado: dados.prazoDesejado ?? null,
-          observacoes: dados.observacoes ?? null,
-          criadoPorId: sessao.id,
-          atualizadoPorId: sessao.id,
         },
-        select: campos,
       });
-      await tx.historicoFaseProjeto.create({ data: { projetoId: novo.id, de: null, para: "NOVO_LEAD", criadoPorId: sessao.id } });
-      await registrarAuditoria(tx, { usuario: sessao, entidade: "Projeto", entidadeId: novo.id, acao: "CRIAR", depois: novo, ip });
-      await registrarInteracao(tx, { tipo: "SISTEMA", texto: `Projeto ${novo.codigo} criado.`, clienteId: novo.clienteId, projetoId: novo.id, usuarioId: sessao.id });
       return novo;
     });
     revalidar();

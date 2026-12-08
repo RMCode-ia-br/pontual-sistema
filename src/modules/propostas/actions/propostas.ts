@@ -8,19 +8,17 @@ import { registrarAuditoria } from "@/lib/auditoria";
 import { extrairIp } from "@/lib/auth/autenticar";
 import { exigirSessao } from "@/lib/auth/sessao";
 import { prisma } from "@/lib/db";
-import { preencherModelo } from "@/lib/dominio/modelos-texto";
-import { hojeCalendario } from "@/lib/formatadores";
 import { can } from "@/lib/permissoes";
 import { campoIdObrigatorio } from "@/lib/validadores/campos";
-import { mudarFaseDoProjeto } from "@/modules/projetos/servico";
 import { registrarInteracao } from "@/modules/interacoes/registrar";
 
 import { calcularAlternativa } from "@/lib/dominio/alternativas-pagamento";
 import { calcularTotais } from "@/lib/dominio/preco";
 
 import { lerAlternativas, lerCronograma, propostaSchema, type EntradaProposta } from "../schemas";
-import { calcularPrecoDoItem, exigirRascunho, reservarNumeroDeProposta } from "../servico";
+import { calcularPrecoDoItem, exigirRascunho } from "../servico";
 import { copiarProposta } from "../servico-ciclo";
+import { criarRascunhoDeProposta } from "../servico-rascunho";
 
 function revalidar(id?: string, projetoId?: string) {
   revalidatePath("/propostas");
@@ -60,13 +58,6 @@ const camposAuditados = {
   descricoesMaiusculas: true,
 } as const;
 
-function textoDoEndereco(e: { logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null; cidade: string | null; uf: string | null } | null): string | null {
-  if (!e) return null;
-  const rua = [e.logradouro, e.numero].filter(Boolean).join(", ");
-  const resto = [e.complemento, e.bairro, [e.cidade, e.uf].filter(Boolean).join("/")].filter(Boolean).join(" — ");
-  return [rua, resto].filter(Boolean).join(" — ") || null;
-}
-
 /** Cria a proposta (rascunho) a partir do projeto: cabeçalho do cliente, textos padrão e primeira opção. */
 export async function criarProposta(projetoIdBruto: string): Promise<ResultadoAcao<{ id: string }>> {
   const sessao = await exigirSessao();
@@ -76,77 +67,7 @@ export async function criarProposta(projetoIdBruto: string): Promise<ResultadoAc
 
   return executar("propostas.criar", async () => {
     const ip = extrairIp(await headers());
-    const criada = await prisma.$transaction(async (tx) => {
-      const projeto = await tx.projeto.findFirst({
-        where: { id: projetoId.data, deletadoEm: null, cliente: { deletadoEm: null } },
-        select: {
-          id: true,
-          codigo: true,
-          titulo: true,
-          status: true,
-          clienteId: true,
-          cliente: { select: { nome: true, cpfCnpj: true, telefone: true, whatsapp: true, email: true, contatos: { where: { deletadoEm: null }, orderBy: { criadoEm: "asc" }, take: 1, select: { nome: true } } } },
-          enderecoObra: { select: { logradouro: true, numero: true, complemento: true, bairro: true, cidade: true, uf: true } },
-        },
-      });
-      if (!projeto) throw new ErroNegocio("Projeto não encontrado.");
-      if (["APROVADO", "EM_EXECUCAO", "CONCLUIDO", "PERDIDO", "CANCELADO"].includes(projeto.status)) {
-        throw new ErroNegocio("Este projeto já saiu do funil comercial. Reabra-o antes de criar uma nova proposta.");
-      }
-
-      const [config, notasModelo, validadeModelo] = await Promise.all([
-        tx.configuracaoEmpresa.findUnique({ where: { id: "singleton" } }),
-        tx.modeloTexto.findFirst({ where: { chave: "proposta.notas", deletadoEm: null }, select: { conteudo: true } }),
-        tx.modeloTexto.findFirst({ where: { chave: "proposta.termos.validade", deletadoEm: null }, select: { conteudo: true } }),
-      ]);
-      const nomeFantasia = config?.nomeFantasia ?? undefined;
-      const notas = (notasModelo?.conteudo ?? "")
-        .split("\n")
-        .map((l) => preencherModelo(l.trim(), { nomeFantasia }).texto)
-        .filter((l) => l !== "");
-
-      const { numero, sequencial, ano } = await reservarNumeroDeProposta(tx);
-      const nova = await tx.proposta.create({
-        data: {
-          projetoId: projeto.id,
-          numero,
-          numeroSequencial: sequencial,
-          ano,
-          data: hojeCalendario(),
-          consultorNome: config?.consultorNome ?? null,
-          consultorCargo: config?.consultorCargo ?? null,
-          clienteNome: projeto.cliente.nome,
-          clienteDocumento: projeto.cliente.cpfCnpj,
-          clienteContato: projeto.cliente.contatos[0]?.nome ?? null,
-          clienteTelefone: projeto.cliente.whatsapp || projeto.cliente.telefone,
-          clienteEmail: projeto.cliente.email,
-          enderecoObra: textoDoEndereco(projeto.enderecoObra),
-          acrescimoNotaPb: config?.acrescimoNotaPb ?? 500,
-          validadeTexto: validadeModelo?.conteudo ?? "Até alteração dos fornecedores",
-          dadosPagamento: config?.dadosPagamento ?? null,
-          notas,
-          exibirValorPorItem: config?.pdfExibirValorPorItem ?? true,
-          descricoesMaiusculas: config?.pdfDescricoesMaiusculas ?? true,
-          opcoes: { create: [{ nome: "Opção 1", ordem: 0, criadoPorId: sessao.id, atualizadoPorId: sessao.id }] },
-          criadoPorId: sessao.id,
-          atualizadoPorId: sessao.id,
-        },
-        select: { id: true, numero: true },
-      });
-
-      // Quem ainda estava só em lead/visita passa a "Elaborando proposta" (mesma regra do funil).
-      if (projeto.status === "NOVO_LEAD" || projeto.status === "VISITA_AGENDADA") {
-        await mudarFaseDoProjeto(tx, {
-          usuario: sessao,
-          projeto: { id: projeto.id, codigo: projeto.codigo, titulo: projeto.titulo, clienteId: projeto.clienteId, status: projeto.status },
-          para: "ELABORANDO_PROPOSTA",
-          ip,
-        });
-      }
-      await registrarInteracao(tx, { tipo: "SISTEMA", texto: `Proposta ${nova.numero} criada (rascunho).`, clienteId: projeto.clienteId, projetoId: projeto.id, usuarioId: sessao.id });
-      await registrarAuditoria(tx, { usuario: sessao, entidade: "Proposta", entidadeId: nova.id, acao: "CRIAR", depois: { numero: nova.numero, projetoId: projeto.id }, ip });
-      return { id: nova.id, projetoId: projeto.id, numero: nova.numero };
-    });
+    const criada = await prisma.$transaction((tx) => criarRascunhoDeProposta(tx, { usuario: sessao, projetoId: projetoId.data, ip }));
     revalidar(criada.id, criada.projetoId);
     revalidatePath("/funil");
     return sucesso({ id: criada.id }, `Proposta ${criada.numero} criada.`);

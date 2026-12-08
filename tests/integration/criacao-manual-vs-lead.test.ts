@@ -15,6 +15,7 @@ import { criarClientePrisma } from "@/lib/db/criar-cliente";
 import { emitirChaveApi } from "@/modules/integracoes/servico";
 import { criarCliente } from "@/modules/clientes/actions/clientes";
 import { registrarLead } from "@/modules/leads/servico";
+import { criarPropostaRapida } from "@/modules/propostas/servico-proposta-rapida";
 import { criarProjeto } from "@/modules/projetos/actions/projetos";
 
 import { comConexao, configurarResponsaveisDoAgente, criarUsuarioDeTeste } from "./banco-teste";
@@ -32,6 +33,7 @@ const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE
 let restaurarResponsaveis: () => Promise<void>;
 let chaveId = "";
 let usuarioId = "";
+let contadorDePropostas: { proximo: number | null; ano: number | null };
 
 /** Colunas do CLIENTE que podem diferir, e por quê. Todas as outras precisam ser IGUAIS. */
 const DIFERENCAS_ESPERADAS_CLIENTE = new Set([
@@ -76,6 +78,11 @@ async function limpar() {
       await c.query(`DELETE FROM "Notificacao" WHERE "chaveUnica" LIKE $1 OR "chaveUnica" LIKE $2`, [`agente:lead:${id}:%`, `agente:especial:${id}:%`]);
     }
     await c.query(`DELETE FROM "Tarefa" WHERE "projetoId" IN (${projetos})`);
+    // Proposta rápida: a proposta criada junto com o projeto (e a auditoria dela) também sai.
+    const propostas = `SELECT id FROM "Proposta" WHERE "projetoId" IN (${projetos})`;
+    await c.query(`DELETE FROM "LogAuditoria" WHERE entidade = 'Proposta' AND "entidadeId" IN (${propostas})`);
+    await c.query(`DELETE FROM "OpcaoProposta" WHERE "propostaId" IN (${propostas})`);
+    await c.query(`DELETE FROM "Proposta" WHERE "projetoId" IN (${projetos})`);
     await c.query(`DELETE FROM "LogAuditoria" WHERE entidade IN ('Projeto','Cliente') AND "entidadeId" IN (${projetos} UNION ${clientes})`);
     await c.query(`DELETE FROM "LogAuditoria" WHERE entidade = 'EnderecoCliente' AND "entidadeId" IN (SELECT id FROM "EnderecoCliente" WHERE "clienteId" IN (${clientes}))`);
     await c.query(`DELETE FROM "Interacao" WHERE "clienteId" IN (${clientes})`);
@@ -93,6 +100,8 @@ async function limpar() {
 
 beforeAll(async () => {
   await limpar();
+  const cfg = await prisma.configuracaoEmpresa.findUniqueOrThrow({ where: { id: "singleton" }, select: { proximoNumeroProposta: true, anoNumeracaoProposta: true } });
+  contadorDePropostas = { proximo: cfg.proximoNumeroProposta, ano: cfg.anoNumeracaoProposta };
   await criarUsuarioDeTeste("int-paridade", "Senha-Int-Paridade-1");
   usuarioId = (await comConexao(async (c) => (await c.query<{ id: string }>(`SELECT id FROM "Usuario" WHERE login = 'int-paridade'`)).rows[0]!.id));
   estado.usuario.id = usuarioId;
@@ -103,6 +112,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await limpar();
+  // Devolve o contador de propostas sem condição (decisão 226): a proposta rápida reserva número.
+  await comConexao((c) => c.query(`UPDATE "ConfiguracaoEmpresa" SET "proximoNumeroProposta" = $1, "anoNumeracaoProposta" = $2 WHERE id = 'singleton'`, [contadorDePropostas.proximo, contadorDePropostas.ano]));
   await restaurarResponsaveis();
   await prisma.$disconnect();
 });
@@ -192,6 +203,49 @@ describe("o caminho manual e o registrarLead criam cliente e projeto iguais", ()
       expect(interacoes.length, projetoId).toBeGreaterThan(0);
       expect(interacoes.every((i) => i.clienteId !== null)).toBe(true);
     }
+  });
+
+  it("a PROPOSTA RÁPIDA (terceiro caminho, decisão 199) cria cliente e projeto iguais aos do manual; só a fase e o responsável da proposta diferem, com motivo", async () => {
+    const clienteManual = await criarCliente(null, formulario({ tipoPessoa: "PF", nome: `${PREFIXO} Manual Rapida`, documento: "", telefone: "22980010046", whatsapp: "22980010046", email: "", clienteFinal: "on" }));
+    const clienteManualId = (clienteManual as { dados: { id: string } }).dados.id;
+    const projetoManual = await criarProjeto(null, formulario({ titulo: `${PREFIXO} projeto rapida`, clienteId: clienteManualId, responsavelId: usuarioId, interesse: "INDEFINIDO" }));
+    const projetoManualId = (projetoManual as { dados: { id: string } }).dados.id;
+
+    const rapida = await criarPropostaRapida(prisma, {
+      usuario: { id: usuarioId, nome: "Int Paridade Usuario" },
+      ip: null,
+      podeCriarCliente: true,
+      podeGravarEnderecoEmClienteExistente: true,
+      dados: { envioId: `int-paridade-${Date.now()}`, nome: `${PREFIXO} Rapida Souza`, telefone: "22980010047", produto: `${PREFIXO} projeto rapida` },
+    });
+
+    const cm = await prisma.cliente.findUniqueOrThrow({ where: { id: clienteManualId } });
+    const cr = await prisma.cliente.findUniqueOrThrow({ where: { id: rapida.clienteId } });
+    expect(colunasIguais(cm, cr, DIFERENCAS_ESPERADAS_CLIENTE)).toEqual([]);
+    expect([cr.chaveApiId, cr.criadoPorId]).toEqual([null, usuarioId]); // pessoa, como no manual
+
+    const pm = await prisma.projeto.findUniqueOrThrow({ where: { id: projetoManualId } });
+    const pr = await prisma.projeto.findUniqueOrThrow({ where: { id: rapida.projetoId } });
+    // "status": a rápida já nasce com proposta em rascunho, então o projeto passa a ELABORANDO_PROPOSTA (mesma regra de criar proposta).
+    expect(colunasIguais(pm, pr, new Set([...DIFERENCAS_ESPERADAS_PROJETO, "status"]))).toEqual([]);
+    expect([pm.status, pr.status]).toEqual(["NOVO_LEAD", "ELABORANDO_PROPOSTA"]);
+    expect(pr.codigo).toMatch(/^P-\d{4}-\d{4}$/);
+
+    const historico = async (id: string) => (await prisma.historicoFaseProjeto.findMany({ where: { projetoId: id }, orderBy: { criadoEm: "asc" }, select: { de: true, para: true } })).map((h) => [h.de, h.para]);
+    expect(await historico(projetoManualId)).toEqual([[null, "NOVO_LEAD"]]);
+    expect(await historico(rapida.projetoId)).toEqual([[null, "NOVO_LEAD"], ["NOVO_LEAD", "ELABORANDO_PROPOSTA"]]);
+
+    const auditoria = async (clienteId: string, projetoId: string) =>
+      (await prisma.logAuditoria.findMany({ where: { OR: [{ entidade: "Cliente", entidadeId: clienteId }, { entidade: "Projeto", entidadeId: projetoId }] }, select: { entidade: true, acao: true } })).map((a) => `${a.entidade}:${a.acao}`).sort();
+    // Igual ao manual, mais UMA linha: a mudança de fase do projeto para "Elaborando proposta" (a mesma auditoria de criar proposta).
+    expect(await auditoria(rapida.clienteId, rapida.projetoId)).toEqual([...(await auditoria(clienteManualId, projetoManualId)), "Projeto:ATUALIZAR"].sort());
+
+    // Linha do tempo: os dois deixam registro no cliente e no projeto.
+    for (const projetoId of [projetoManualId, rapida.projetoId]) {
+      expect((await prisma.interacao.count({ where: { projetoId } })), projetoId).toBeGreaterThan(0);
+    }
+    // Nenhuma tarefa nasce em nenhum dos dois (o follow-up só nasce ao ENVIAR a proposta).
+    expect(await prisma.tarefa.count({ where: { projetoId: { in: [projetoManualId, rapida.projetoId] } } })).toBe(0);
   });
 
   it("os dois caminhos usam o MESMO contador de código (a sequência continua única, sem pular nem repetir)", async () => {

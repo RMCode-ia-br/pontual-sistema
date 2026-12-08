@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
+import type { OrigemContato } from "@/generated/prisma/enums";
 import { ErroNegocio } from "@/lib/acoes";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { anoEmSaoPaulo, chaveContadorProjeto, formatarCodigoProjeto } from "@/lib/dominio/codigo-projeto";
@@ -23,6 +24,103 @@ export async function proximoCodigoDoProjeto(tx: Tx, agora: Date = new Date()): 
     ON CONFLICT ("chave") DO UPDATE SET "valor" = "ContadorSequencia"."valor" + 1, "atualizadoEm" = now()
     RETURNING "valor"`;
   return formatarCodigoProjeto(ano, Number(linhas[0].valor));
+}
+
+export type NovoProjeto = {
+  titulo: string;
+  clienteId: string;
+  enderecoObraId?: string | null;
+  arquitetoId?: string | null;
+  construtoraId?: string | null;
+  responsavelId?: string | null;
+  tiposServico?: Array<"JANELA" | "PORTA" | "BOX" | "GUARDA_CORPO" | "FECHAMENTO_SACADA" | "PORTAO" | "PERGOLADO" | "ESPELHO" | "OUTRO">;
+  origem?: OrigemContato | null;
+  origemDetalhe?: string | null;
+  porte?: "PEQUENO" | "MEDIO" | "GRANDE" | null;
+  interesse?: "COMPRA_REAL" | "SO_ORCAMENTO_ESPECULACAO" | "INDEFINIDO";
+  temperatura?: "FRIA" | "MORNA" | "QUENTE" | null;
+  faseDaObra?: "PLANTA" | "EM_CONSTRUCAO" | "PRONTA" | null;
+  investimentoPrevistoCentavos?: number | null;
+  valorEstimadoCentavos?: number | null;
+  prazoDesejado?: string | null;
+  observacoes?: string | null;
+};
+
+const camposAuditadosDoProjeto = {
+  id: true,
+  codigo: true,
+  titulo: true,
+  clienteId: true,
+  enderecoObraId: true,
+  arquitetoId: true,
+  construtoraId: true,
+  responsavelId: true,
+  status: true,
+  tiposServico: true,
+  origem: true,
+  origemDetalhe: true,
+  porte: true,
+  interesse: true,
+  temperatura: true,
+  faseDaObra: true,
+  investimentoPrevistoCentavos: true,
+  valorEstimadoCentavos: true,
+  prazoDesejado: true,
+  observacoes: true,
+} as const;
+
+/**
+ * CAMINHO ÚNICO de criação de projeto por pessoa (formulário e proposta rápida): projeto em NOVO_LEAD, histórico de fase, auditoria e
+ * linha do tempo, tudo na transação de quem chama. Não gera tarefa, notificação nem visita (o follow-up nasce ao ENVIAR a proposta).
+ * `origemDaOperacao` (ex.: "PROPOSTA_RAPIDA") só entra na auditoria e no texto da linha do tempo; vazio = o projeto manual de sempre.
+ */
+export async function criarProjetoNaTransacao(
+  tx: Tx,
+  entrada: { usuario: Usuario; dados: NovoProjeto; ip: string | null; agora?: Date; origemDaOperacao?: string },
+) {
+  const { usuario, dados, ip, origemDaOperacao } = entrada;
+  const novo = await tx.projeto.create({
+    data: {
+      codigo: await proximoCodigoDoProjeto(tx, entrada.agora),
+      titulo: dados.titulo,
+      clienteId: dados.clienteId,
+      enderecoObraId: dados.enderecoObraId ?? null,
+      arquitetoId: dados.arquitetoId ?? null,
+      construtoraId: dados.construtoraId ?? null,
+      responsavelId: dados.responsavelId ?? null,
+      tiposServico: dados.tiposServico ?? [],
+      origem: dados.origem ?? null,
+      origemDetalhe: dados.origemDetalhe ?? null,
+      porte: dados.porte ?? null,
+      interesse: dados.interesse ?? "INDEFINIDO",
+      temperatura: dados.temperatura ?? null,
+      faseDaObra: dados.faseDaObra ?? null,
+      investimentoPrevistoCentavos: dados.investimentoPrevistoCentavos ?? null,
+      valorEstimadoCentavos: dados.valorEstimadoCentavos ?? null,
+      prazoDesejado: dados.prazoDesejado ?? null,
+      observacoes: dados.observacoes ?? null,
+      criadoPorId: usuario.id,
+      atualizadoPorId: usuario.id,
+    },
+    select: camposAuditadosDoProjeto,
+  });
+  await tx.historicoFaseProjeto.create({ data: { projetoId: novo.id, de: null, para: "NOVO_LEAD", criadoPorId: usuario.id } });
+  await registrarAuditoria(tx, {
+    usuario,
+    entidade: "Projeto",
+    entidadeId: novo.id,
+    acao: "CRIAR",
+    depois: origemDaOperacao ? { ...novo, origemOperacao: origemDaOperacao } : novo,
+    ip,
+  });
+  await registrarInteracao(tx, {
+    tipo: "SISTEMA",
+    texto: origemDaOperacao === "PROPOSTA_RAPIDA" ? `Projeto ${novo.codigo} criado pela proposta rápida.` : `Projeto ${novo.codigo} criado.`,
+    clienteId: novo.clienteId,
+    projetoId: novo.id,
+    usuarioId: usuario.id,
+  });
+  return novo;
 }
 
 export type ProjetoParaMover = { id: string; codigo: string; titulo: string; clienteId: string; status: StatusProjeto };

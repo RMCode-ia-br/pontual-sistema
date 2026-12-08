@@ -4,12 +4,13 @@ import type { Prisma } from "@/generated/prisma/client";
 import { ErroApi } from "@/lib/api-v1/erros";
 import { chaveApiIdDoAtor, usuarioIdDoAtor, type Ator } from "@/lib/ator";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { nomesEquivalentes, primeiroNomeParaExibir } from "@/lib/dominio/nome-cliente";
+import { primeiroNomeParaExibir } from "@/lib/dominio/nome-cliente";
 import { resolverResponsaveisDoAgente } from "@/lib/dominio/responsaveis-agente";
 import { telefoneBrasileiroParaAgente } from "@/lib/dominio/telefone-agente";
 import { MOTIVO_NAO_INFORMADO, montarTextoDoPedido } from "@/lib/dominio/texto-lead";
 import { dataLocalDoInstante } from "@/lib/formatadores";
 import { montarUrlDoApp } from "@/lib/url-base";
+import { acharOuCriarClientePorTelefone, acharOuCriarEnderecoDeObra } from "@/modules/clientes/servico-por-telefone";
 import { registrarInteracao } from "@/modules/interacoes/registrar";
 import { criarNotificacoes } from "@/modules/notificacoes/criar";
 import { proximoCodigoDoProjeto } from "@/modules/projetos/servico";
@@ -76,96 +77,25 @@ export async function registrarLead(tx: Tx, ator: Ator, lead: NovoLead, ctx: { i
   const usuarioId = usuarioIdDoAtor(ator);
   const atendimento = lead.atendimento ?? "VISITA";
 
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cliente-tel:${telefone.e164}`}))`;
-
-  // 1. Cliente: o mesmo (telefone + primeiro nome equivalente) ou um novo.
-  const candidatos = await tx.cliente.findMany({
-    where: {
-      deletadoEm: null,
-      OR: [{ telefone: { in: telefone.variantes } }, { whatsapp: { in: telefone.variantes } }],
-    },
-    // Cliente ATIVO primeiro, depois o mais antigo; o id desempata (a escolha é sempre a mesma para o mesmo estado).
-    orderBy: [{ ativo: "desc" }, { criadoEm: "asc" }, { id: "asc" }],
-    select: { id: true, nome: true },
+  // 1. Cliente: o mesmo (telefone + primeiro nome equivalente) ou um novo (caminho único, com o lock do telefone).
+  const { clienteId } = await acharOuCriarClientePorTelefone(tx, {
+    telefone,
+    nome: lead.nome,
+    criacao: { origem: "WHATSAPP", origemDetalhe: "Agente de atendimento", chaveApiId, criadoPorId: null },
+    auditoria: { usuario: null, ator, ip: ctx.ip },
   });
-  let clienteId = candidatos.find((c) => nomesEquivalentes(c.nome, lead.nome))?.id;
-  if (!clienteId) {
-    const novo = await tx.cliente.create({
-      data: {
-        tipoPessoa: "PF",
-        nome: lead.nome,
-        telefone: telefone.e164,
-        whatsapp: telefone.e164,
-        origem: "WHATSAPP",
-        origemDetalhe: "Agente de atendimento",
-        chaveApiId,
-      },
-      select: {
-        id: true,
-        nome: true,
-        telefone: true,
-        whatsapp: true,
-        origem: true,
-      },
-    });
-    clienteId = novo.id;
-    await registrarAuditoria(tx, {
-      usuario: null,
-      ator,
-      entidade: "Cliente",
-      entidadeId: novo.id,
-      acao: "CRIAR",
-      depois: novo,
-      ip: ctx.ip,
-    });
-  }
 
   // 2. Endereço da obra (texto livre do cliente; a cidade sempre vem). Não repete o mesmo endereço do mesmo cliente.
-  const enderecoExistente = await tx.enderecoCliente.findFirst({
-    where: {
-      clienteId,
-      deletadoEm: null,
-      // Só endereço de OBRA (um endereço de cobrança só com a cidade não vira o local do pedido).
-      tipo: "OBRA",
-      cidade: { equals: lead.cidade, mode: "insensitive" },
-      logradouro: lead.endereco ? { equals: lead.endereco, mode: "insensitive" } : null,
-    },
-    orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
-    select: { id: true },
+  const enderecoObraId = await acharOuCriarEnderecoDeObra(tx, {
+    clienteId,
+    cidade: lead.cidade,
+    logradouro: lead.endereco || null,
+    condominio: lead.condominio
+      ? { aprovouFachada: lead.condominio.aprovouFachada === "SIM", horariosPermitidos: lead.condominio.horariosPermitidos || null }
+      : null,
+    criadoPorId: usuarioId,
+    auditoria: { usuario: null, ator, ip: ctx.ip },
   });
-  let enderecoObraId = enderecoExistente?.id;
-  if (!enderecoObraId) {
-    const novoEndereco = await tx.enderecoCliente.create({
-      data: {
-        clienteId,
-        tipo: "OBRA",
-        logradouro: lead.endereco || null,
-        cidade: lead.cidade,
-        condominio: Boolean(lead.condominio),
-        fachadaAprovada: lead.condominio?.aprovouFachada === "SIM",
-        horariosPermitidos: lead.condominio?.horariosPermitidos || null,
-        criadoPorId: usuarioId,
-        atualizadoPorId: usuarioId,
-      },
-      select: {
-        id: true,
-        tipo: true,
-        logradouro: true,
-        cidade: true,
-        condominio: true,
-      },
-    });
-    enderecoObraId = novoEndereco.id;
-    await registrarAuditoria(tx, {
-      usuario: null,
-      ator,
-      entidade: "EnderecoCliente",
-      entidadeId: novoEndereco.id,
-      acao: "CRIAR",
-      depois: novoEndereco,
-      ip: ctx.ip,
-    });
-  }
 
   // 3. Quem recebe (lista de Configurações, ou a rede de segurança) e o projeto.
   const responsaveis = await responsaveisDoAgente(tx);
