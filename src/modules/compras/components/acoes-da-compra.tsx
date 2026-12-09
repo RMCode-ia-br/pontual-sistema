@@ -64,11 +64,11 @@ function DialogoDeRecebimento({ compra, categoriasDeDespesa, hoje, aoFechar }: {
     // Peças com problema exigem dizer se o fornecedor cobra: a pergunta é feita aqui, sem valor pré-escolhido.
     const semResposta = pendentes.find((i) => i.pecas != null && (lerInteiro(conferencia[i.id]?.comProblema) ?? 0) > 0 && conferencia[i.id].cobrar === "");
     if (semResposta) {
-      setErros({ [`item:${compra.itens.findIndex((x) => x.id === semResposta.id)}:cobrar`]: "Diga se o fornecedor vai cobrar estas peças." });
+      setErros({ [`item:${pendentes.findIndex((x) => x.id === semResposta.id)}:cobrar`]: "Diga se o fornecedor vai cobrar estas peças." });
       setGeral(`Item ${semResposta.ordem}: diga se o fornecedor vai cobrar as peças com problema.`);
       return;
     }
-    const itensTodos = compra.itens.map((i) => (i.pecas != null && conferencia[i.id] ? { itemCompraId: i.id, quantidade: "", pecasCertas: conferencia[i.id].certas, pecasComProblema: conferencia[i.id].comProblema, problemaCobrar: conferencia[i.id].cobrar === "sim", problema: (lerInteiro(conferencia[i.id].comProblema) ?? 0) > 0 ? conferencia[i.id].problema : "", problemaObs: conferencia[i.id].problemaObs, pecasFaltaram: conferencia[i.id].faltaram, abrirReposicao: conferencia[i.id].abrirReposicao } : valores[i.id] ? { itemCompraId: i.id, quantidade: valores[i.id].quantidade, quantidadeEstoque: valores[i.id].estoque, valorTotal: valores[i.id].valor, atualizarPrecoKg: valores[i.id].precoKg && i.custoPorKg && i.unidadeCompra === "KG" } : null)).filter((x) => x !== null);
+    const itensTodos = compra.itens.map((i) => (i.pecas != null && conferencia[i.id] ? { itemCompraId: i.id, quantidade: "", pecasCertas: conferencia[i.id].certas, pecasComProblema: conferencia[i.id].comProblema, problemaCobrar: conferencia[i.id].cobrar === "sim", problema: (lerInteiro(conferencia[i.id].comProblema) ?? 0) > 0 ? conferencia[i.id].problema : "", problemaObs: conferencia[i.id].problemaObs, pecasFaltaram: conferencia[i.id].faltaram, abrirReposicao: conferencia[i.id].abrirReposicao, esperadoPecas: String(i.pecas), esperadoRecebidas: String(i.m2CobradoPecaMilesimos ? Math.round(i.recebidaMilesimos / i.m2CobradoPecaMilesimos) : 0) } : valores[i.id] ? { itemCompraId: i.id, quantidade: valores[i.id].quantidade, quantidadeEstoque: valores[i.id].estoque, valorTotal: valores[i.id].valor, atualizarPrecoKg: valores[i.id].precoKg && i.custoPorKg && i.unidadeCompra === "KG" } : null)).filter((x) => x !== null);
     iniciar(async () => {
       const r = await receberCompraAcao({ compraId: compra.id, data, observacao, itens: itensTodos, gerarConta, contaVencimento: conta.vencimento, contaParcelas: conta.parcelas, contaCategoriaId: conta.categoriaId, contaForma: conta.forma });
       if (r.ok) {
@@ -105,7 +105,7 @@ function DialogoDeRecebimento({ compra, categoriasDeDespesa, hoje, aoFechar }: {
             {pendentes.map((i) => {
               if (i.pecas != null && conferencia[i.id]) {
                 const cf = conferencia[i.id];
-                const ec = (c: string) => erros[`item:${compra.itens.findIndex((x) => x.id === i.id)}:${c}`];
+                const ec = (c: string) => erros[`item:${pendentes.findIndex((x) => x.id === i.id)}:${c}`];
                 const pend = pecasPendentes(i);
                 const comProblema = lerInteiro(cf.comProblema) ?? 0;
                 return (
@@ -174,7 +174,7 @@ function DialogoDeRecebimento({ compra, categoriasDeDespesa, hoje, aoFechar }: {
               const restante = i.quantidadeMilesimos - i.recebidaMilesimos;
               const kgDigitado = lerQuantidade(v.quantidade || "0") ?? 0;
               const sugestao = precisaEstoque(i) && i.unidadeCompra === "KG" && i.unidadeProduto === "BARRA" ? barrasInteirasSugeridas(kgDigitado, { pesoMilesimosKgPorMetro: i.pesoMilesimosKgPorMetro, comprimentoBarraMm: i.comprimentoBarraMm }) : null;
-              const e = (c: string) => erros[`item:${compra.itens.findIndex((x) => x.id === i.id)}:${c}`];
+              const e = (c: string) => erros[`item:${pendentes.findIndex((x) => x.id === i.id)}:${c}`];
               return (
                 <li key={i.id} className="grid gap-3 rounded-lg border p-3" aria-label={`Item ${i.ordem}`}>
                   <p className="text-sm font-medium">

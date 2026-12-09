@@ -196,7 +196,7 @@ export async function carregarMateriaisDaObra(projetoId: string): Promise<Materi
     vidros,
     compras: compras.map((c) => {
       const valores = c.itens.flatMap((i) => i.recebimentos.map((r) => r.valorCentavos));
-      return { id: c.id, numero: numeroDaCompra(c.numero), fornecedor: c.fornecedor.nomeFantasia ?? c.fornecedor.razaoSocial, tipo: c.tipo, status: c.status, itens: c.itens.length, recebidoCentavos: valores.length === 0 ? null : valores.reduce<number>((s, v) => s + (v ?? 0), 0) };
+      return { id: c.id, numero: numeroDaCompra(c.numero), fornecedor: c.fornecedor.nomeFantasia ?? c.fornecedor.razaoSocial, tipo: c.tipo, status: c.status, itens: c.itens.length, recebidoCentavos: valores.length === 0 || valores.every((v) => v === null) ? null : valores.reduce<number>((s, v) => s + (v ?? 0), 0) };
     }),
     retalhosGerados: geradas.map((r) => ({ id: r.id, produto: r.produto.descricao, comprimentoMm: r.comprimentoMm, status: r.status })),
     retalhosUsados: usados.map((r) => ({ id: r.id, produto: r.produto.descricao, comprimentoMm: r.comprimentoMm })),

@@ -101,7 +101,7 @@ export function BotaoReporPeca({ itemCompraId, ordem, pecas, fornecedor, motivoI
                 <CampoFornecedor id="rp-fornecedor" name="rp-fornecedorId" inicial={fornecedor} aoMudar={(f) => f && setNovoFornecedor({ id: f.id, nome: f.nome })} />
               </Campo>
             </div>
-            {geral && Object.keys(erros).length === 0 ? (
+            {geral ? (
               <p role="alert" className="text-destructive text-sm">
                 {geral}
               </p>

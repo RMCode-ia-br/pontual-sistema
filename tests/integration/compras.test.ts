@@ -216,12 +216,17 @@ describe("receber: estoque, custo congelado e último custo", () => {
     expect(ir).toMatchObject({ valorCentavos: null, custoUnitarioCentavos: null });
   });
 
-  it("o valor digitado vale no lugar de quantidade × preço (pesou diferente); item de vidro sem produto não vai ao estoque", async () => {
-    const c = await criar([vidro({ descricao: `${PREFIXO} Vidro 8 mm`, pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, larguraMm: 1180, alturaMm: 980 })], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
+  it("o valor digitado vale no lugar de quantidade × preço (pesou diferente) em item comum e sem produto, que não vai ao estoque; a linha de vidro por peça NÃO aceita valor digitado", async () => {
+    // Item avulso comum (2 un a R$ 100,00): o valor digitado da entrega (R$ 195,00) vale no lugar de 2 × R$ 100,00.
+    const c = await criar([item({ descricao: `${PREFIXO} Item avulso`, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000 })], { destino: "OBRA", projetoId: obraId });
     await receber(c.id, [{ itemCompraId: (await compraDe(c.id)).itens[0].id, quantidadeCompraMilesimos: 2_000, valorTotalCentavos: 19_500 }]);
     const ir = await prisma.itemRecebimento.findFirstOrThrow({ where: { itemCompra: { compraId: c.id } } });
     expect(ir.valorCentavos).toBe(19_500);
+    // Vidro por peça: o valor é o da regra do vidro; o digitado é recusado.
+    const v = await criar([vidro({ pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000 })], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
+    await expect(receber(v.id, [{ itemCompraId: (await compraDe(v.id)).itens[0].id, quantidadeCompraMilesimos: 2_000, valorTotalCentavos: 19_500 }])).rejects.toThrow(/não aceita valor digitado/);
   });
+
 });
 
 describe("vidro: tipo e espessura vêm do catálogo (ativos)", () => {

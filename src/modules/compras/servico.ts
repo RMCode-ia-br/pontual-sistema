@@ -137,6 +137,8 @@ function conferirLinhasDeVidro(e: EntradaDeCompra, anteriores: ReadonlyMap<strin
   for (const [i, it] of e.itens.entries()) {
     const nome = `Item ${i + 1}`;
     const porPeca = it.pecas != null;
+    // Linha de vidro antiga (já salva sem peças) não vira linha por peça: o que já chegou foi contado em m², sem peças inteiras.
+    if (porPeca && it.id && anteriores.get(it.id)?.pecas === null) throw new ErroNegocio(`${nome}: esta linha é de antes do pedido por peça e não vira linha por peça. Remova-a e inclua uma linha nova.`);
     if (!porPeca) {
       const antiga = it.id ? anteriores.get(it.id) : undefined;
       if (antiga && antiga.pecas != null) throw new ErroNegocio(`${nome}: linha de vidro por peça não volta a ser linha comum.`);
@@ -389,15 +391,18 @@ export type EntradaDeReposicao = {
  * medida nova. É a EXCEÇÃO explícita da trava de duplicidade, mas uma peça não tem duas reposições em aberto ao mesmo tempo.
  */
 export async function abrirReposicaoDeVidro(tx: Tx, e: EntradaDeReposicao, ctx: ContextoCompras) {
-  const antes = await tx.itemCompra.findFirst({ where: { id: e.itemCompraId, deletadoEm: null }, select: { compra: { select: { projetoId: true } } } });
-  if (!antes) throw new ErroNegocio("Peça não encontrada.");
-  if (antes.compra.projetoId) await travarVidrosDaObra(tx, antes.compra.projetoId);
-  const o = await tx.itemCompra.findFirst({ where: { id: e.itemCompraId, deletadoEm: null }, include: { compra: { select: { id: true, numero: true, tipo: true, destino: true, status: true, projetoId: true, deletadoEm: true } } } });
-  if (!o || o.compra.deletadoEm) throw new ErroNegocio("Peça não encontrada.");
-  if (o.compra.tipo !== "VIDRO" || o.pecas == null || o.m2CobradoPeca == null) throw new ErroNegocio("Só a peça de vidro sob medida (linha por peça) tem reposição.");
-  if (o.compra.destino !== "OBRA" || !o.compra.projetoId) throw new ErroNegocio("A compra da peça não é de uma obra.");
-  if (o.compra.status === "RASCUNHO") throw new ErroNegocio("O pedido ainda é rascunho: corrija a peça na própria compra, sem reposição.");
-  if (o.compra.status === "CANCELADO") throw new ErroNegocio("A compra desta peça está cancelada: peça de novo normalmente, sem reposição.");
+  // Ordem de locks: a COMPRA da peça primeiro e a obra depois (a mesma de receber e atualizar). Sem travar a compra, um cancelamento ou uma
+  // retirada da peça entre a leitura e a criação deixaria nascer a reposição de uma peça que já não existe como estava.
+  const referencia = await tx.itemCompra.findFirst({ where: { id: e.itemCompraId, deletadoEm: null }, select: { compraId: true } });
+  if (!referencia) throw new ErroNegocio("Peça não encontrada.");
+  const compra = await travarCompra(tx, referencia.compraId);
+  if (compra.projetoId) await travarVidrosDaObra(tx, compra.projetoId);
+  const o = compra.itens.find((i) => i.id === e.itemCompraId);
+  if (!o) throw new ErroNegocio("Peça não encontrada.");
+  if (compra.tipo !== "VIDRO" || o.pecas == null || o.m2CobradoPeca == null) throw new ErroNegocio("Só a peça de vidro sob medida (linha por peça) tem reposição.");
+  if (compra.destino !== "OBRA" || !compra.projetoId) throw new ErroNegocio("A compra da peça não é de uma obra.");
+  if (compra.status === "RASCUNHO") throw new ErroNegocio("O pedido ainda é rascunho: corrija a peça na própria compra, sem reposição.");
+  if (compra.status === "CANCELADO") throw new ErroNegocio("A compra desta peça está cancelada: peça de novo normalmente, sem reposição.");
 
   const erros = conferirPedidoDeReposicao({ motivo: e.motivo, observacao: e.observacao, pecas: e.pecas, pecasDaOriginal: o.pecas, larguraOriginalMm: o.larguraMm, alturaOriginalMm: o.alturaMm, larguraNovaMm: e.larguraNovaMm ?? null, alturaNovaMm: e.alturaNovaMm ?? null });
   const campos = Object.entries(erros);
@@ -415,7 +420,7 @@ export async function abrirReposicaoDeVidro(tx: Tx, e: EntradaDeReposicao, ctx: 
   if (m2 === null || m2 <= 0) throw new ErroNegocio("Não foi possível calcular a área da peça: confira a largura e a altura.");
   const pecas = e.pecas as number;
   const obs = e.observacao?.trim() || null;
-  const nota = `Reposição (${ROTULO_MOTIVO_DE_REPOSICAO[motivo].toLowerCase()}) da peça do item ${o.ordem} da compra ${numeroDaCompra(o.compra.numero)}.${obs ? ` ${obs}` : ""}`;
+  const nota = `Reposição (${ROTULO_MOTIVO_DE_REPOSICAO[motivo].toLowerCase()}) da peça do item ${o.ordem} da compra ${numeroDaCompra(compra.numero)}.${obs ? ` ${obs}` : ""}`;
 
   const nova = await criarCompra(
     tx,
@@ -423,7 +428,7 @@ export async function abrirReposicaoDeVidro(tx: Tx, e: EntradaDeReposicao, ctx: 
       fornecedorId: e.fornecedorId,
       tipo: "VIDRO",
       destino: "OBRA",
-      projetoId: o.compra.projetoId,
+      projetoId: compra.projetoId,
       previsaoEntrega: null,
       condicoes: null,
       observacao: nota,
@@ -452,7 +457,7 @@ export async function abrirReposicaoDeVidro(tx: Tx, e: EntradaDeReposicao, ctx: 
     },
     ctx,
   );
-  await registrarAuditoria(tx, { usuario: ctx.usuario, entidade: "Compra", entidadeId: o.compra.id, acao: "ABRIR_REPOSICAO", depois: { numero: numeroDaCompra(o.compra.numero), item: o.ordem, motivo, pecas, reposicao: numeroDaCompra(nova.numero) }, ip: ctx.ip });
+  await registrarAuditoria(tx, { usuario: ctx.usuario, entidade: "Compra", entidadeId: compra.id, acao: "ABRIR_REPOSICAO", depois: { numero: numeroDaCompra(compra.numero), item: o.ordem, motivo, pecas, reposicao: numeroDaCompra(nova.numero) }, ip: ctx.ip });
   return nova;
 }
 
@@ -504,6 +509,8 @@ export type ItemRecebido = {
   pecas?: ConferenciaDePecas & {
     /** Abre uma reposição (compra nova em rascunho) das peças com problema, antes de retirá-las do pedido. */
     abrirReposicao?: { fornecedorId: string | null } | null;
+    /** O que a tela viu ao abrir a conferência (peças do pedido e já recebidas); se o pedido mudou desde então, o servidor recusa. */
+    esperado?: { pecasDoPedido: number; jaRecebidas: number };
   };
 };
 
@@ -514,6 +521,8 @@ export type EntradaDeRecebimento = {
   itens: ItemRecebido[];
   /** Gera a conta a pagar do que foi recebido (com preço), ligada à compra; o custo da obra continua lendo a compra. */
   contaPagar?: { categoriaId: string; vencimento: string; parcelas: number; forma: "PIX" | "TRANSFERENCIA" | "ESPECIE" | "CARTAO_CREDITO" | "BOLETO" | null } | null;
+  /** A pessoa pode cancelar compras? Falso: uma conferência que esvaziaria o pedido (e o cancelaria) é recusada. Omitido = não restringe (chamadas internas e testes). */
+  podeCancelar?: boolean;
 };
 
 type CompraTravada = Awaited<ReturnType<typeof travarCompra>>;
@@ -555,9 +564,16 @@ async function aplicarConferenciaDePecas(tx: Tx, c: CompraTravada, itens: readon
     if (!item) throw new ErroNegocio("Algum item não pertence a esta compra. Recarregue a página.");
     const nome = `Item ${item.ordem}`;
     if (item.pecas == null || item.m2CobradoPeca == null) throw new ErroNegocio(`${nome}: a conferência por peça só vale para linha de vidro por peça.`);
+    // Pedido em rascunho ainda não foi feito ao fornecedor: não há o que conferir (e a reposição só nasce de pedido feito).
+    if (c.status === "RASCUNHO") throw new ErroNegocio("O pedido ainda é rascunho: faça o pedido antes de conferir o recebimento por peça.");
     const m2 = milesimos(item.m2CobradoPeca);
     const jaRecebidas = Math.round(milesimos(item.quantidadeRecebida) / m2);
-    const { abrirReposicao, ...conferencia } = r.pecas;
+    // O estado que a tela viu: se mudou (duplo clique, outra aba, outra pessoa), a conferência NÃO se aplica de novo sobre o estado novo
+    // (retirar uma peça duas vezes pelo mesmo gesto, receber a linha inteira duas vezes).
+    if (r.pecas.esperado && (r.pecas.esperado.pecasDoPedido !== item.pecas || r.pecas.esperado.jaRecebidas !== jaRecebidas)) {
+      throw new ErroNegocio(`${nome}: este pedido mudou desde que você abriu a conferência (agora tem ${item.pecas} ${item.pecas === 1 ? "peça" : "peças"} e ${jaRecebidas} recebida${jaRecebidas === 1 ? "" : "s"}). Feche e abra de novo para conferir.`);
+    }
+    const { abrirReposicao, esperado: _esperado, ...conferencia } = r.pecas;
     const erros = Object.entries(conferirConferenciaDePecas({ ...conferencia, pecasDoPedido: item.pecas, jaRecebidas }));
     if (erros.length > 0) throw new ErroNegocio(`${nome}: ${erros[0][1]}`, Object.fromEntries(erros.map(([k, m]) => [k, m as string])));
 
@@ -585,21 +601,27 @@ async function aplicarConferenciaDePecas(tx: Tx, c: CompraTravada, itens: readon
  * peças que ficaram) pode diferir em centavos da soma das entregas, que foram valoradas antes da retirada. A última entrega
  * absorve a diferença, para o total da linha fechar ao centavo. Devolve o ajuste (0 = nada a fazer) e a entrega ajustada.
  */
-async function fecharLinhaAposRetirada(tx: Tx, itemId: string, ctx: ContextoCompras): Promise<{ ajusteCentavos: number; itemRecebimentoId: string | null }> {
+type ResultadoDoFechamento = { ajusteCentavos: number; itemRecebimentoId: string | null; semAjuste?: { diferencaCentavos: number; motivo: string } };
+
+async function fecharLinhaAposRetirada(tx: Tx, itemId: string, ctx: ContextoCompras, criadasAgora: ReadonlySet<string>, compraTemContaAtiva: boolean): Promise<ResultadoDoFechamento> {
+  const nada: ResultadoDoFechamento = { ajusteCentavos: 0, itemRecebimentoId: null };
   const item = await tx.itemCompra.findFirst({ where: { id: itemId, deletadoEm: null }, select: { id: true, pecas: true, m2CobradoPeca: true, precoUnitarioCentavos: true, peliculaCentavos: true, quantidadeRecebida: true } });
-  if (!item || item.pecas == null || item.m2CobradoPeca == null || item.precoUnitarioCentavos === null) return { ajusteCentavos: 0, itemRecebimentoId: null };
+  if (!item || item.pecas == null || item.m2CobradoPeca == null || item.precoUnitarioCentavos === null) return nada;
   const m2 = milesimos(item.m2CobradoPeca);
-  if (Math.round(milesimos(item.quantidadeRecebida) / m2) !== item.pecas) return { ajusteCentavos: 0, itemRecebimentoId: null };
+  if (Math.round(milesimos(item.quantidadeRecebida) / m2) !== item.pecas) return nada;
   const total = totalDaLinhaDeVidroCentavos({ pecas: item.pecas, m2CobradoPecaMilesimos: m2, precoM2Centavos: item.precoUnitarioCentavos, peliculaCentavos: item.peliculaCentavos });
   const entregas = await tx.itemRecebimento.findMany({ where: { itemCompraId: item.id, deletadoEm: null, recebimento: { deletadoEm: null } }, orderBy: [{ criadoEm: "desc" }, { id: "desc" }], select: { id: true, valorCentavos: true, quantidadeEstoque: true } });
-  if (total === null || entregas.length === 0 || entregas.some((x) => x.valorCentavos === null)) return { ajusteCentavos: 0, itemRecebimentoId: null };
-  const soma = entregas.reduce((acc, x) => acc + (x.valorCentavos ?? 0), 0);
-  const ajuste = total - soma;
-  const ultima = entregas[0];
-  const novoValor = (ultima.valorCentavos ?? 0) + ajuste;
-  if (ajuste === 0 || novoValor <= 0) return { ajusteCentavos: 0, itemRecebimentoId: null };
-  await tx.itemRecebimento.update({ where: { id: ultima.id }, data: { valorCentavos: novoValor, custoUnitarioCentavos: custoUnitarioDaEntrega(novoValor, milesimos(ultima.quantidadeEstoque)), atualizadoPorId: ctx.usuario.id } });
-  return { ajusteCentavos: ajuste, itemRecebimentoId: ultima.id };
+  if (total === null || entregas.length === 0 || entregas.some((x) => x.valorCentavos === null)) return nada;
+  const diferenca = total - entregas.reduce((acc, x) => acc + (x.valorCentavos ?? 0), 0);
+  if (diferenca === 0) return nada;
+  // O ajuste vai para uma entrega desta mesma chamada (a conta a pagar dela sai do valor já ajustado). Só se não houver nenhuma, e a compra
+  // não tiver conta a pagar ativa (que já foi gerada sobre o valor antigo), a entrega mais recente de um recebimento anterior pode mudar.
+  const alvo = entregas.find((x) => criadasAgora.has(x.id)) ?? (compraTemContaAtiva ? null : entregas[0]);
+  if (!alvo) return { ...nada, semAjuste: { diferencaCentavos: diferenca, motivo: "a entrega a ajustar é de um recebimento anterior e a compra tem conta a pagar ativa" } };
+  const novoValor = (alvo.valorCentavos ?? 0) + diferenca;
+  if (novoValor <= 0) return { ...nada, semAjuste: { diferencaCentavos: diferenca, motivo: "o valor da entrega ficaria zero ou negativo" } };
+  await tx.itemRecebimento.update({ where: { id: alvo.id }, data: { valorCentavos: novoValor, custoUnitarioCentavos: custoUnitarioDaEntrega(novoValor, milesimos(alvo.quantidadeEstoque)), atualizadoPorId: ctx.usuario.id } });
+  return { ajusteCentavos: diferenca, itemRecebimentoId: alvo.id };
 }
 
 /**
@@ -618,6 +640,9 @@ export async function receberCompra(tx: Tx, e: EntradaDeRecebimento, ctx: Contex
   const hoje = dataLocalDoInstante(ctx.agora ?? new Date());
   if (e.data > hoje) throw new ErroNegocio("A data do recebimento não pode ser no futuro.", { data: "A data não pode ser no futuro." });
 
+  // Se alguma linha pede reposição, a obra é travada ANTES de qualquer retirada (a mesma ordem do resto: compra e depois obra): sem isto, uma
+  // reposição avulsa da mesma peça poderia esperar esta transação pela obra enquanto esta espera por ela pela peça (deadlock).
+  if (e.itens.some((i) => i.pecas?.abrirReposicao) && c.projetoId) await travarVidrosDaObra(tx, c.projetoId);
   // Conferência peça a peça: reposição pedida, peças não cobradas saem do pedido e o resto vira o que foi recebido (m²).
   const conferencia = await aplicarConferenciaDePecas(tx, c, e.itens, ctx);
   if (conferencia.receber.length === 0 && conferencia.divergencias.length === 0) throw new ErroNegocio("Informe o que chegou.");
@@ -646,9 +671,12 @@ export async function receberCompra(tx: Tx, e: EntradaDeRecebimento, ctx: Contex
       if (!r.quantidadeEstoqueMilesimos || r.quantidadeEstoqueMilesimos <= 0) throw new ErroNegocio(`${nome}: informe quantas ${produto.unidade === "BARRA" ? "barras" : produto.unidade === "M" ? "metros" : "unidades"} entraram no estoque (a compra foi em ${item.unidadeCompra.toLowerCase()}).`);
       qEstoque = r.quantidadeEstoqueMilesimos;
     }
+    const porPeca = item.pecas != null && item.m2CobradoPeca != null;
+    // Linha por peça: o valor é SEMPRE o calculado pela regra do vidro (o total é calculado, nunca digitado) e só chegam peças inteiras.
+    if (porPeca && r.valorTotalCentavos != null) throw new ErroNegocio(`${nome}: a linha de vidro por peça não aceita valor digitado: o valor da entrega sai do m² cobrado, do preço do m² e da película.`);
     let valor: number | null;
     if (r.valorTotalCentavos != null) valor = r.valorTotalCentavos;
-    else if (item.pecas != null && item.m2CobradoPeca != null) valor = await valorDaEntregaPorPeca(tx, item, r.quantidadeCompraMilesimos, nome);
+    else if (porPeca) valor = await valorDaEntregaPorPeca(tx, item, r.quantidadeCompraMilesimos, nome);
     else valor = valorDaEntrega(r.quantidadeCompraMilesimos, item.precoUnitarioCentavos);
     if (valor !== null && (!Number.isInteger(valor) || valor <= 0)) throw new ErroNegocio(`${nome}: o valor da entrega precisa ser maior que zero.`);
     const custoUnitario = custoUnitarioDaEntrega(valor, qEstoque);
@@ -689,13 +717,18 @@ export async function receberCompra(tx: Tx, e: EntradaDeRecebimento, ctx: Contex
 
   // Retirar peças sem cobrança pode completar a linha: a última entrega absorve a diferença de centavos e a linha fecha no total novo.
   const ajustes: { item: number; centavos: number }[] = [];
+  const semAjuste: { item: number; diferencaCentavos: number; motivo: string }[] = [];
+  const compraTemContaAtiva = conferencia.comRetirada.size > 0 && (await tx.contaPagar.count({ where: { compraId: c.id, deletadoEm: null, status: { not: "CANCELADA" } } })) > 0;
   for (const itemId of conferencia.comRetirada) {
-    const fechamento = await fecharLinhaAposRetirada(tx, itemId, ctx);
+    const fechamento = await fecharLinhaAposRetirada(tx, itemId, ctx, criadasAgora, compraTemContaAtiva);
+    const ordem = itensDaCompra.get(itemId)?.ordem ?? 0;
     if (fechamento.ajusteCentavos !== 0) {
-      ajustes.push({ item: itensDaCompra.get(itemId)?.ordem ?? 0, centavos: fechamento.ajusteCentavos });
+      ajustes.push({ item: ordem, centavos: fechamento.ajusteCentavos });
       // A entrega ajustada desta chamada já entrou em `valorTotalComPreco`: o ajuste acompanha (a conta a pagar sai do que foi recebido).
       if (fechamento.itemRecebimentoId && criadasAgora.has(fechamento.itemRecebimentoId)) valorTotalComPreco += fechamento.ajusteCentavos;
     }
+    // Quando não dá para fechar ao centavo, a diferença NÃO some em silêncio: fica na auditoria.
+    if (fechamento.semAjuste) semAjuste.push({ item: ordem, ...fechamento.semAjuste });
   }
 
   // Status derivado do que foi recebido; a data do pedido nasce no primeiro recebimento de uma compra que ainda era rascunho.
@@ -708,6 +741,8 @@ export async function receberCompra(tx: Tx, e: EntradaDeRecebimento, ctx: Contex
   if (depois.length === 0) {
     const recebimentosAtivos = await tx.itemRecebimento.count({ where: { deletadoEm: null, recebimento: { compraId: c.id, deletadoEm: null } } });
     if (recebimentosAtivos === 0) {
+      // Esvaziar o pedido cancela a compra: quem só pode editar não cancela por este caminho (o verbo é "cancelar", destrutivo).
+      if (e.podeCancelar === false) throw new ErroNegocio("Esta conferência tira todas as peças do pedido e cancelaria a compra, o que só quem pode cancelar compras faz. Deixe ao menos uma peça no pedido ou peça a quem pode cancelar.");
       novo = "CANCELADO";
       observacaoDaCompra = [observacaoDaCompra, "Cancelada: todas as peças saíram do pedido sem cobrança."].filter(Boolean).join("\n");
     }
@@ -749,7 +784,9 @@ export async function receberCompra(tx: Tx, e: EntradaDeRecebimento, ctx: Contex
     entidade: "Compra",
     entidadeId: c.id,
     acao: "RECEBER",
-    depois: { numero: numeroDaCompra(c.numero), recebimentoId: recebimento?.id ?? null, data: e.data, status: novo, itens: linhas, valorCentavos: valorTotalComPreco, contaPagarId, ...(conferencia.divergencias.length > 0 ? { divergencias: conferencia.divergencias } : {}), ...(conferencia.reposicoes.length > 0 ? { reposicoes: conferencia.reposicoes.map((x) => x.numero) } : {}), ...(ajustes.length > 0 ? { ajustesDeFechamento: ajustes } : {}) },
+    // Esvaziar o pedido cancela a compra: o status de antes fica registrado (nos demais recebimentos a auditoria é a de sempre).
+    ...(novo === "CANCELADO" ? { antes: { status: c.status } } : {}),
+    depois: { numero: numeroDaCompra(c.numero), recebimentoId: recebimento?.id ?? null, data: e.data, status: novo, itens: linhas, valorCentavos: valorTotalComPreco, contaPagarId, ...(conferencia.divergencias.length > 0 ? { divergencias: conferencia.divergencias } : {}), ...(conferencia.reposicoes.length > 0 ? { reposicoes: conferencia.reposicoes.map((x) => x.numero) } : {}), ...(ajustes.length > 0 ? { ajustesDeFechamento: ajustes } : {}), ...(semAjuste.length > 0 ? { fechamentoSemAjuste: semAjuste } : {}) },
     ip: ctx.ip,
   });
   return { recebimentoId: recebimento?.id ?? null, status: novo, valorCentavos: valorTotalComPreco, contaPagarId, reposicoes: conferencia.reposicoes };

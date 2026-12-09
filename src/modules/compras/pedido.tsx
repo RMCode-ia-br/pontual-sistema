@@ -3,22 +3,13 @@ import "server-only";
 import { renderToBuffer } from "@react-pdf/renderer";
 
 import { prisma } from "@/lib/db";
-import { formatarQuantidade } from "@/lib/dominio/estoque";
 import { linkWhatsApp } from "@/lib/dominio/modelos-texto";
-import { dataDoPedido, montarTextoDoPedido } from "@/lib/dominio/texto-pedido-compra";
-import { formatarM2 } from "@/lib/dominio/vidro-compra";
+import { dataDoPedido, detalheDaLinhaDoPedido, montarTextoDoPedido, quantidadeDaLinhaDoPedido, subtotalDaLinhaDoPedidoCentavos, unidadeDoPedido } from "@/lib/dominio/texto-pedido-compra";
 import { formatarDataCalendario, formatarMoeda } from "@/lib/formatadores";
 import { carregarLogo } from "@/modules/propostas/pdf/gerar";
 
 import { PedidoPdf, type DadosDoPedidoPdf } from "./pdf/pedido-pdf";
 import type { CompraDetalhe } from "./queries";
-
-const unidade = (u: string) => u.toLowerCase();
-
-function detalheDoItem(i: CompraDetalhe["itens"][number]): string | null {
-  const partes = [i.pecas != null ? `${i.pecas} ${i.pecas === 1 ? "peça" : "peças"}` : null, i.larguraMm && i.alturaMm ? `${i.larguraMm} × ${i.alturaMm} mm` : null, i.espessuraMm ? `${i.espessuraMm} mm` : null, i.tipoVidro, i.beneficiamentos, i.m2CobradoPecaMilesimos != null ? `${formatarM2(i.m2CobradoPecaMilesimos)} m² cobrados por peça` : null, i.peliculaCentavos ? `película ${formatarMoeda(i.peliculaCentavos)}` : null, i.produtoId && i.descricao ? i.descricao : null].filter(Boolean);
-  return partes.length > 0 ? partes.join(" · ") : null;
-}
 
 /** Dados do pedido para o PDF, com o nome e os dados da empresa lidos de Configurações (nada fixo no código). */
 export async function dadosDoPedidoPdf(c: CompraDetalhe): Promise<{ dados: DadosDoPedidoPdf; logoCaminho: string | null }> {
@@ -26,11 +17,11 @@ export async function dadosDoPedidoPdf(c: CompraDetalhe): Promise<{ dados: Dados
   const itens = c.itens.map((i) => ({
     ordem: i.ordem,
     descricao: i.produto ?? i.descricao ?? "Item",
-    detalhe: detalheDoItem(i),
-    quantidade: formatarQuantidade(i.quantidadeMilesimos),
-    unidade: unidade(i.unidadeCompra),
+    detalhe: detalheDaLinhaDoPedido(i),
+    quantidade: quantidadeDaLinhaDoPedido(i),
+    unidade: unidadeDoPedido(i.unidadeCompra),
     precoCentavos: i.precoUnitarioCentavos,
-    subtotalCentavos: i.precoUnitarioCentavos === null ? null : Math.round((i.quantidadeMilesimos * i.precoUnitarioCentavos) / 1000) + (i.peliculaCentavos ?? 0),
+    subtotalCentavos: subtotalDaLinhaDoPedidoCentavos(i),
   }));
   return {
     logoCaminho: cfg?.logoCaminho ?? null,
@@ -64,10 +55,12 @@ export async function mensagemDoPedido(c: CompraDetalhe): Promise<{ texto: strin
     numero: c.numero,
     itens: c.itens.map((i) => ({
       descricao: i.produto ?? i.descricao ?? "Item",
-      quantidade: formatarQuantidade(i.quantidadeMilesimos),
-      unidade: unidade(i.unidadeCompra),
-      detalhe: detalheDoItem(i),
+      quantidade: quantidadeDaLinhaDoPedido(i),
+      unidade: unidadeDoPedido(i.unidadeCompra),
+      detalhe: detalheDaLinhaDoPedido(i),
       preco: i.precoUnitarioCentavos === null ? null : formatarMoeda(i.precoUnitarioCentavos),
+      // Vidro por peça: o fornecedor vê o total da linha (quantidade × preço + película) e não precisa refazer a conta.
+      subtotal: i.pecas != null && i.precoUnitarioCentavos !== null ? formatarMoeda(subtotalDaLinhaDoPedidoCentavos(i) ?? 0) : null,
     })),
     previsaoEntrega: c.previsaoEntrega ? formatarDataCalendario(c.previsaoEntrega) : null,
     condicoes: c.condicoes,

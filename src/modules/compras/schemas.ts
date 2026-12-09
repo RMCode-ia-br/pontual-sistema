@@ -159,6 +159,9 @@ const itemRecebidoBruto = z
     pecasFaltaram: z.string().max(6).nullish(),
     abrirReposicao: z.boolean().nullish(),
     reposicaoFornecedorId: z.string().max(64).nullish(),
+    /** O que a tela viu ao abrir a conferência (peças do pedido e já recebidas): se o pedido mudou, o servidor recusa (duplo clique, outra aba). */
+    esperadoPecas: z.string().max(6).nullish(),
+    esperadoRecebidas: z.string().max(6).nullish(),
   })
   .strict();
 
@@ -198,6 +201,12 @@ export function lerRecebimento(d: z.output<typeof recebimentoSchema>): { ok: tru
       if (faltaram === null || faltaram < 0) campos[`item:${n}:faltaram`] = "Peças que faltaram: número inteiro, zero ou mais.";
       if (certas === null || comProblema === null || faltaram === null) return;
       if (certas === 0 && comProblema === 0 && faltaram === 0) return; // essa linha não teve nada agora
+      const esperadoPecas = pecasDoTexto(i.esperadoPecas);
+      const esperadoRecebidas = pecasDoTexto(i.esperadoRecebidas);
+      if ((i.esperadoPecas ?? "").trim() === "" || esperadoPecas === null || esperadoRecebidas === null || esperadoPecas <= 0) {
+        campos[`item:${n}:esperado`] = "Recarregue a página e abra a conferência de novo.";
+        return;
+      }
       itens.push({
         itemCompraId: i.itemCompraId,
         quantidadeCompraMilesimos: 0,
@@ -209,6 +218,7 @@ export function lerRecebimento(d: z.output<typeof recebimentoSchema>): { ok: tru
           problemaObs: i.problemaObs?.trim() || null,
           faltaram,
           abrirReposicao: i.abrirReposicao === true ? { fornecedorId: i.reposicaoFornecedorId || null } : null,
+          esperado: { pecasDoPedido: esperadoPecas, jaRecebidas: esperadoRecebidas },
         },
       });
       return;

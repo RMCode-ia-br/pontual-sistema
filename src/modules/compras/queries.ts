@@ -101,7 +101,8 @@ export async function listarCompras(f: { aba: AbaDeCompras; busca: string | unde
         totalCentavos: t.totalCentavos,
         itensSemPreco: t.itensSemPreco,
         pecasDeVidro: c.itens.reduce((acc, i) => acc + (i.pecas ?? 0), 0),
-        peliculaCentavos: c.itens.reduce((acc, i) => acc + (i.peliculaCentavos ?? 0), 0),
+        // A película de uma linha SEM preço do m² não entra no total (a linha é "sem preço"): também não entra aqui, para as colunas baterem.
+        peliculaCentavos: c.itens.reduce((acc, i) => acc + (i.precoUnitarioCentavos !== null ? (i.peliculaCentavos ?? 0) : 0), 0),
       };
     }),
   };

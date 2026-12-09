@@ -85,9 +85,12 @@ export async function receberCompraAcao(entrada: unknown): Promise<ResultadoAcao
   const lida = lerRecebimento(dados.data);
   if (!lida.ok) return falha(lida.erro, lida.campos);
   // Gerar a conta a pagar cria dinheiro no Financeiro: exige poder criar contas a pagar (revisão sênior, achado 7).
+  // Abrir a reposição pela conferência CRIA uma compra: exige o mesmo que a ação própria da reposição.
+  if (lida.entrada.itens.some((i) => i.pecas?.abrirReposicao) && !can(sessao, "criar", "compra")) return falha("Sem permissão para abrir a reposição (criar compra). Registre a conferência sem abrir a reposição e peça a quem pode.");
   if (lida.entrada.contaPagar && !can(sessao, "criar", "contaPagar")) return falha("Sem permissão para gerar a conta a pagar. Registre o recebimento sem a conta e peça ao financeiro.");
   return rodar("compras.receber", async (tx, ip) => {
-    const r = await receberCompra(tx, lida.entrada, { usuario: sessao, ip });
+    // Esvaziar o pedido pela conferência cancela a compra: só quem pode cancelar compras faz isso (o verbo é destrutivo).
+    const r = await receberCompra(tx, { ...lida.entrada, podeCancelar: can(sessao, "cancelar", "compra") }, { usuario: sessao, ip });
     const reposicao = r.reposicoes.length > 0 ? ` Reposição aberta como rascunho: ${r.reposicoes.map((x) => x.numero).join(", ")} (informe o preço).` : "";
     const base = r.status === "CANCELADO" ? "Conferência registrada: todas as peças saíram do pedido, e a compra foi cancelada." : r.recebimentoId === null ? "Conferência registrada." : r.status === "RECEBIDO" ? "Recebimento registrado: compra recebida por inteiro." : "Recebimento parcial registrado.";
     return { dados: { contaPagarId: r.contaPagarId, reposicoes: r.reposicoes }, mensagem: base + reposicao };

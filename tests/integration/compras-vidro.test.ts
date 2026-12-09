@@ -31,6 +31,7 @@ let obraId: string;
 let outraObraId: string;
 let tipoVidroId: string;
 let medidaId: string;
+let categoriaId: string;
 let itemPropostaId: string;
 let contadorAntes: number | null = null;
 
@@ -61,6 +62,7 @@ async function limpar() {
   await comConexao(async (c) => {
     const compras = `SELECT id FROM "Compra" WHERE "fornecedorId" IN (SELECT id FROM "Fornecedor" WHERE "razaoSocial" LIKE '${PREFIXO}%')`;
     await c.query(`DELETE FROM "LogAuditoria" WHERE "usuarioId" IN (SELECT id FROM "Usuario" WHERE login = $1)`, [LOGIN]);
+    await c.query(`DELETE FROM "ContaPagar" WHERE "compraId" IN (${compras})`);
     await c.query(`DELETE FROM "HistoricoPreco" WHERE "compraId" IN (${compras})`);
     await c.query(`DELETE FROM "ItemRecebimento" WHERE "itemCompraId" IN (SELECT id FROM "ItemCompra" WHERE "compraId" IN (${compras}))`);
     await c.query(`DELETE FROM "RecebimentoCompra" WHERE "compraId" IN (${compras})`);
@@ -74,6 +76,7 @@ async function limpar() {
     await c.query(`UPDATE "Proposta" SET "opcaoAprovadaId" = NULL WHERE id IN (${propostas})`);
     await c.query(`DELETE FROM "OpcaoProposta" WHERE "propostaId" IN (${propostas})`);
     await c.query(`DELETE FROM "Proposta" WHERE id IN (${propostas})`);
+    await c.query(`DELETE FROM "CategoriaFinanceira" WHERE nome LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "TipoVidro" WHERE nome LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "EspessuraVidro" WHERE mm = ${ESPESSURA}`);
     await c.query(`DELETE FROM "Fornecedor" WHERE "razaoSocial" LIKE '${PREFIXO}%'`);
@@ -91,6 +94,7 @@ beforeAll(async () => {
   usuario = { id: u.id, nome: u.nome, login: u.login, email: u.email, papel: "ADMIN", precisaTrocarSenha: false };
   fornecedorAId = (await prisma.fornecedor.create({ data: { razaoSocial: `${PREFIXO} Fornecedor A` } })).id;
   fornecedorBId = (await prisma.fornecedor.create({ data: { razaoSocial: `${PREFIXO} Fornecedor B` } })).id;
+  categoriaId = (await prisma.categoriaFinanceira.create({ data: { nome: `${PREFIXO} Despesa`, tipo: "DESPESA", grupo: "CUSTOS_DIRETOS", grupoDre: "Custos diretos" } })).id;
   tipoVidroId = (await prisma.tipoVidro.create({ data: { nome: `${PREFIXO} Incolor`, ordem: 9999 } })).id;
   await prisma.espessuraVidro.create({ data: { mm: ESPESSURA, ordem: 9999 } });
   const clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
@@ -308,7 +312,16 @@ describe("reposição de peça: compra nova em rascunho, ligada à original, com
 describe("conferência do recebimento peça a peça", () => {
   const sem = { certas: 0, comProblema: 0, cobrarProblema: false, problema: null, problemaObs: null, faltaram: 0 } as const;
   type Conf = Partial<ConferenciaDePecas> & { abrirReposicao?: { fornecedorId: string | null } | null };
-  const conferir = (compraId: string, itemCompraId: string, p: Conf) => tx((t) => receberCompra(t, { compraId, data: DIA, itens: [{ itemCompraId, quantidadeCompraMilesimos: 0, pecas: { ...sem, ...p } }] }, ctx()));
+  /** O estado que a tela viu ao abrir a conferência: peças do pedido e peças já recebidas (lidos do banco, a menos que o teste passe um velho). */
+  const estadoVisto = async (itemCompraId: string) => {
+    const l = await prisma.itemCompra.findUniqueOrThrow({ where: { id: itemCompraId } });
+    const m2 = Math.round(Number(l.m2CobradoPeca?.toString() ?? "0") * 1000);
+    return { pecasDoPedido: l.pecas ?? 0, jaRecebidas: m2 > 0 ? Math.round(Math.round(Number(l.quantidadeRecebida.toString()) * 1000) / m2) : 0 };
+  };
+  const conferir = async (compraId: string, itemCompraId: string, p: Conf, visto?: { pecasDoPedido: number; jaRecebidas: number }) => {
+    const esperado = visto ?? (await estadoVisto(itemCompraId));
+    return tx((t) => receberCompra(t, { compraId, data: DIA, itens: [{ itemCompraId, quantidadeCompraMilesimos: 0, pecas: { ...sem, ...p, esperado } }] }, ctx()));
+  };
   const entregas = (itemCompraId: string) => prisma.itemRecebimento.findMany({ where: { itemCompraId, deletadoEm: null }, orderBy: { criadoEm: "asc" } });
   const somaDas = async (itemCompraId: string) => (await entregas(itemCompraId)).reduce((s, x) => s + (x.valorCentavos ?? 0), 0);
   const custoDaCompra = async (compraId: string) => (await prisma.itemRecebimento.aggregate({ where: { deletadoEm: null, recebimento: { compraId, deletadoEm: null } }, _sum: { valorCentavos: true } }))._sum.valorCentavos ?? 0;
@@ -491,6 +504,115 @@ describe("conferência do recebimento peça a peça", () => {
     const l = await primeiraLinha(material.id);
     await expect(conferir(material.id, l.id, { certas: 1 })).rejects.toThrow(/só vale para linha de vidro por peça/);
     expect((await receber(material.id, l.id, 1_000)).status).toBe("RECEBIDO");
+  });
+
+  describe("revisão sênior: correções (cada teste falha sem a correção)", () => {
+    const semConf = { certas: 0, comProblema: 0, cobrarProblema: false, problema: null, problemaObs: null, faltaram: 0 } as const;
+    const entregasDe = (itemCompraId: string) => prisma.itemRecebimento.findMany({ where: { itemCompraId, deletadoEm: null }, orderBy: { criadoEm: "asc" } });
+    const ultimaAuditoria = async (compraId: string) => (await prisma.logAuditoria.findFirst({ where: { entidade: "Compra", entidadeId: compraId, acao: "RECEBER" }, orderBy: { criadoEm: "desc" } }))!;
+
+    it("linha por peça NÃO aceita valor digitado nem peça fracionada: o valor da entrega sai sempre da regra do vidro", async () => {
+      const { compra, item } = await pedido({ larguraMm: 1_601, pecas: 3, m2CobradoPecaMilesimos: 1_500, precoUnitarioCentavos: 10_000 }); // 3 × R$ 150,00
+      const receberComValor = (quantidadeCompraMilesimos: number, valorTotalCentavos: number | null) => tx((t) => receberCompra(t, { compraId: compra.id, data: DIA, itens: [{ itemCompraId: item.id, quantidadeCompraMilesimos, valorTotalCentavos }] }, ctx()));
+      await expect(receberComValor(1_500, 12_345)).rejects.toThrow(/não aceita valor digitado/); // peça inteira, valor digitado
+      await expect(receberComValor(2_000, 10_000)).rejects.toThrow(/não aceita valor digitado/); // peça fracionada com valor digitado
+      await expect(receberComValor(2_000, null)).rejects.toThrow(/peças inteiras/); // peça fracionada sem valor
+      expect(await prisma.itemRecebimento.count({ where: { itemCompraId: item.id } })).toBe(0);
+      expect((await primeiraLinha(compra.id)).quantidadeRecebida.toString()).toBe("0");
+      // O valor calculado continua valendo.
+      await receberComValor(1_500, null);
+      expect((await entregasDe(item.id))[0].valorCentavos).toBe(15_000);
+    });
+
+    it("fechar a linha pela retirada NÃO mexe numa entrega de recebimento anterior que já tem conta a pagar; a diferença fica na auditoria", async () => {
+      const { compra, item } = await pedido({ larguraMm: 1_602, pecas: 3, m2CobradoPecaMilesimos: 1_001, precoUnitarioCentavos: 3_333 }); // total 10.009
+      await tx((t) => receberCompra(t, { compraId: compra.id, data: DIA, itens: [{ itemCompraId: item.id, quantidadeCompraMilesimos: 1_001 }], contaPagar: { categoriaId, vencimento: "2026-12-10", parcelas: 1, forma: null } }, ctx())); // 3.336 + conta de 3.336
+      await conferir(compra.id, item.id, { certas: 1 }); // 3.336
+      const r = await conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA" }); // a linha fica completa com 2 peças: total 6.673, soma 6.672
+      expect(r.status).toBe("RECEBIDO");
+      // As entregas ficam como foram valoradas (a conta a pagar já saiu sobre elas): o centavo que falta fica REGISTRADO, não some.
+      expect((await entregasDe(item.id)).map((x) => x.valorCentavos)).toEqual([3_336, 3_336]);
+      expect(JSON.stringify((await ultimaAuditoria(compra.id)).depois)).toMatch(/fechamentoSemAjuste/);
+      expect(await prisma.contaPagar.findFirstOrThrow({ where: { compraId: compra.id, deletadoEm: null } }).then((c) => c.valorCentavos)).toBe(3_336);
+    });
+
+    it("a reposição trava a compra da peça: se a compra é cancelada ao mesmo tempo, a reposição ESPERA e é recusada", async () => {
+      const { compra, item } = await pedido({ larguraMm: 1_603 });
+      let liberar!: () => void;
+      const segura = new Promise<void>((resolve) => (liberar = resolve));
+      const t1 = tx(async (t) => {
+        await cancelarCompra(t, compra.id, "Cancelada no meio", ctx());
+        await segura; // a compra fica travada e cancelada, sem commit
+      });
+      await new Promise((r) => setTimeout(r, 500));
+      const t2 = repor(item.id);
+      await new Promise((r) => setTimeout(r, 500));
+      liberar();
+      await t1;
+      await expect(t2).rejects.toThrow(/cancelada/);
+      expect(await prisma.itemCompra.count({ where: { reposicaoDeId: item.id } })).toBe(0);
+    });
+
+    it("duplo clique ou outra aba: a MESMA conferência (mesmo estado visto) não se aplica duas vezes", async () => {
+      const { compra, item } = await trêsPeças(1_604); // 3 peças
+      const visto = { pecasDoPedido: 3, jaRecebidas: 0 };
+      await conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA" }, visto);
+      await expect(conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA" }, visto)).rejects.toThrow(/mudou desde que você abriu/);
+      expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 2 }); // saiu UMA peça, não duas
+      // Receber a mesma peça certa duas vezes pelo mesmo gesto também não passa.
+      const visto2 = { pecasDoPedido: 2, jaRecebidas: 0 };
+      await conferir(compra.id, item.id, { certas: 1 }, visto2);
+      await expect(conferir(compra.id, item.id, { certas: 1 }, visto2)).rejects.toThrow(/mudou desde que você abriu/);
+      expect(await entregasDe(item.id)).toHaveLength(1);
+    });
+
+    it("quem não pode cancelar compras não esvazia o pedido pela conferência (que o cancelaria); o pedido fica como estava", async () => {
+      const { compra, item } = await pedido({ larguraMm: 1_605 });
+      const esvaziar = (podeCancelar: boolean) => tx(async (t) => receberCompra(t, { compraId: compra.id, data: DIA, podeCancelar, itens: [{ itemCompraId: item.id, quantidadeCompraMilesimos: 0, pecas: { ...semConf, comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA", esperado: { pecasDoPedido: 1, jaRecebidas: 0 } } }] }, ctx()));
+      await expect(esvaziar(false)).rejects.toThrow(/só quem pode cancelar compras/);
+      const depois = await prisma.compra.findUniqueOrThrow({ where: { id: compra.id }, include: { itens: true } });
+      expect(depois.status).toBe("PEDIDO");
+      expect(depois.itens.filter((i) => i.deletadoEm === null)).toHaveLength(1);
+      // Quem pode cancelar faz, e a auditoria guarda o status de antes.
+      expect((await esvaziar(true)).status).toBe("CANCELADO");
+      expect(JSON.stringify((await ultimaAuditoria(compra.id)).antes)).toMatch(/PEDIDO/);
+    });
+
+    it("pedido em rascunho não se confere por peça (nem vira PEDIDO por uma conferência só com falta)", async () => {
+      const rascunho = await criar([linha({ larguraMm: 1_606, precoUnitarioCentavos: 10_000 })]);
+      const l = await primeiraLinha(rascunho.id);
+      await expect(conferir(rascunho.id, l.id, { faltaram: 1 })).rejects.toThrow(/ainda é rascunho/);
+      await expect(conferir(rascunho.id, l.id, { certas: 1 })).rejects.toThrow(/ainda é rascunho/);
+      const depois = await compraDe(rascunho.id);
+      expect(depois.status).toBe("RASCUNHO");
+      expect(depois.dataPedido).toBeNull();
+    });
+
+    it("linha de vidro antiga (sem peças) não vira linha por peça numa edição", async () => {
+      const c = await criar([linha({ larguraMm: 1_607 })]);
+      const l = await primeiraLinha(c.id);
+      // Faz a linha ficar como as de antes do pedido por peça (só quantidade em m²).
+      await comConexao((conexao) => conexao.query(`UPDATE "ItemCompra" SET "pecas" = NULL, "m2CobradoPeca" = NULL, "peliculaCentavos" = NULL WHERE id = $1`, [l.id]));
+      await expect(tx((t) => atualizarCompra(t, c.id, cabecalho([linha({ id: l.id, larguraMm: 1_607 })]), ctx()))).rejects.toThrow(/de antes do pedido por peça/);
+      expect(await primeiraLinha(c.id)).toMatchObject({ pecas: null });
+    });
+
+    it("a coluna 'Película' da lista (e do CSV) soma só a de linha COM preço, como o total: linha sem preço não mostra valor solto", async () => {
+      const c = await criar([linha({ larguraMm: 1_608, precoUnitarioCentavos: 10_000, peliculaCentavos: 1_250 }), linha({ larguraMm: 1_609, precoUnitarioCentavos: null, peliculaCentavos: 5_000 })], { fazerPedido: true });
+      const numero = (await prisma.compra.findUniqueOrThrow({ where: { id: c.id }, select: { numero: true } })).numero;
+      const { linhas } = await listarCompras(lerFiltroDeCompras({ aba: "todas", busca: "C-" + numero }), DIA, 50);
+      const d = linhas.find((x) => x.id === c.id)!;
+      expect(d.peliculaCentavos).toBe(1_250);
+      expect(d.itensSemPreco).toBe(1);
+      expect(d.totalCentavos).toBe(25_200 + 1_250); // só a linha com preço (2,520 m² × R$ 100,00 + película)
+    });
+
+    it("a aba da obra mostra 'sem valor' (null), não R$ 0,00, para o que foi recebido sem preço", async () => {
+      const { compra, item } = await pedido({ larguraMm: 1_610, precoUnitarioCentavos: null });
+      await receber(compra.id, item.id, 2_520);
+      const m = await carregarMateriaisDaObra(obraId);
+      expect(m.compras.find((x) => x.id === compra.id)?.recebidoCentavos).toBeNull();
+    });
   });
 });
 
