@@ -299,3 +299,55 @@ test("conferência peça a peça: certas, com problema não cobrada, falta, e re
   expect(texto).toContain("Peças de vidro");
   expect(texto).toContain("Película (R$)");
 });
+
+test("cancelar peças pendentes: motivo obrigatório; a peça que não vem mais sai do pedido, sem custo, e a compra fecha como recebida", async ({ page }) => {
+  await page.goto("/compras/nova?tipo=VIDRO");
+  const doFornecedor = page.getByRole("option", { name: new RegExp(`^${FORNECEDOR}`) });
+  await digitarAteAparecer(page.locator("#cmp-fornecedor"), "E2E Forn", doFornecedor);
+  await doFornecedor.first().click();
+  const daObra = page.getByRole("option", { name: /E2E Obra Compras/ });
+  await digitarAteAparecer(page.locator("#cmp-obra"), "E2E Obra Compras", daObra);
+  await daObra.first().click();
+  const linha = item(page, 1);
+  await linha.getByLabel(/Largura real/).fill("1700");
+  await linha.getByLabel(/Altura real/).fill("800");
+  await expect(linha.getByLabel(/m² cobrado por peça/)).toHaveValue("1,360");
+  await linha.getByLabel(/Espessura/).selectOption({ label: `${espessuraDeTeste} mm` });
+  await linha.getByLabel(/Tipo de vidro/).selectOption({ label: TIPO_DE_VIDRO });
+  await linha.getByLabel(/^Peças/).fill("3");
+  await linha.getByLabel(/Preço do m²/).fill("10000");
+  await page.getByRole("button", { name: "Salvar e fazer o pedido" }).click();
+  await expect(toast(page, "Pedido registrado.")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /3 peças · 1700 × 800 mm/ }).first()).toBeVisible({ timeout: 20_000 });
+
+  // Chegou 1 peça certa (as outras 2 ficam pendentes).
+  await page.getByRole("button", { name: "Receber material" }).click();
+  const recebimento = dialogo(page);
+  await recebimento.getByLabel("Chegaram certas").fill("1");
+  await recebimento.getByRole("button", { name: "Registrar recebimento" }).click();
+  await expect(toast(page, "Recebimento parcial registrado.")).toBeVisible();
+  await aguardarAvisosSumirem(page);
+  await expect(page.getByText("1 de 3 peças recebidas")).toBeVisible();
+
+  // As 2 pendentes não vêm mais. "Outro motivo" exige o texto; "Não vem mais" não.
+  await page.getByRole("button", { name: "Cancelar peças pendentes do item 1" }).click();
+  const d = dialogo(page);
+  await expect(d.getByRole("heading", { name: /Cancelar peças pendentes do item 1/ })).toBeVisible();
+  await expect(d.getByLabel(/Peças a cancelar/)).toHaveValue("2");
+  await d.getByLabel(/^Motivo/).selectOption("OUTRO");
+  await d.getByRole("button", { name: "Cancelar peças", exact: true }).click();
+  await expect(d.getByText("Descreva o motivo.").first()).toBeVisible();
+  await d.getByLabel(/^Motivo/).selectOption("NAO_VEM_MAIS");
+  await d.getByRole("button", { name: "Cancelar peças", exact: true }).click();
+  await expect(toast(page, "canceladas do pedido, sem custo")).toBeVisible();
+  await aguardarAvisosSumirem(page);
+
+  // A linha ficou com 1 peça, toda recebida; o total passa a valer só para ela e nenhum custo novo nasceu.
+  await expect(page.getByText("1 de 1 peça recebida")).toBeVisible();
+  await expect(page.getByText(/Total da linha:/).first()).toContainText("136,00");
+  await expect(page.getByRole("button", { name: "Cancelar peças pendentes do item 1" })).toHaveCount(0);
+  const recebimentos = await recebimentosDasComprasDeTeste(FORNECEDOR);
+  expect(recebimentos.at(-1)).toMatchObject({ valorCentavos: 13_600, quantidadeCompra: "1.360" });
+  // O registro fica na observação da compra (o texto também vai na mensagem do pedido, que está recolhida: confere o campo visível).
+  await expect(page.locator("dd", { hasText: /Cancelamento de .*: Item 1: 2 peças canceladas do pedido \(não vem mais\), sem custo\./ })).toBeVisible();
+});

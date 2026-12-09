@@ -4,7 +4,9 @@ import { totalDoPedido } from "@/lib/dominio/compras";
 import {
   areaRealMilesimosM2,
   chaveDaPeca,
+  conferirCancelamentoDePecas,
   conferirConferenciaDePecas,
+  descreverCancelamentoDePecas,
   conferirPedidoDeReposicao,
   descreverDivergencia,
   pecasRecebidasAgora,
@@ -271,5 +273,36 @@ describe("conferência do recebimento peça a peça", () => {
     expect(descreverDivergencia(3, { ...base, faltaram: 1 }, "")).toBe("Item 3: 1 peça não chegou (continua pendente, sem custo).");
     expect(descreverDivergencia(3, { ...base, comProblema: 1, problema: "DEFEITO_FORNECEDOR", faltaram: 2 }, "Defeito do fornecedor")).toBe("Item 3: 1 peça com problema (defeito do fornecedor), não cobrada, saiu do pedido; 2 peças não chegaram (continua pendente, sem custo).");
     expect(descreverDivergencia(1, base, "")).toBeNull();
+  });
+});
+
+describe("cancelar peças pendentes de uma linha", () => {
+  const base = { motivo: "NAO_VEM_MAIS", observacao: null, pecas: 2, pecasDoPedido: 3, jaRecebidas: 1 };
+
+  it("aceita de 1 até as peças que ainda faltam chegar, com motivo", () => {
+    expect(conferirCancelamentoDePecas(base)).toEqual({});
+    expect(conferirCancelamentoDePecas({ ...base, pecas: 1 })).toEqual({});
+    for (const motivo of ["PEDIDO_MUDOU", "FORNECEDOR_NAO_FABRICOU"]) expect(conferirCancelamentoDePecas({ ...base, motivo })).toEqual({});
+  });
+
+  it("o motivo é obrigatório e 'outro' exige o texto", () => {
+    expect(conferirCancelamentoDePecas({ ...base, motivo: null }).motivo).toBeDefined();
+    expect(conferirCancelamentoDePecas({ ...base, motivo: "QUALQUER" }).motivo).toBeDefined();
+    expect(conferirCancelamentoDePecas({ ...base, motivo: "OUTRO" }).observacao).toBeDefined();
+    expect(conferirCancelamentoDePecas({ ...base, motivo: "OUTRO", observacao: " ab " }).observacao).toBeDefined();
+    expect(conferirCancelamentoDePecas({ ...base, motivo: "OUTRO", observacao: "Mudou o projeto" })).toEqual({});
+  });
+
+  it("recusa zero, mais que as pendentes, fração e linha sem nada pendente (o que já chegou não se cancela)", () => {
+    expect(conferirCancelamentoDePecas({ ...base, pecas: 0 }).pecas).toMatch(/de 1 a 2/);
+    expect(conferirCancelamentoDePecas({ ...base, pecas: 3 }).pecas).toMatch(/de 1 a 2/);
+    expect(conferirCancelamentoDePecas({ ...base, pecas: 1.5 }).pecas).toBeDefined();
+    expect(conferirCancelamentoDePecas({ ...base, pecas: null }).pecas).toBeDefined();
+    expect(conferirCancelamentoDePecas({ ...base, jaRecebidas: 3 }).pecas).toMatch(/Nenhuma peça/);
+  });
+
+  it("descreve o cancelamento para o registro", () => {
+    expect(descreverCancelamentoDePecas(2, 2, "FORNECEDOR_NAO_FABRICOU", null)).toBe("Item 2: 2 peças canceladas do pedido (o fornecedor não fabricou), sem custo.");
+    expect(descreverCancelamentoDePecas(1, 1, "OUTRO", " Mudou o projeto ")).toBe("Item 1: 1 peça cancelada do pedido (outro motivo: Mudou o projeto), sem custo.");
   });
 });

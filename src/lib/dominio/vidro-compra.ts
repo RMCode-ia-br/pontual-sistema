@@ -249,3 +249,38 @@ export function descreverDivergencia(ordemDoItem: number, c: ConferenciaDePecas,
   if (c.faltaram > 0) partes.push(`${pecas(c.faltaram)} ${c.faltaram === 1 ? "não chegou" : "não chegaram"} (continua pendente, sem custo)`);
   return partes.length > 0 ? `Item ${ordemDoItem}: ${partes.join("; ")}.` : null;
 }
+
+// ---- Cancelar peças pendentes de uma linha (Bloco 6) ----
+
+/** Por que peças que ainda não chegaram saem do pedido (sem custo). */
+export const MOTIVOS_DE_CANCELAMENTO_DE_PECA = ["NAO_VEM_MAIS", "PEDIDO_MUDOU", "FORNECEDOR_NAO_FABRICOU", "OUTRO"] as const;
+export type MotivoDeCancelamentoDePeca = (typeof MOTIVOS_DE_CANCELAMENTO_DE_PECA)[number];
+
+export const ROTULO_MOTIVO_DE_CANCELAMENTO_DE_PECA: Record<MotivoDeCancelamentoDePeca, string> = {
+  NAO_VEM_MAIS: "Não vem mais",
+  PEDIDO_MUDOU: "O pedido mudou",
+  FORNECEDOR_NAO_FABRICOU: "O fornecedor não fabricou",
+  OUTRO: "Outro motivo",
+};
+
+export type ErrosDoCancelamentoDePecas = Partial<Record<"motivo" | "observacao" | "pecas", string>>;
+
+/**
+ * Confere o cancelamento de peças PENDENTES de uma linha: motivo obrigatório ("outro" com texto) e de 1 até as peças que ainda faltam
+ * chegar (pedido − já recebidas). Peça que já chegou não se cancela por aqui.
+ */
+export function conferirCancelamentoDePecas(e: { motivo: string | null; observacao: string | null; pecas: number | null; pecasDoPedido: number; jaRecebidas: number }): ErrosDoCancelamentoDePecas {
+  const erros: ErrosDoCancelamentoDePecas = {};
+  if (!e.motivo || !(MOTIVOS_DE_CANCELAMENTO_DE_PECA as readonly string[]).includes(e.motivo)) erros.motivo = "Escolha o motivo do cancelamento.";
+  if (e.motivo === "OUTRO" && (e.observacao ?? "").trim().length < 3) erros.observacao = "Descreva o motivo.";
+  const pendentes = e.pecasDoPedido - e.jaRecebidas;
+  if (pendentes <= 0) erros.pecas = "Nenhuma peça desta linha está pendente: o que já chegou não se cancela.";
+  else if (e.pecas === null || !positivoInteiro(e.pecas) || e.pecas > pendentes) erros.pecas = `Peças a cancelar: de 1 a ${pendentes}.`;
+  return erros;
+}
+
+/** Texto do registro (na observação da compra): "Item 2: 2 peças canceladas do pedido (o fornecedor não fabricou: texto), sem custo." */
+export function descreverCancelamentoDePecas(ordemDoItem: number, pecasCanceladas: number, motivo: MotivoDeCancelamentoDePeca, observacao: string | null): string {
+  const detalhe = observacao?.trim() ? `${ROTULO_MOTIVO_DE_CANCELAMENTO_DE_PECA[motivo].toLowerCase()}: ${observacao.trim()}` : ROTULO_MOTIVO_DE_CANCELAMENTO_DE_PECA[motivo].toLowerCase();
+  return `Item ${ordemDoItem}: ${pecas(pecasCanceladas)} ${pecasCanceladas === 1 ? "cancelada" : "canceladas"} do pedido (${detalhe}), sem custo.`;
+}

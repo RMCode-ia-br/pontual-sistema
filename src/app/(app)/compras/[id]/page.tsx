@@ -13,6 +13,7 @@ import { formatarM2, ROTULO_MOTIVO_DE_REPOSICAO, totalDaLinhaDeVidroCentavos, ty
 import { dataLocalDoInstante, formatarDataCalendario, formatarMoeda } from "@/lib/formatadores";
 import { can } from "@/lib/permissoes";
 import { AcoesDaCompra, BotaoEstornarRecebimento } from "@/modules/compras/components/acoes-da-compra";
+import { BotaoCancelarPecasPendentes } from "@/modules/compras/components/cancelar-pecas-pendentes";
 import { BotaoReporPeca } from "@/modules/compras/components/reposicao-de-vidro";
 import { mensagemDoPedido } from "@/modules/compras/pedido";
 import { obterCompra, opcoesDeCompra } from "@/modules/compras/queries";
@@ -24,6 +25,7 @@ const ROTULO_CONTA = { ABERTA: "Em aberto", PARCIAL: "Paga em parte", PAGA: "Pag
 export default async function PaginaDaCompra({ params }: { params: Promise<{ id: string }> }) {
   const usuario = await exigirModulo("ESTOQUE", { exige: ["valores"] });
   const podeRepor = can(usuario, "criar", "compra");
+  const podeEditar = can(usuario, "editar", "compra");
   const { id } = await params;
   const hoje = dataLocalDoInstante(new Date());
   const compra = await obterCompra(id, hoje);
@@ -160,9 +162,19 @@ export default async function PaginaDaCompra({ params }: { params: Promise<{ id:
                       ))}
                     </p>
                   ) : null}
-                  {podeRepor && i.pecas != null && compra.status !== "RASCUNHO" && compra.status !== "CANCELADO" ? (
-                    <div className="pt-1">
-                      <BotaoReporPeca itemCompraId={i.id} ordem={i.ordem} pecas={i.pecas} fornecedor={{ id: compra.fornecedorId, nome: compra.fornecedor }} />
+                  {i.pecas != null && compra.status !== "RASCUNHO" && compra.status !== "CANCELADO" && (podeRepor || podeEditar) ? (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {podeRepor ? <BotaoReporPeca itemCompraId={i.id} ordem={i.ordem} pecas={i.pecas} fornecedor={{ id: compra.fornecedorId, nome: compra.fornecedor }} /> : null}
+                      {/* Peça que o fornecedor não vai mais entregar: só em pedido já feito e ainda não recebido por inteiro, e só se sobrou peça pendente. */}
+                      {podeEditar && (compra.status === "PEDIDO" || compra.status === "RECEBIDO_PARCIAL") && i.m2CobradoPecaMilesimos != null && i.pecas - Math.round(i.recebidaMilesimos / i.m2CobradoPecaMilesimos) > 0 ? (
+                        <BotaoCancelarPecasPendentes
+                          itemCompraId={i.id}
+                          ordem={i.ordem}
+                          pecasDoPedido={i.pecas}
+                          jaRecebidas={Math.round(i.recebidaMilesimos / i.m2CobradoPecaMilesimos)}
+                          unicaLinhaSemRecebimento={compra.itens.length === 1 && i.recebidaMilesimos === 0}
+                        />
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

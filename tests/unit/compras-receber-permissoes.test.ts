@@ -18,6 +18,10 @@ vi.mock("@/modules/compras/servico", () => ({
     estado.chamadas.push(entrada);
     return { recebimentoId: "r1", status: "RECEBIDO", valorCentavos: 0, contaPagarId: null, reposicoes: [] };
   }),
+  cancelarPecasPendentes: vi.fn(async (_tx: unknown, entrada: unknown) => {
+    estado.chamadas.push(entrada);
+    return { status: "PEDIDO", pecas: 1, compraCancelada: false };
+  }),
   abrirReposicaoDeVidro: vi.fn(),
   atualizarCompra: vi.fn(),
   cancelarCompra: vi.fn(),
@@ -26,7 +30,7 @@ vi.mock("@/modules/compras/servico", () => ({
   fazerPedido: vi.fn(),
 }));
 
-import { receberCompraAcao } from "@/modules/compras/actions";
+import { cancelarPecasPendentesAcao, receberCompraAcao } from "@/modules/compras/actions";
 
 const entrada = (extra: Record<string, unknown> = {}) => ({
   compraId: "c1",
@@ -79,6 +83,41 @@ describe("receberCompraAcao: conferência por peça", () => {
     estado.negados = ["editar:compra"];
     const r = await receberCompraAcao(entrada());
     expect(r.ok).toBe(false);
+    expect(estado.chamadas).toHaveLength(0);
+  });
+});
+
+describe("cancelarPecasPendentesAcao", () => {
+  const pedido = (extra: Record<string, unknown> = {}) => ({ itemCompraId: "i1", motivo: "NAO_VEM_MAIS", observacao: "", pecas: "", esperadoPecas: "3", esperadoRecebidas: "1", ...extra });
+
+  it("é editar a compra: sem esse direito, nada é feito e o serviço nem é chamado", async () => {
+    estado.negados = ["editar:compra"];
+    const r = await cancelarPecasPendentesAcao(pedido());
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.erro).toMatch(/Sem permissão/);
+    expect(estado.chamadas).toHaveLength(0);
+  });
+
+  it("quem só edita cancela peças; entrega ao serviço se pode CANCELAR compras (para o caso de o pedido ficar vazio) e o estado visto", async () => {
+    estado.negados = ["cancelar:compra"];
+    const r = await cancelarPecasPendentesAcao(pedido());
+    expect(r.ok).toBe(true);
+    const entrada = estado.chamadas[0] as { podeCancelar: boolean; esperado: unknown; pecas: number | null };
+    expect(entrada.podeCancelar).toBe(false);
+    expect(entrada.esperado).toEqual({ pecasDoPedido: 3, jaRecebidas: 1 });
+    expect(entrada.pecas).toBeNull();
+    estado.negados = [];
+    await cancelarPecasPendentesAcao(pedido({ pecas: "2" }));
+    expect((estado.chamadas[1] as { podeCancelar: boolean; pecas: number }).podeCancelar).toBe(true);
+    expect((estado.chamadas[1] as { pecas: number }).pecas).toBe(2);
+  });
+
+  it("o motivo é obrigatório e o estado visto também (campo desconhecido e texto que não é número são recusados)", async () => {
+    expect((await cancelarPecasPendentesAcao(pedido({ motivo: "" }))).ok).toBe(false);
+    expect((await cancelarPecasPendentesAcao(pedido({ motivo: "QUALQUER" }))).ok).toBe(false);
+    expect((await cancelarPecasPendentesAcao(pedido({ esperadoPecas: "" }))).ok).toBe(false);
+    expect((await cancelarPecasPendentesAcao(pedido({ pecas: "1,5" }))).ok).toBe(false);
+    expect((await cancelarPecasPendentesAcao({ ...pedido(), campoNovo: "x" })).ok).toBe(false);
     expect(estado.chamadas).toHaveLength(0);
   });
 });

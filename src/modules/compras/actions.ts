@@ -11,8 +11,8 @@ import { can } from "@/lib/permissoes";
 import { revalidarEstoque } from "@/modules/estoque/rodar";
 import { revalidarFinanceiro } from "@/modules/financeiro/rodar";
 
-import { cancelarCompraSchema, compraIdSchema, compraSchema, estornoDeRecebimentoSchema, lerCompra, lerRecebimento, lerReposicao, recebimentoSchema, reposicaoSchema } from "./schemas";
-import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, criarCompra, estornarRecebimento, fazerPedido, receberCompra } from "./servico";
+import { cancelamentoDePecasSchema, cancelarCompraSchema, compraIdSchema, compraSchema, estornoDeRecebimentoSchema, lerCancelamentoDePecas, lerCompra, lerRecebimento, lerReposicao, recebimentoSchema, reposicaoSchema } from "./schemas";
+import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, cancelarPecasPendentes, criarCompra, estornarRecebimento, fazerPedido, receberCompra } from "./servico";
 
 async function rodar<T>(nome: string, fn: (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0], ip: string | null) => Promise<{ dados?: T; mensagem: string }>): Promise<ResultadoAcao<T>> {
   return executar(nome, async () => {
@@ -119,5 +119,23 @@ export async function abrirReposicaoDeVidroAcao(entrada: unknown): Promise<Resul
   return rodar("compras.abrir-reposicao", async (tx, ip) => {
     const c = await abrirReposicaoDeVidro(tx, lida.entrada, { usuario: sessao, ip });
     return { dados: { id: c.id }, mensagem: "Reposição aberta como rascunho: informe o preço." };
+  });
+}
+
+/**
+ * Cancela as peças PENDENTES de uma linha de vidro por peça (a peça que o fornecedor não vai mais entregar), com motivo. É editar a
+ * compra; se o cancelamento esvaziasse o pedido (e o cancelasse), exige também poder cancelar compras.
+ */
+export async function cancelarPecasPendentesAcao(entrada: unknown): Promise<ResultadoAcao<{ compraCancelada: boolean }>> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "editar", "compra")) return falha("Sem permissão.");
+  const dados = cancelamentoDePecasSchema.safeParse(entrada);
+  if (!dados.success) return falhaDeValidacao(dados.error);
+  const lida = lerCancelamentoDePecas(dados.data);
+  if (!lida.ok) return falha(lida.erro, lida.campos);
+  return rodar("compras.cancelar-pecas", async (tx, ip) => {
+    const r = await cancelarPecasPendentes(tx, { ...lida.entrada, podeCancelar: can(sessao, "cancelar", "compra") }, { usuario: sessao, ip });
+    const peca = r.pecas === 1 ? "peça" : "peças";
+    return { dados: { compraCancelada: r.compraCancelada }, mensagem: r.compraCancelada ? `${r.pecas} ${peca} saíram do pedido, e a compra foi cancelada (nada chegou).` : `${r.pecas} ${peca} pendente${r.pecas === 1 ? "" : "s"} cancelada${r.pecas === 1 ? "" : "s"} do pedido, sem custo.` };
   });
 }

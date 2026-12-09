@@ -5,7 +5,7 @@ import { ErroNegocio } from "@/lib/acoes";
 import { registrarAuditoria } from "@/lib/auditoria";
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { conferirRecebimento, custoUnitarioDaEntrega, numeroDaCompra, podeCancelarCompra, statusAposRecebimento, type StatusDaCompra } from "@/lib/dominio/compras";
-import { areaRealMilesimosM2, chaveDaPeca, conferirConferenciaDePecas, conferirLinhaDeVidro, conferirPedidoDeReposicao, descreverDivergencia, pecasRecebidasAgora, pecasRetiradasDoPedido, peliculaAposRetirarPecasCentavos, quantidadeDaLinhaMilesimos, ROTULO_MOTIVO_DE_REPOSICAO, totalDaLinhaDeVidroCentavos, valorDaEntregaDeVidroCentavos, type ConferenciaDePecas, type MotivoDeReposicao } from "@/lib/dominio/vidro-compra";
+import { areaRealMilesimosM2, chaveDaPeca, conferirCancelamentoDePecas, conferirConferenciaDePecas, conferirLinhaDeVidro, conferirPedidoDeReposicao, descreverCancelamentoDePecas, descreverDivergencia, pecasRecebidasAgora, pecasRetiradasDoPedido, peliculaAposRetirarPecasCentavos, quantidadeDaLinhaMilesimos, ROTULO_MOTIVO_DE_REPOSICAO, totalDaLinhaDeVidroCentavos, valorDaEntregaDeVidroCentavos, type ConferenciaDePecas, type MotivoDeCancelamentoDePeca, type MotivoDeReposicao } from "@/lib/dominio/vidro-compra";
 import { atualizarCustoPeloUltimoRecebimento } from "@/lib/dominio/custo-produto";
 import { valorDaEntrega } from "@/lib/dominio/perfil-kg";
 import { dataLocalDoInstante } from "@/lib/formatadores";
@@ -461,6 +461,77 @@ export async function abrirReposicaoDeVidro(tx: Tx, e: EntradaDeReposicao, ctx: 
   return nova;
 }
 
+export type EntradaDeCancelamentoDePecas = {
+  /** A linha de vidro por peça cujas peças PENDENTES saem do pedido. */
+  itemCompraId: string;
+  motivo: string | null;
+  observacao: string | null;
+  /** Peças a cancelar: de 1 até as que ainda faltam chegar; vazio (null) = todas as pendentes. */
+  pecas: number | null;
+  /** O que a tela viu ao abrir o diálogo (peças do pedido e já recebidas): se o pedido mudou (duplo clique, outra aba), recusa. */
+  esperado?: { pecasDoPedido: number; jaRecebidas: number };
+  /** A pessoa pode cancelar compras? Falso: se o cancelamento esvaziasse o pedido (e o cancelasse), é recusado. Omitido = não restringe. */
+  podeCancelar?: boolean;
+};
+
+/**
+ * CANCELAR PEÇAS PENDENTES de uma linha de vidro por peça, em compra já PEDIDO ou RECEBIDO_PARCIAL (a peça que o fornecedor não vai mais
+ * entregar). Reaproveita o "sai do pedido sem cobrança" da conferência: as peças, os m² e a película proporcional saem da linha, SEM
+ * custo; se a linha fica completa, a última entrega absorve os centavos (ou, com conta a pagar ativa, a diferença só vai para a auditoria);
+ * o status se recalcula e a compra NUNCA é cancelada se algo já foi recebido (só se não resta linha viva e nada chegou, e aí exige poder
+ * cancelar). Motivo obrigatório. Peça que já chegou não se cancela por aqui.
+ */
+export async function cancelarPecasPendentes(tx: Tx, e: EntradaDeCancelamentoDePecas, ctx: ContextoCompras) {
+  const referencia = await tx.itemCompra.findFirst({ where: { id: e.itemCompraId, deletadoEm: null }, select: { compraId: true } });
+  if (!referencia) throw new ErroNegocio("Peça não encontrada.");
+  const c = await travarCompra(tx, referencia.compraId);
+  if (c.status !== "PEDIDO" && c.status !== "RECEBIDO_PARCIAL") {
+    throw new ErroNegocio(c.status === "RASCUNHO" ? "O pedido ainda é rascunho: edite a compra, sem cancelar peças." : c.status === "RECEBIDO" ? "A compra já foi recebida por inteiro: não há peça pendente." : "A compra está cancelada.");
+  }
+  const item = c.itens.find((i) => i.id === e.itemCompraId);
+  if (!item) throw new ErroNegocio("Peça não encontrada.");
+  const nome = `Item ${item.ordem}`;
+  if (item.pecas == null || item.m2CobradoPeca == null) throw new ErroNegocio(`${nome}: só a linha de vidro por peça tem peças pendentes para cancelar.`);
+  const m2 = milesimos(item.m2CobradoPeca);
+  const jaRecebidas = Math.round(milesimos(item.quantidadeRecebida) / m2);
+  if (e.esperado && (e.esperado.pecasDoPedido !== item.pecas || e.esperado.jaRecebidas !== jaRecebidas)) {
+    throw new ErroNegocio(`${nome}: este pedido mudou desde que você abriu o cancelamento (agora tem ${item.pecas} ${item.pecas === 1 ? "peça" : "peças"} e ${jaRecebidas} recebida${jaRecebidas === 1 ? "" : "s"}). Feche e abra de novo.`);
+  }
+  const quantas = e.pecas ?? item.pecas - jaRecebidas;
+  const erros = Object.entries(conferirCancelamentoDePecas({ motivo: e.motivo, observacao: e.observacao, pecas: quantas, pecasDoPedido: item.pecas, jaRecebidas }));
+  if (erros.length > 0) throw new ErroNegocio(`${nome}: ${erros[0][1]}`, Object.fromEntries(erros.map(([k, m]) => [k, m as string])));
+  const motivo = e.motivo as MotivoDeCancelamentoDePeca;
+  const obs = e.observacao?.trim() || null;
+
+  await retirarPecasDoPedido(tx, item, quantas, jaRecebidas, ctx);
+  const compraTemContaAtiva = (await tx.contaPagar.count({ where: { compraId: c.id, deletadoEm: null, status: { not: "CANCELADA" } } })) > 0;
+  const fechamento = await fecharLinhaAposRetirada(tx, item.id, ctx, new Set<string>(), compraTemContaAtiva);
+
+  const hoje = dataLocalDoInstante(ctx.agora ?? new Date());
+  const registro = `Cancelamento de ${hoje.split("-").reverse().join("/")}: ${descreverCancelamentoDePecas(item.ordem, quantas, motivo, obs)}`;
+  const recalculo = await recalcularStatusDaCompra(tx, c.id, c.status as StatusDaCompra, [c.observacao, registro].filter(Boolean).join("\n"), e.podeCancelar, "Cancelada: todas as peças saíram do pedido sem custo.", "Este cancelamento");
+  await tx.compra.update({ where: { id: c.id }, data: { status: recalculo.status, observacao: recalculo.observacao, atualizadoPorId: ctx.usuario.id } });
+  await registrarAuditoria(tx, {
+    usuario: ctx.usuario,
+    entidade: "Compra",
+    entidadeId: c.id,
+    acao: "CANCELAR_PECAS",
+    antes: { status: c.status },
+    depois: {
+      numero: numeroDaCompra(c.numero),
+      item: item.ordem,
+      pecas: quantas,
+      motivo,
+      ...(obs ? { observacao: obs } : {}),
+      status: recalculo.status,
+      ...(fechamento.ajusteCentavos !== 0 ? { ajustesDeFechamento: [{ item: item.ordem, centavos: fechamento.ajusteCentavos }] } : {}),
+      ...(fechamento.semAjuste ? { fechamentoSemAjuste: [{ item: item.ordem, ...fechamento.semAjuste }] } : {}),
+    },
+    ip: ctx.ip,
+  });
+  return { status: recalculo.status, pecas: quantas, compraCancelada: recalculo.status === "CANCELADO" };
+}
+
 /** Cancela uma compra que não recebeu nada (com recebimento, estorna-se antes). */
 export async function cancelarCompra(tx: Tx, compraId: string, motivo: string, ctx: ContextoCompras) {
   if (motivo.trim().length < 3) throw new ErroNegocio("Informe o motivo do cancelamento.", { motivo: "Informe o motivo." });
@@ -625,6 +696,27 @@ async function fecharLinhaAposRetirada(tx: Tx, itemId: string, ctx: ContextoComp
 }
 
 /**
+ * Status da compra depois de peças entrarem ou SAÍREM do pedido (conferência do recebimento e cancelamento de peças pendentes): o
+ * recálculo de sempre (RECEBIDO, RECEBIDO_PARCIAL ou PEDIDO) sobre as linhas VIVAS. Cancelar SÓ quando não resta nenhuma linha viva E
+ * nada foi recebido na compra; se há linhas ou peças recebidas, nunca é CANCELADO. Esvaziar o pedido cancela a compra, o que só quem
+ * pode cancelar compras faz (`podeCancelar === false` recusa; omitido não restringe).
+ */
+async function recalcularStatusDaCompra(tx: Tx, compraId: string, statusAtual: StatusDaCompra, observacaoAtual: string | null, podeCancelar: boolean | undefined, textoDoCancelamento: string, quemEsvaziou: string): Promise<{ status: StatusDaCompra; observacao: string | null }> {
+  const vivas = await tx.itemCompra.findMany({ where: { compraId, deletadoEm: null }, select: { quantidade: true, quantidadeRecebida: true } });
+  let status: StatusDaCompra = statusAposRecebimento(statusAtual, vivas.map((x) => ({ quantidadeMilesimos: milesimos(x.quantidade), recebidaMilesimos: milesimos(x.quantidadeRecebida) })));
+  let observacao = observacaoAtual;
+  if (vivas.length === 0) {
+    const recebimentosAtivos = await tx.itemRecebimento.count({ where: { deletadoEm: null, recebimento: { compraId, deletadoEm: null } } });
+    if (recebimentosAtivos === 0) {
+      if (podeCancelar === false) throw new ErroNegocio(`${quemEsvaziou} tira todas as peças do pedido e cancelaria a compra, o que só quem pode cancelar compras faz. Deixe ao menos uma peça no pedido ou peça a quem pode cancelar.`);
+      status = "CANCELADO";
+      observacao = [observacao, textoDoCancelamento].filter(Boolean).join("\n");
+    }
+  }
+  return { status, observacao };
+}
+
+/**
  * Recebe (total ou parcialmente) os itens de uma compra, numa transação: guarda o recebimento com o valor CONGELADO, dá entrada
  * no estoque (destino ESTOQUE; o destino OBRA não passa pelo estoque), atualiza o custo do produto pelo ÚLTIMO custo (perfil por
  * kg: oferece atualizar o preço do kg), e, se pedido, gera a conta a pagar. O recebimento nunca passa do pedido; item sem preço
@@ -734,19 +826,9 @@ export async function receberCompra(tx: Tx, e: EntradaDeRecebimento, ctx: Contex
   // Status derivado do que foi recebido; a data do pedido nasce no primeiro recebimento de uma compra que ainda era rascunho.
   // Cancelar SÓ quando não resta nenhuma linha viva E nada foi recebido na compra; se há linhas ou peças recebidas, o status se recalcula
   // (RECEBIDO ou RECEBIDO_PARCIAL), nunca CANCELADO.
-  const depois = await tx.itemCompra.findMany({ where: { compraId: c.id, deletadoEm: null }, select: { quantidade: true, quantidadeRecebida: true } });
-  const atual: StatusDaCompra = c.status === "RASCUNHO" ? "PEDIDO" : (c.status as StatusDaCompra);
-  let novo: StatusDaCompra = statusAposRecebimento(atual, depois.map((x) => ({ quantidadeMilesimos: milesimos(x.quantidade), recebidaMilesimos: milesimos(x.quantidadeRecebida) })));
-  let observacaoDaCompra = c.observacao;
-  if (depois.length === 0) {
-    const recebimentosAtivos = await tx.itemRecebimento.count({ where: { deletadoEm: null, recebimento: { compraId: c.id, deletadoEm: null } } });
-    if (recebimentosAtivos === 0) {
-      // Esvaziar o pedido cancela a compra: quem só pode editar não cancela por este caminho (o verbo é "cancelar", destrutivo).
-      if (e.podeCancelar === false) throw new ErroNegocio("Esta conferência tira todas as peças do pedido e cancelaria a compra, o que só quem pode cancelar compras faz. Deixe ao menos uma peça no pedido ou peça a quem pode cancelar.");
-      novo = "CANCELADO";
-      observacaoDaCompra = [observacaoDaCompra, "Cancelada: todas as peças saíram do pedido sem cobrança."].filter(Boolean).join("\n");
-    }
-  }
+  const recalculo = await recalcularStatusDaCompra(tx, c.id, c.status === "RASCUNHO" ? "PEDIDO" : (c.status as StatusDaCompra), c.observacao, e.podeCancelar, "Cancelada: todas as peças saíram do pedido sem cobrança.", "Esta conferência");
+  const novo = recalculo.status;
+  let observacaoDaCompra = recalculo.observacao;
   // Sem registro de recebimento (nada chegou cobrado), a divergência fica na observação da compra, com a data.
   if (!recebimento && conferencia.divergencias.length > 0) observacaoDaCompra = [observacaoDaCompra, `Conferência de ${e.data.split("-").reverse().join("/")}: ${conferencia.divergencias.join(" ")}`].filter(Boolean).join("\n");
   await tx.compra.update({ where: { id: c.id }, data: { status: novo, observacao: observacaoDaCompra, dataPedido: c.dataPedido ?? comoData(hoje), atualizadoPorId: ctx.usuario.id } });

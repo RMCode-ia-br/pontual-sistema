@@ -2,10 +2,10 @@ import { z } from "zod";
 
 import { lerQuantidade } from "@/lib/dominio/estoque";
 import { textoParaInteiro } from "@/lib/dominio/numeros";
-import { MOTIVOS_DE_REPOSICAO, PROBLEMAS_DE_RECEBIMENTO, quantidadeDaLinhaMilesimos } from "@/lib/dominio/vidro-compra";
+import { MOTIVOS_DE_CANCELAMENTO_DE_PECA, MOTIVOS_DE_REPOSICAO, PROBLEMAS_DE_RECEBIMENTO, quantidadeDaLinhaMilesimos } from "@/lib/dominio/vidro-compra";
 import { parseMoedaParaCentavos } from "@/lib/formatadores";
 
-import type { EntradaDeCompra, EntradaDeReposicao, EntradaDeRecebimento, ItemDeCompraEntrada, ItemRecebido, UnidadeDeCompra } from "./servico";
+import type { EntradaDeCancelamentoDePecas, EntradaDeCompra, EntradaDeReposicao, EntradaDeRecebimento, ItemDeCompraEntrada, ItemRecebido, UnidadeDeCompra } from "./servico";
 
 /** Texto ausente vira vazio. */
 const bruto = (max: number) => z.preprocess((v) => (typeof v === "string" ? v : ""), z.string().trim().max(max, `Use no máximo ${max} caracteres.`));
@@ -278,4 +278,29 @@ export function lerReposicao(d: z.output<typeof reposicaoSchema>): { ok: true; e
   if (altura.erro) campos.alturaMm = "Altura em mm, só números inteiros (ex.: 2100).";
   if (Object.keys(campos).length > 0) return { ok: false, erro: "Confira o que foi digitado.", campos };
   return { ok: true, entrada: { itemCompraId: d.itemCompraId, fornecedorId: d.fornecedorId, motivo: d.motivo, observacao: d.observacao || null, pecas, larguraNovaMm: largura.valor, alturaNovaMm: altura.valor } };
+}
+
+export const cancelamentoDePecasSchema = z
+  .object({
+    itemCompraId: id,
+    motivo: z.enum(MOTIVOS_DE_CANCELAMENTO_DE_PECA, { message: "Escolha o motivo do cancelamento." }),
+    observacao: bruto(300),
+    /** Vazio = todas as peças pendentes da linha. */
+    pecas: bruto(6),
+    /** O que a tela viu ao abrir o diálogo (peças do pedido e já recebidas): se o pedido mudou, o servidor recusa (duplo clique, outra aba). */
+    esperadoPecas: bruto(6),
+    esperadoRecebidas: bruto(6),
+  })
+  .strict();
+
+/** Converte o diálogo "cancelar peças pendentes" em entrada do serviço (texto que não é número inteiro vira erro por campo). */
+export function lerCancelamentoDePecas(d: z.output<typeof cancelamentoDePecasSchema>): { ok: true; entrada: EntradaDeCancelamentoDePecas } | { ok: false; erro: string; campos: Record<string, string> } {
+  const campos: Record<string, string> = {};
+  const pecas = d.pecas === "" ? null : textoParaInteiro(d.pecas);
+  if (d.pecas !== "" && (pecas === null || pecas <= 0)) campos.pecas = "Peças a cancelar: número inteiro maior que zero (ou vazio para todas as pendentes).";
+  const esperadoPecas = d.esperadoPecas === "" ? null : textoParaInteiro(d.esperadoPecas);
+  const esperadoRecebidas = d.esperadoRecebidas === "" ? null : textoParaInteiro(d.esperadoRecebidas);
+  if (esperadoPecas === null || esperadoPecas <= 0 || esperadoRecebidas === null || esperadoRecebidas < 0) campos.esperado = "Recarregue a página e abra o cancelamento de novo.";
+  if (Object.keys(campos).length > 0) return { ok: false, erro: "Confira o que foi digitado.", campos };
+  return { ok: true, entrada: { itemCompraId: d.itemCompraId, motivo: d.motivo, observacao: d.observacao || null, pecas, esperado: { pecasDoPedido: esperadoPecas as number, jaRecebidas: esperadoRecebidas as number } } };
 }

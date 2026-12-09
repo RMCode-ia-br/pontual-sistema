@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
-import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, criarCompra, estornarRecebimento, fazerPedido, receberCompra, type EntradaDeCompra, type EntradaDeReposicao, type ItemDeCompraEntrada } from "@/modules/compras/servico";
+import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, cancelarPecasPendentes, criarCompra, estornarRecebimento, fazerPedido, receberCompra, type EntradaDeCancelamentoDePecas, type EntradaDeCompra, type EntradaDeReposicao, type ItemDeCompraEntrada } from "@/modules/compras/servico";
 import { totalDaLinhaDeVidroCentavos, peliculaAposRetirarPecasCentavos, type ConferenciaDePecas } from "@/lib/dominio/vidro-compra";
 import { lerFiltroDeCompras, listarCompras, obterCompra } from "@/modules/compras/queries";
 import { carregarCustoDaObra } from "@/modules/obras/queries-custo";
@@ -616,6 +616,111 @@ describe("conferência do recebimento peça a peça", () => {
       await receber(compra.id, item.id, 2_520);
       const m = await carregarMateriaisDaObra(obraId);
       expect(m.compras.find((x) => x.id === compra.id)?.recebidoCentavos).toBeNull();
+    });
+  });
+  describe("cancelar peças pendentes (Bloco 6)", () => {
+    const cancelarPecas = async (itemCompraId: string, p: Partial<EntradaDeCancelamentoDePecas> = {}, visto?: { pecasDoPedido: number; jaRecebidas: number }) => {
+      const esperado = visto ?? (await estadoVisto(itemCompraId));
+      return tx((t) => cancelarPecasPendentes(t, { itemCompraId, motivo: "NAO_VEM_MAIS", observacao: null, pecas: null, esperado, ...p }, ctx()));
+    };
+    const custoDaCompraB6 = async (compraId: string) => (await prisma.itemRecebimento.aggregate({ where: { deletadoEm: null, recebimento: { compraId, deletadoEm: null } }, _sum: { valorCentavos: true } }))._sum.valorCentavos ?? 0;
+    const entregasB6 = (itemCompraId: string) => prisma.itemRecebimento.findMany({ where: { itemCompraId, deletadoEm: null }, orderBy: { criadoEm: "asc" } });
+    const auditoriaB6 = (compraId: string) => prisma.logAuditoria.findFirst({ where: { entidade: "Compra", entidadeId: compraId, acao: "CANCELAR_PECAS" }, orderBy: { criadoEm: "desc" } });
+
+    it("cancela 1 das 3 peças pendentes: a linha fica com 2 peças e a película proporcional, SEM custo e sem registro de recebimento; o motivo fica na observação e na auditoria", async () => {
+      const { compra, item } = await trêsPeças(1_701); // 3 peças, película R$ 10,00
+      const r = await cancelarPecas(item.id, { pecas: 1, motivo: "FORNECEDOR_NAO_FABRICOU", observacao: "Cor em falta" });
+      expect(r).toMatchObject({ status: "PEDIDO", pecas: 1, compraCancelada: false });
+      const l = await primeiraLinha(compra.id);
+      expect(l).toMatchObject({ pecas: 2, peliculaCentavos: 667 });
+      expect(l.quantidade.toString()).toBe("2.002");
+      expect(await prisma.recebimentoCompra.count({ where: { compraId: compra.id } })).toBe(0);
+      expect(await custoDaCompraB6(compra.id)).toBe(0);
+      expect((await compraDe(compra.id)).observacao).toMatch(/Cancelamento de 20\/11\/2026: Item 1: 1 peça cancelada do pedido \(o fornecedor não fabricou: Cor em falta\), sem custo\./);
+      const log = await auditoriaB6(compra.id);
+      expect(JSON.stringify(log?.depois)).toMatch(/FORNECEDOR_NAO_FABRICOU/);
+    });
+
+    it("por padrão cancela TODAS as pendentes; com peça já recebida, a linha fica completa, o status vira RECEBIDO e a última entrega absorve o centavo do fechamento", async () => {
+      const { compra, item } = await trêsPeças(1_702); // total 11.009
+      await conferir(compra.id, item.id, { certas: 1 }); // entrega de 3.670 (11.009 ÷ 3)
+      const r = await cancelarPecas(item.id, { motivo: "PEDIDO_MUDOU" });
+      expect(r).toMatchObject({ status: "RECEBIDO", pecas: 2, compraCancelada: false });
+      expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 1, peliculaCentavos: 333 });
+      // Total das peças que ficaram: 1 × 1,001 m² × R$ 33,33 = 3.336 + película 333 = 3.669 (a entrega de 3.670 absorve o −1).
+      expect((await entregasB6(item.id)).map((x) => x.valorCentavos)).toEqual([3_669]);
+      expect(await custoDaCompraB6(compra.id)).toBe(3_669);
+    });
+
+    it("com conta a pagar ativa de um recebimento anterior NÃO mexe na entrega: a diferença fica na auditoria (a conta continua igual ao custo)", async () => {
+      const { compra, item } = await trêsPeças(1_703);
+      await tx((t) => receberCompra(t, { compraId: compra.id, data: DIA, itens: [{ itemCompraId: item.id, quantidadeCompraMilesimos: 1_001 }], contaPagar: { categoriaId, vencimento: "2026-12-10", parcelas: 1, forma: null } }, ctx()));
+      await cancelarPecas(item.id, { motivo: "NAO_VEM_MAIS" });
+      expect((await entregasB6(item.id)).map((x) => x.valorCentavos)).toEqual([3_670]);
+      expect(JSON.stringify((await auditoriaB6(compra.id))?.depois)).toMatch(/fechamentoSemAjuste/);
+    });
+
+    it("a última peça do pedido, sem nada recebido, cancela a compra, mas só com permissão de cancelar; sem ela nada muda", async () => {
+      const { compra, item } = await pedido({ larguraMm: 1_704, precoUnitarioCentavos: 10_000 });
+      await expect(cancelarPecas(item.id, { podeCancelar: false })).rejects.toThrow(/só quem pode cancelar compras/);
+      const intacta = await prisma.compra.findUniqueOrThrow({ where: { id: compra.id }, include: { itens: true } });
+      expect(intacta.status).toBe("PEDIDO");
+      expect(intacta.itens.filter((i) => i.deletadoEm === null)).toHaveLength(1);
+      expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 1 });
+      const r = await cancelarPecas(item.id, { podeCancelar: true });
+      expect(r).toMatchObject({ status: "CANCELADO", compraCancelada: true });
+      expect((await compraDe(compra.id)).observacao).toMatch(/Cancelada: todas as peças saíram do pedido sem custo\./);
+    });
+
+    it("NUNCA cancela a compra se algo já foi recebido: com outra linha recebida, ou com peça da própria linha recebida, o status é recalculado (RECEBIDO)", async () => {
+      // (a) a linha cancelada some, mas a outra linha já foi recebida.
+      const c = await criar([linha({ larguraMm: 1_705, precoUnitarioCentavos: 10_000 }), linha({ larguraMm: 1_706, precoUnitarioCentavos: 10_000 })], { fazerPedido: true });
+      const [l1, l2] = (await compraDe(c.id)).itens;
+      expect((await conferir(c.id, l2.id, { certas: 1 })).status).toBe("RECEBIDO_PARCIAL");
+      const a = await cancelarPecas(l1.id, { podeCancelar: false }); // não esvazia: não precisa de permissão de cancelar
+      expect(a).toMatchObject({ status: "RECEBIDO", compraCancelada: false });
+      expect((await compraDe(c.id)).status).toBe("RECEBIDO");
+      expect((await compraDe(c.id)).observacao ?? "").not.toMatch(/Cancelada:/);
+      // (b) duas peças na linha, uma já chegou e a pendente é cancelada.
+      const { compra, item } = await pedido({ larguraMm: 1_707, pecas: 2, m2CobradoPecaMilesimos: 1_000, precoUnitarioCentavos: 10_000 });
+      await conferir(compra.id, item.id, { certas: 1 });
+      expect((await cancelarPecas(item.id, { podeCancelar: false })).status).toBe("RECEBIDO");
+      expect((await compraDe(compra.id)).status).toBe("RECEBIDO");
+      expect(await custoDaCompraB6(compra.id)).toBe(10_000);
+    });
+
+    it("duplo clique ou outra aba: o MESMO cancelamento (mesmo estado visto) não se aplica duas vezes", async () => {
+      const { compra, item } = await trêsPeças(1_708);
+      const visto = { pecasDoPedido: 3, jaRecebidas: 0 };
+      await cancelarPecas(item.id, { pecas: 1 }, visto);
+      await expect(cancelarPecas(item.id, { pecas: 1 }, visto)).rejects.toThrow(/mudou desde que você abriu/);
+      expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 2 }); // saiu UMA peça, não duas
+    });
+
+    it("o motivo é obrigatório ('outro' com texto) e as peças vão de 1 até as pendentes; nada é gravado nas recusas", async () => {
+      const { compra, item } = await trêsPeças(1_709);
+      await conferir(compra.id, item.id, { certas: 1 }); // pendentes: 2
+      await expect(cancelarPecas(item.id, { motivo: null })).rejects.toThrow(/motivo/i);
+      await expect(cancelarPecas(item.id, { motivo: "QUALQUER" })).rejects.toThrow(/motivo/i);
+      await expect(cancelarPecas(item.id, { motivo: "OUTRO" })).rejects.toThrow(/Descreva o motivo/);
+      await expect(cancelarPecas(item.id, { pecas: 0 })).rejects.toThrow(/de 1 a 2/);
+      await expect(cancelarPecas(item.id, { pecas: 3 })).rejects.toThrow(/de 1 a 2/);
+      expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 3 });
+      expect((await compraDe(compra.id)).observacao ?? "").not.toMatch(/Cancelamento de/);
+      expect(await prisma.logAuditoria.count({ where: { entidade: "Compra", entidadeId: compra.id, acao: "CANCELAR_PECAS" } })).toBe(0);
+    });
+
+    it("só em pedido já feito e não recebido por inteiro, e só linha de vidro por peça", async () => {
+      const rascunho = await criar([linha({ larguraMm: 1_710, precoUnitarioCentavos: 10_000 })]);
+      await expect(cancelarPecas((await primeiraLinha(rascunho.id)).id)).rejects.toThrow(/ainda é rascunho/);
+      const { compra, item } = await pedido({ larguraMm: 1_711, precoUnitarioCentavos: 10_000 });
+      await conferir(compra.id, item.id, { certas: 1 }); // recebida por inteiro
+      await expect(cancelarPecas(item.id)).rejects.toThrow(/já foi recebida por inteiro/);
+      const cancelada = await criar([linha({ larguraMm: 1_712 })], { fazerPedido: true });
+      await tx((t) => cancelarCompra(t, cancelada.id, "Teste", ctx()));
+      await expect(cancelarPecas((await primeiraLinha(cancelada.id)).id)).rejects.toThrow(/cancelada/);
+      const material = await criar([item0()], { tipo: "MATERIAL", destino: "OBRA", projetoId: obraId, fazerPedido: true });
+      await expect(cancelarPecas((await primeiraLinha(material.id)).id)).rejects.toThrow(/só a linha de vidro por peça/);
     });
   });
 });
