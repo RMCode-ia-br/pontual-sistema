@@ -229,7 +229,7 @@ Corrigidos na própria revisão: leitura de quantidade com ponto ("2.5" virava 2
 - [ ] **Devolução de obra cancelada ou perdida** continua recusada (só o estorno foi liberado); o material volta por ajuste sem obra.
 - [ ] **Mão de obra rateada × conta a pagar com obra e sem compra** (ex.: instalador terceirizado): as duas entram no custo da obra e a tela não avisa; o Marcelo decide se terceirizado entra no rateio ou à parte.
 - [ ] **Custo de mão de obra por m² é sempre o valor atual de Configurações:** mudar o valor reescreve a margem de obras concluídas. Congelar na conclusão da obra é a correção.
-- [ ] **Compra de vidro:** nada no servidor impede duas compras ativas para a mesma medida (só a interface esconde o botão); receber as duas dobraria o custo.
+- [x] **RESOLVIDO em 09/12/2026 (decisão 240, compras de vidro):** trava no servidor, por obra + fornecedor + peça, com exceção explícita para a reposição. **Compra de vidro:** nada no servidor impedia duas compras ativas para a mesma medida (só a interface esconde o botão); receber as duas dobraria o custo.
 - [ ] **Recebimento só com valor total** (sem preço unitário) grava o custo no movimento mas não atualiza o custo do produto (o "último custo" só se atualiza com preço unitário).
 - [ ] **Estorno de recebimento com saldo já consumido** deixa o saldo negativo em silêncio (sem aviso na tela).
 - [ ] **Peso por metro igual a zero** ainda é aceito pelo cadastro do produto (a sucata já o trata como "sem peso"); recusar `<= 0` no esquema.
@@ -483,3 +483,33 @@ Corrigidos na própria revisão: número negativo saindo do CSV como texto com a
 - **Cliente escolhido + endereço digitado exige `criar/endereco`** (a tela desabilita os campos sem a permissão). Perfil que não grava endereço em cliente existente completa depois, na ficha.
 - **Nomes de teste "E2E X" têm todos o mesmo primeiro nome ("E2E")**, então a pergunta "já existe cliente com esse nome" aparece em qualquer criação sem telefone durante o E2E; o ajudante `criarPropostaRapida` (`tests/e2e/proposta-rapida.spec.ts`) a responde. Teste novo que cria proposta rápida sem telefone deve usá-lo.
 - **Da revisão sênior da proposta rápida (nenhum item bloqueia):** (1) a busca de candidatos do "nome equivalente" é por substring dos dois primeiros termos digitados (`clientesComNomeEquivalente`, limite de 2.000 ids): nome com apóstrofo ou hífen escrito de outro jeito no cadastro ("D'Avila" x "Davila") pode não aparecer na pergunta (só pergunta, nunca bloqueia); (2) cliente com telefone guardado fora do formato `+55…` (importação ou dado antigo) não é reconhecido pelo telefone e nasce cliente separado: normalizar os telefones antigos na importação ou numa rotina única; (3) o item "Proposta rápida" do "+ Novo" aparece para quem altera o Comercial com valores, mas a página também exige criar projeto (a página explica): levar o `can(criar, projeto)` ao menu; (4) o selo da ficha do cliente aparece também para cliente de empresa que só tem e-mail (por desenho: o envio e o WhatsApp usam o telefone do cliente); (5) faltam testes próprios para o replay do mesmo envio por OUTRO usuário e para a janela de 24 h; (6) busca de sugestões pelo telefone completo só considera o telefone do cliente, não o de contatos.
+
+## Compras de vidro temperado sob medida (09/12/2026): o que ficou aberto (decisões 235 a 245)
+
+**Ideias futuras (nada construído, pedido do Luan e do Marcelo para depois):**
+- [ ] **`MedidaVidroObra`:** guardar as medidas reais das peças na própria **Medição exata** (hoje ela só marca a data e não grava medida), para não digitar duas vezes (na Medição e no pedido de vidro). Decisão 9 do pedido: registrar, não construir.
+- [ ] **Preço do m² por fornecedor e histórico de preço do vidro:** hoje o preço do m² é digitado em cada compra (nada cadastrado ainda). Quando houver tabela do fornecedor, o campo pode vir preenchido e o vidro por peça passa a alimentar um histórico (hoje vidro avulso não mexe em `HistoricoPreco`).
+
+**Lacunas de função (decisão do dono):**
+- [ ] **Peça que FALTOU e nunca virá:** "faltou" deixa a peça pendente, e depois do pedido feito as peças da linha travam (decisão 239), então não há como tirar do pedido uma peça que o fornecedor não vai mais entregar. Hoje o pedido fica "Recebida em parte". Falta uma ação "cancelar peça pendente" (com motivo e auditoria), que também decide o que acontece com a compra se for a última.
+- [ ] **Estornar um recebimento NÃO devolve a peça retirada** do pedido (a retirada é uma decisão separada do recebimento): se a peça foi retirada por engano, hoje se corrige com "Repor peça" ou editando a compra se ainda for rascunho. Falta "desfazer retirada de peça".
+- [ ] **Conferência que não gera recebimento** (só falta ou só problema não cobrado) fica na observação da compra e na auditoria; a tela de recebimentos não a lista. Se o dono quiser um histórico próprio de conferências, vale um registro de divergência.
+
+**Dinheiro (centavos, sem urgência):**
+- [ ] **Película proporcional depende do caminho:** cada retirada de peça corta a película em proporção ao que sobra (película R$ 10,00 em 3 peças: retirar 1 e depois outra dá R$ 3,34; retirar 2 de uma vez dá R$ 3,33). A diferença (1 centavo) é absorvida pela última entrega quando a linha completa, mas a película exibida pode divergir em centavos até lá. O exato pede guardar a película ORIGINAL (coluna nova, migração).
+- [ ] **Fechamento sem ajuste:** quando a retirada completa a linha e a compra já tem conta a pagar ativa de um recebimento anterior, a entrega não é alterada (para a conta continuar igual ao custo) e a diferença de até 2 centavos fica só na auditoria (`fechamentoSemAjuste`). Hoje não aparece na tela.
+- [ ] **Entrega minúscula:** linha de valor de poucos centavos com várias peças pode dar entrega de R$ 0,00 e ser recusada ("valor maior que zero"); irreal em valores de obra.
+
+**Permissões e telas:**
+- [ ] **As ações de compra não exigem "ver valores"** (só as páginas, o PDF e o CSV exigem): `compra` é do módulo ESTOQUE sem a chave "valores" na matriz da 7C. Um Escritório sem "ver valores" não abre nenhuma tela de compras, mas chamar a ação direto grava preços (e `atualizarCompraAcao` com preço vazio apaga o preço salvo). Anterior a esta fase; corrigir é decisão de perfil (`exige: ["valores"]` em `compra`).
+- [ ] **Edição concorrente de compra** sem número de versão (o segundo a salvar sobrescreve o primeiro): anterior a esta fase. As conferências de recebimento, que são destrutivas, agora levam o estado visto.
+- [ ] **Link do WhatsApp sem limite de tamanho** (compra com muitas linhas e observação de 1.000 caracteres pode passar de ~2.000 caracteres e ser cortada) e `*texto*`/`_texto_` digitados são lidos pelo WhatsApp como negrito/itálico: anteriores. No PDF, uma linha de pedido com detalhe maior que a página não quebra (`wrap={false}`).
+- [ ] **CSV de compras ganhou duas colunas no fim** ("Peças de vidro" e "Película (R$)"; compra de material sai com 0 e 0,00): quem importa o CSV por posição vê a diferença (de propósito, pedido do plano).
+- [ ] **`reais()` do CSV com centavo negativo** sai "-2,-50" (função anterior, valores negativos não ocorrem hoje).
+
+**Testes:**
+- [ ] Os testes de vidro usam espessuras de catálogo próprias entre 92 e 98 mm (e o E2E 98 e 99, de antes): valores impossíveis para vidro real, apagados só por valor. Se o dono um dia cadastrar uma delas, o teste a apagaria; trocar por apagar só o id criado exige guardar o id entre `beforeAll` e a limpeza de rodadas interrompidas.
+- [ ] Os testes de corrida usam esperas de 500 ms para ordenar as transações (a segunda precisa começar enquanto a primeira segura o lock); em máquina muito lenta podem ficar frágeis.
+
+**Banco:**
+- [ ] **Contador de compras (`ContadorSequencia` chave `compra`) em 146 com uma única compra real (C-0050):** o E2E antigo e testes anteriores o avançaram. Reiniciar para o último número real é decisão do dono (ver `docs/revisoes/fase-compras-vidro.md`, seção "Contador de compras"); nada foi aplicado.
