@@ -141,7 +141,7 @@ export default async function PaginaDaCompra({ params }: { params: Promise<{ id:
                     <p className="text-xs">
                       <Badge variant="outline">Reposição · {ROTULO_MOTIVO_DE_REPOSICAO[i.motivoReposicao as MotivoDeReposicao]}</Badge>{" "}
                       <Link href={`/compras/${i.reposicaoDe.compraId}`} className="text-muted-foreground hover:underline">
-                        da peça do item {i.reposicaoDe.item} da compra {i.reposicaoDe.compraNumero}
+                        {i.reposicaoDe.item !== null ? `da peça do item ${i.reposicaoDe.item} da compra ${i.reposicaoDe.compraNumero}` : `de uma peça retirada do pedido da compra ${i.reposicaoDe.compraNumero}`}
                       </Link>
                       {i.motivoReposicaoObs ? <span className="text-muted-foreground"> · {i.motivoReposicaoObs}</span> : null}
                     </p>

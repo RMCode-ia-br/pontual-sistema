@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { lerQuantidade } from "@/lib/dominio/estoque";
 import { textoParaInteiro } from "@/lib/dominio/numeros";
-import { MOTIVOS_DE_REPOSICAO, quantidadeDaLinhaMilesimos } from "@/lib/dominio/vidro-compra";
+import { MOTIVOS_DE_REPOSICAO, PROBLEMAS_DE_RECEBIMENTO, quantidadeDaLinhaMilesimos } from "@/lib/dominio/vidro-compra";
 import { parseMoedaParaCentavos } from "@/lib/formatadores";
 
 import type { EntradaDeCompra, EntradaDeReposicao, EntradaDeRecebimento, ItemDeCompraEntrada, ItemRecebido, UnidadeDeCompra } from "./servico";
@@ -142,25 +142,45 @@ export const compraIdSchema = z.object({ compraId: id });
 export const cancelarCompraSchema = z.object({ compraId: id, motivo: bruto(300).refine((v) => v.length >= 3, "Informe o motivo do cancelamento.") });
 export const estornoDeRecebimentoSchema = z.object({ recebimentoId: id, motivo: bruto(300).refine((v) => v.length >= 3, "Informe o motivo do estorno.") });
 
-const itemRecebidoBruto = z.object({
-  itemCompraId: id,
-  quantidade: z.string().max(20),
-  quantidadeEstoque: z.string().max(20).nullish(),
-  valorTotal: z.string().max(24).nullish(),
-  atualizarPrecoKg: z.boolean().optional(),
-});
+const itemRecebidoBruto = z
+  .object({
+    itemCompraId: id,
+    quantidade: z.string().max(20),
+    quantidadeEstoque: z.string().max(20).nullish(),
+    valorTotal: z.string().max(24).nullish(),
+    atualizarPrecoKg: z.boolean().optional(),
+    // Linha de vidro por peça (conferência do que chegou). Quando vêm, a linha é lida por peças e `quantidade` é ignorada.
+    pecasCertas: z.string().max(6).nullish(),
+    pecasComProblema: z.string().max(6).nullish(),
+    /** true = o fornecedor cobra as peças com problema (contam como recebidas); false = não cobra (saem do pedido). */
+    problemaCobrar: z.boolean().nullish(),
+    problema: z.union([z.enum(PROBLEMAS_DE_RECEBIMENTO), z.literal("")]).nullish(),
+    problemaObs: z.string().max(200).nullish(),
+    pecasFaltaram: z.string().max(6).nullish(),
+    abrirReposicao: z.boolean().nullish(),
+    reposicaoFornecedorId: z.string().max(64).nullish(),
+  })
+  .strict();
 
-export const recebimentoSchema = z.object({
-  compraId: id,
-  data: bruto(10).refine(dataValida, "Data: informe uma data válida."),
-  observacao: bruto(300),
-  itens: z.array(itemRecebidoBruto).min(1, "Informe o que chegou.").max(100),
-  gerarConta: z.boolean().optional(),
-  contaVencimento: bruto(10),
-  contaParcelas: bruto(3),
-  contaCategoriaId: bruto(64),
-  contaForma: bruto(20),
-});
+export const recebimentoSchema = z
+  .object({
+    compraId: id,
+    data: bruto(10).refine(dataValida, "Data: informe uma data válida."),
+    observacao: bruto(300),
+    itens: z.array(itemRecebidoBruto).min(1, "Informe o que chegou.").max(100),
+    gerarConta: z.boolean().optional(),
+    contaVencimento: bruto(10),
+    contaParcelas: bruto(3),
+    contaCategoriaId: bruto(64),
+    contaForma: bruto(20),
+  })
+  .strict();
+
+/** Peças digitadas ("" = zero); texto que não é número inteiro vira erro (nunca zero em silêncio). */
+function pecasDoTexto(t: string | null | undefined): number | null {
+  const texto = (t ?? "").trim();
+  return texto === "" ? 0 : textoParaInteiro(texto);
+}
 
 const FORMAS = ["PIX", "TRANSFERENCIA", "ESPECIE", "CARTAO_CREDITO", "BOLETO"] as const;
 
@@ -168,6 +188,31 @@ export function lerRecebimento(d: z.output<typeof recebimentoSchema>): { ok: tru
   const campos: Record<string, string> = {};
   const itens: ItemRecebido[] = [];
   d.itens.forEach((i, n) => {
+    // Linha de vidro por peça: lida pela conferência (certas, com problema, faltaram).
+    if (i.pecasCertas != null || i.pecasComProblema != null || i.pecasFaltaram != null) {
+      const certas = pecasDoTexto(i.pecasCertas);
+      const comProblema = pecasDoTexto(i.pecasComProblema);
+      const faltaram = pecasDoTexto(i.pecasFaltaram);
+      if (certas === null || certas < 0) campos[`item:${n}:certas`] = "Peças certas: número inteiro, zero ou mais.";
+      if (comProblema === null || comProblema < 0) campos[`item:${n}:comProblema`] = "Peças com problema: número inteiro, zero ou mais.";
+      if (faltaram === null || faltaram < 0) campos[`item:${n}:faltaram`] = "Peças que faltaram: número inteiro, zero ou mais.";
+      if (certas === null || comProblema === null || faltaram === null) return;
+      if (certas === 0 && comProblema === 0 && faltaram === 0) return; // essa linha não teve nada agora
+      itens.push({
+        itemCompraId: i.itemCompraId,
+        quantidadeCompraMilesimos: 0,
+        pecas: {
+          certas,
+          comProblema,
+          cobrarProblema: i.problemaCobrar === true,
+          problema: i.problema ? i.problema : null,
+          problemaObs: i.problemaObs?.trim() || null,
+          faltaram,
+          abrirReposicao: i.abrirReposicao === true ? { fornecedorId: i.reposicaoFornecedorId || null } : null,
+        },
+      });
+      return;
+    }
     // Linha sem quantidade = esse item não chegou agora.
     if (i.quantidade.trim() === "") return;
     const q = lerQuantidade(i.quantidade);

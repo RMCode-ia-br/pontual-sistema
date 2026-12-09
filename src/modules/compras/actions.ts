@@ -77,7 +77,7 @@ export async function cancelarCompraAcao(entrada: unknown): Promise<ResultadoAca
 }
 
 /** Recebimento total ou parcial; opcionalmente gera a conta a pagar. */
-export async function receberCompraAcao(entrada: unknown): Promise<ResultadoAcao<{ contaPagarId: string | null }>> {
+export async function receberCompraAcao(entrada: unknown): Promise<ResultadoAcao<{ contaPagarId: string | null; reposicoes: { id: string; numero: string }[] }>> {
   const sessao = await exigirSessao();
   if (!can(sessao, "editar", "compra")) return falha("Sem permissão.");
   const dados = recebimentoSchema.safeParse(entrada);
@@ -88,7 +88,9 @@ export async function receberCompraAcao(entrada: unknown): Promise<ResultadoAcao
   if (lida.entrada.contaPagar && !can(sessao, "criar", "contaPagar")) return falha("Sem permissão para gerar a conta a pagar. Registre o recebimento sem a conta e peça ao financeiro.");
   return rodar("compras.receber", async (tx, ip) => {
     const r = await receberCompra(tx, lida.entrada, { usuario: sessao, ip });
-    return { dados: { contaPagarId: r.contaPagarId }, mensagem: r.status === "RECEBIDO" ? "Recebimento registrado: compra recebida por inteiro." : "Recebimento parcial registrado." };
+    const reposicao = r.reposicoes.length > 0 ? ` Reposição aberta como rascunho: ${r.reposicoes.map((x) => x.numero).join(", ")} (informe o preço).` : "";
+    const base = r.status === "CANCELADO" ? "Conferência registrada: todas as peças saíram do pedido, e a compra foi cancelada." : r.recebimentoId === null ? "Conferência registrada." : r.status === "RECEBIDO" ? "Recebimento registrado: compra recebida por inteiro." : "Recebimento parcial registrado.";
+    return { dados: { contaPagarId: r.contaPagarId, reposicoes: r.reposicoes }, mensagem: base + reposicao };
   });
 }
 

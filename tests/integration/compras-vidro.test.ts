@@ -5,7 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
-import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, criarCompra, fazerPedido, receberCompra, type EntradaDeCompra, type EntradaDeReposicao, type ItemDeCompraEntrada } from "@/modules/compras/servico";
+import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, criarCompra, estornarRecebimento, fazerPedido, receberCompra, type EntradaDeCompra, type EntradaDeReposicao, type ItemDeCompraEntrada } from "@/modules/compras/servico";
+import { totalDaLinhaDeVidroCentavos, peliculaAposRetirarPecasCentavos, type ConferenciaDePecas } from "@/lib/dominio/vidro-compra";
+import { obterCompra } from "@/modules/compras/queries";
 import { carregarCustoDaObra } from "@/modules/obras/queries-custo";
 import { carregarMateriaisDaObra } from "@/modules/obras/queries-materiais";
 
@@ -44,6 +46,8 @@ const linha = (extra: Partial<ItemDeCompraEntrada> = {}): ItemDeCompraEntrada =>
 const cabecalho = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> = {}): EntradaDeCompra => ({ fornecedorId: fornecedorAId, tipo: "VIDRO", destino: "OBRA", projetoId: obraId, previsaoEntrega: null, condicoes: null, observacao: null, itens, ...extra });
 const criar = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> & { fazerPedido?: boolean } = {}) => tx((t) => criarCompra(t, { ...cabecalho(itens, extra), fazerPedido: extra.fazerPedido ?? false }, ctx()));
 const receber = (compraId: string, itemCompraId: string, quantidadeCompraMilesimos: number) => tx((t) => receberCompra(t, { compraId, data: DIA, itens: [{ itemCompraId, quantidadeCompraMilesimos }] }, ctx()));
+/** Linha de material comum (quantidade em un, sem peças). */
+const item0 = (): ItemDeCompraEntrada => ({ produtoId: null, descricao: `${PREFIXO} Kit`, unidadeCompra: "UN", quantidadeMilesimos: 1_000, precoUnitarioCentavos: 8_000 });
 const compraDe = (id: string) => prisma.compra.findUniqueOrThrow({ where: { id }, include: { itens: { where: { deletadoEm: null }, orderBy: { ordem: "asc" } } } });
 const primeiraLinha = async (compraId: string) => (await compraDe(compraId)).itens[0];
 const repor = (itemCompraId: string, extra: Partial<EntradaDeReposicao> = {}) => tx((t) => abrirReposicaoDeVidro(t, { itemCompraId, fornecedorId: fornecedorAId, motivo: "PECA_QUEBRADA", observacao: null, pecas: 1, ...extra }, ctx()));
@@ -298,5 +302,194 @@ describe("reposição de peça: compra nova em rascunho, ligada à original, com
     expect(v.compras.find((c) => c.id === nova.id)?.reposicao).toBe(true);
     expect(v.compras.find((c) => c.id === original.id)?.reposicao).toBe(false);
     expect(v.compra).not.toBeNull();
+  });
+});
+
+describe("conferência do recebimento peça a peça", () => {
+  const sem = { certas: 0, comProblema: 0, cobrarProblema: false, problema: null, problemaObs: null, faltaram: 0 } as const;
+  type Conf = Partial<ConferenciaDePecas> & { abrirReposicao?: { fornecedorId: string | null } | null };
+  const conferir = (compraId: string, itemCompraId: string, p: Conf) => tx((t) => receberCompra(t, { compraId, data: DIA, itens: [{ itemCompraId, quantidadeCompraMilesimos: 0, pecas: { ...sem, ...p } }] }, ctx()));
+  const entregas = (itemCompraId: string) => prisma.itemRecebimento.findMany({ where: { itemCompraId, deletadoEm: null }, orderBy: { criadoEm: "asc" } });
+  const somaDas = async (itemCompraId: string) => (await entregas(itemCompraId)).reduce((s, x) => s + (x.valorCentavos ?? 0), 0);
+  const custoDaCompra = async (compraId: string) => (await prisma.itemRecebimento.aggregate({ where: { deletadoEm: null, recebimento: { compraId, deletadoEm: null } }, _sum: { valorCentavos: true } }))._sum.valorCentavos ?? 0;
+
+  /** Linha de 3 peças de 1,001 m² a R$ 33,33/m² + película R$ 10,00 (total R$ 110,09 antes de qualquer retirada). */
+  const trêsPeças = (larguraMm: number) => pedido({ larguraMm, pecas: 3, m2CobradoPecaMilesimos: 1_001, precoUnitarioCentavos: 3_333, peliculaCentavos: 1_000 });
+  // Total sobre as 2 peças que ficam: 2 × 1,001 m² × R$ 33,33 = 6.673 + película proporcional (1.000 × 2 ÷ 3 = 667) = 7.340.
+  const TOTAL_DAS_QUE_FICARAM = totalDaLinhaDeVidroCentavos({ pecas: 2, m2CobradoPecaMilesimos: 1_001, precoM2Centavos: 3_333, peliculaCentavos: peliculaAposRetirarPecasCentavos(1_000, 3, 2) });
+
+  /** (a) recebe 1 peça, retira outra NÃO cobrada e recebe a última. */
+  async function sequenciaA(larguraMm: number) {
+    const { compra, item } = await trêsPeças(larguraMm);
+    const primeira = await conferir(compra.id, item.id, { certas: 1 });
+    const retirada = await conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA" });
+    const ultima = await conferir(compra.id, item.id, { certas: 1 });
+    return { compra, item, primeira, retirada, ultima };
+  }
+
+  it("(a) recebe 1 peça, retira do pedido outra NÃO cobrada e recebe a última: o total da linha fecha ao centavo sobre as peças que ficaram", async () => {
+    expect(TOTAL_DAS_QUE_FICARAM).toBe(7_340);
+    const { compra, item, primeira, retirada, ultima } = await sequenciaA(1_401);
+    expect(primeira.status).toBe("RECEBIDO_PARCIAL");
+    // A retirada não é recebimento (nada chegou cobrado): não cria registro de recebimento e o pedido continua parcial.
+    expect(retirada.recebimentoId).toBeNull();
+    expect(retirada.status).toBe("RECEBIDO_PARCIAL");
+    expect(ultima.status).toBe("RECEBIDO");
+    const l = await primeiraLinha(compra.id);
+    expect(l).toMatchObject({ pecas: 2, peliculaCentavos: 667 });
+    expect(l.quantidade.toString()).toBe("2.002");
+    const valores = (await entregas(item.id)).map((x) => x.valorCentavos);
+    expect(valores).toEqual([3_670, 3_670]);
+    expect(await somaDas(item.id)).toBe(TOTAL_DAS_QUE_FICARAM);
+    expect(await custoDaCompra(compra.id)).toBe(TOTAL_DAS_QUE_FICARAM);
+    // A divergência fica registrada na observação da compra (sem recebimento) e na auditoria.
+    expect((await compraDe(compra.id)).observacao).toMatch(/Conferência de 19\/11\/2026: Item 1: 1 peça com problema \(peça quebrada\), não cobrada, saiu do pedido\./);
+    expect(await prisma.logAuditoria.count({ where: { entidade: "Compra", entidadeId: compra.id, acao: "RECEBER" } })).toBe(3);
+  });
+
+  it("(b) estornar a segunda entrega dessa sequência e receber de novo: o total continua fechando e a retirada não volta", async () => {
+    const { compra, item, ultima } = await sequenciaA(1_402);
+    const estorno = await tx((t) => estornarRecebimento(t, ultima.recebimentoId as string, "Peça veio com defeito", ctx()));
+    expect(estorno.status).toBe("RECEBIDO_PARCIAL");
+    expect(await entregas(item.id)).toHaveLength(1);
+    // O estorno desfaz a entrega, não a retirada do pedido: a linha segue com 2 peças.
+    expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 2 });
+    const de_novo = await conferir(compra.id, item.id, { certas: 1 });
+    expect(de_novo.status).toBe("RECEBIDO");
+    expect((await entregas(item.id)).map((x) => x.valorCentavos)).toEqual([3_670, 3_670]);
+    expect(await somaDas(item.id)).toBe(TOTAL_DAS_QUE_FICARAM);
+    expect(await custoDaCompra(compra.id)).toBe(TOTAL_DAS_QUE_FICARAM);
+  });
+
+  it("(c) reposição de reposição: a peça de reposição que quebra de novo gera outra reposição, e a trava de uma em aberto por peça continua valendo", async () => {
+    const { item: original } = await pedido({ larguraMm: 1_403, precoUnitarioCentavos: 10_000 });
+    const r1 = await repor(original.id);
+    const linhaR1 = await primeiraLinha(r1.id);
+    await tx((t) => atualizarCompra(t, r1.id, cabecalho([linha({ id: linhaR1.id, larguraMm: 1_403, precoUnitarioCentavos: 12_000 })]), ctx()));
+    await tx((t) => fazerPedido(t, r1.id, ctx()));
+    // A reposição (R1) está em aberto: a original não ganha outra, mas a reposição pode ter a sua.
+    await expect(repor(original.id)).rejects.toThrow(/reposição desta peça em aberto/);
+    const r2 = await repor(linhaR1.id, { motivo: "DEFEITO_FORNECEDOR" });
+    const linhaR2 = await primeiraLinha(r2.id);
+    expect(linhaR2).toMatchObject({ reposicaoDeId: linhaR1.id, motivoReposicao: "DEFEITO_FORNECEDOR", larguraMm: 1_403 });
+    expect((await primeiraLinha(r1.id)).reposicaoDeId).toBe(original.id);
+    // Uma só reposição em aberto por peça, também na cadeia.
+    await expect(repor(linhaR1.id)).rejects.toThrow(/reposição desta peça em aberto/);
+    // Pedir a mesma peça normalmente continua bloqueado (a reposição é a única exceção).
+    await expect(criar([linha({ larguraMm: 1_403 })])).rejects.toThrow(/já está no pedido/);
+    // Cada reposição entra no custo pelo recebimento dela, uma vez só.
+    await tx((t) => atualizarCompra(t, r2.id, cabecalho([linha({ id: linhaR2.id, larguraMm: 1_403, precoUnitarioCentavos: 15_000 })]), ctx()));
+    await tx((t) => fazerPedido(t, r2.id, ctx()));
+    await receber(r1.id, linhaR1.id, 2_520);
+    await receber(r2.id, linhaR2.id, 2_520);
+    expect(await custoDaCompra(r1.id)).toBe(Math.round((2_520 * 12_000) / 1000));
+    expect(await custoDaCompra(r2.id)).toBe(Math.round((2_520 * 15_000) / 1000));
+  });
+
+  it("(d) 'faltou': a peça fica pendente sem custo; conferência só com falta não cria recebimento nem muda o pedido", async () => {
+    const { compra, item } = await pedido({ larguraMm: 1_404, pecas: 2, m2CobradoPecaMilesimos: 2_000, precoUnitarioCentavos: 10_000 }); // 2 × R$ 200,00
+    const r = await conferir(compra.id, item.id, { certas: 1, faltaram: 1 });
+    expect(r.status).toBe("RECEBIDO_PARCIAL");
+    expect((await entregas(item.id)).map((x) => x.valorCentavos)).toEqual([20_000]);
+    expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 2 });
+    expect((await primeiraLinha(compra.id)).quantidadeRecebida.toString()).toBe("2");
+    expect((await prisma.recebimentoCompra.findUniqueOrThrow({ where: { id: r.recebimentoId as string } })).observacao).toMatch(/1 peça não chegou \(continua pendente, sem custo\)/);
+
+    const soFalta = await conferir(compra.id, item.id, { faltaram: 1 });
+    expect(soFalta.recebimentoId).toBeNull();
+    expect(soFalta.status).toBe("RECEBIDO_PARCIAL");
+    expect(await entregas(item.id)).toHaveLength(1);
+    expect(await custoDaCompra(compra.id)).toBe(20_000); // a peça que faltou não tem custo
+    expect((await compraDe(compra.id)).observacao).toMatch(/Item 1: 1 peça não chegou/);
+    // Quando a peça chega, o resto fecha o total (R$ 400,00).
+    const chegou = await conferir(compra.id, item.id, { certas: 1 });
+    expect(chegou.status).toBe("RECEBIDO");
+    expect(await somaDas(item.id)).toBe(40_000);
+  });
+
+  it("(e1) a última peça pendente sai do pedido sem cobrança e NADA foi recebido: a linha sai, não resta linha viva e a compra é cancelada", async () => {
+    const { compra, item } = await pedido({ larguraMm: 1_405, precoUnitarioCentavos: 10_000 });
+    const r = await conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA" });
+    expect(r).toMatchObject({ status: "CANCELADO", recebimentoId: null });
+    const depois = await prisma.compra.findUniqueOrThrow({ where: { id: compra.id }, include: { itens: true } });
+    expect(depois.status).toBe("CANCELADO");
+    expect(depois.observacao).toMatch(/Cancelada: todas as peças saíram do pedido sem cobrança\./);
+    expect(depois.itens).toHaveLength(1);
+    expect(depois.itens[0].deletadoEm).not.toBeNull(); // exclusão lógica: nada some do banco
+    expect(await custoDaCompra(compra.id)).toBe(0);
+  });
+
+  it("(e2) a última peça pendente sai sem cobrança mas OUTRA linha já foi recebida: a compra NUNCA é cancelada; o status é recalculado (RECEBIDO)", async () => {
+    const c = await criar([linha({ larguraMm: 1_406, precoUnitarioCentavos: 10_000 }), linha({ larguraMm: 1_407, precoUnitarioCentavos: 10_000 })], { fazerPedido: true });
+    const [l1, l2] = (await compraDe(c.id)).itens;
+    expect((await conferir(c.id, l2.id, { certas: 1 })).status).toBe("RECEBIDO_PARCIAL");
+    const r = await conferir(c.id, l1.id, { comProblema: 1, cobrarProblema: false, problema: "MEDIDA_ERRADA" });
+    expect(r.status).toBe("RECEBIDO");
+    const vivas = (await compraDe(c.id)).itens;
+    expect(vivas).toHaveLength(1);
+    expect(vivas[0].id).toBe(l2.id);
+    expect((await compraDe(c.id)).observacao ?? "").not.toMatch(/Cancelada/);
+    expect(await custoDaCompra(c.id)).toBe(Math.round((2_520 * 10_000) / 1000));
+  });
+
+  it("(e3) a última peça sai sem cobrança e outras peças DA MESMA LINHA já chegaram: a linha fica completa, o status é RECEBIDO e a última entrega absorve os centavos do fechamento", async () => {
+    const { compra, item } = await pedido({ larguraMm: 1_408, pecas: 3, m2CobradoPecaMilesimos: 1_001, precoUnitarioCentavos: 3_333 }); // total 10.009
+    await conferir(compra.id, item.id, { certas: 1 }); // 3.336
+    await conferir(compra.id, item.id, { certas: 1 }); // 3.336
+    const r = await conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "DEFEITO_FORNECEDOR" });
+    expect(r.status).toBe("RECEBIDO");
+    // Sobre as 2 peças que ficaram o total é 6.673 (6.672 pelas duas entregas): a última entrega ganha o centavo que faltava.
+    expect((await entregas(item.id)).map((x) => x.valorCentavos)).toEqual([3_336, 3_337]);
+    expect(await somaDas(item.id)).toBe(6_673);
+    expect(await custoDaCompra(compra.id)).toBe(6_673);
+    expect(await prisma.logAuditoria.findFirst({ where: { entidade: "Compra", entidadeId: compra.id, acao: "RECEBER" }, orderBy: { criadoEm: "desc" } }).then((x) => JSON.stringify(x?.depois))).toMatch(/ajustesDeFechamento/);
+  });
+
+  it("peça com problema que o fornecedor COBRA conta como recebida e entra no custo; a que NÃO cobra não entra", async () => {
+    const { compra, item } = await pedido({ larguraMm: 1_409, pecas: 3, m2CobradoPecaMilesimos: 2_000, precoUnitarioCentavos: 10_000 }); // 3 × R$ 200,00
+    const r = await conferir(compra.id, item.id, { certas: 1, comProblema: 1, cobrarProblema: true, problema: "OUTRO", problemaObs: "Canto lascado" });
+    expect(r.status).toBe("RECEBIDO_PARCIAL");
+    expect(await custoDaCompra(compra.id)).toBe(40_000); // 2 de 3 peças (a certa e a com problema cobrada): 60.000 × 2 ÷ 3
+    expect((await primeiraLinha(compra.id)).quantidadeRecebida.toString()).toBe("4");
+    expect((await prisma.recebimentoCompra.findUniqueOrThrow({ where: { id: r.recebimentoId as string } })).observacao).toMatch(/1 peça com problema \(outro motivo: Canto lascado\), cobrada pelo fornecedor\./);
+    const ultima = await conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA" });
+    // A terceira peça sai do pedido (não cobrada): o total passa a valer só para as 2 peças que ficaram (R$ 400,00).
+    expect(ultima.status).toBe("RECEBIDO");
+    expect(await custoDaCompra(compra.id)).toBe(40_000);
+  });
+
+  it("abrir a reposição na própria conferência: nasce o rascunho ligado à peça (mesmo quando a peça sai do pedido) e a original só perde a peça", async () => {
+    const { compra, item } = await pedido({ larguraMm: 1_410, precoUnitarioCentavos: 10_000 });
+    const r = await conferir(compra.id, item.id, { comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA", problemaObs: "Caiu na descarga", abrirReposicao: { fornecedorId: null } });
+    expect(r.reposicoes).toHaveLength(1);
+    expect(r.status).toBe("CANCELADO"); // a original ficou sem peças e nada foi recebido
+    const nova = await compraDe(r.reposicoes[0].id);
+    expect(nova).toMatchObject({ status: "RASCUNHO", fornecedorId: fornecedorAId, projetoId: obraId });
+    expect(nova.itens[0]).toMatchObject({ reposicaoDeId: item.id, motivoReposicao: "PECA_QUEBRADA", motivoReposicaoObs: "Caiu na descarga", larguraMm: 1_410, pecas: 1, precoUnitarioCentavos: null });
+    // A tela da compra nova sabe que a peça original saiu do pedido (sem número de item) e aponta para a compra dela.
+    const detalhe = await obterCompra(nova.id, DIA);
+    expect(detalhe?.itens[0].reposicaoDe).toMatchObject({ compraId: compra.id, item: null });
+    expect(await custoDaCompra(compra.id)).toBe(0);
+    expect(await custoDaCompra(nova.id)).toBe(0);
+  });
+
+  it("recusa: passar das peças pendentes, linha sem nada, 'outro' sem texto e abrir reposição sem peça com problema; nada é gravado", async () => {
+    const { compra, item } = await pedido({ larguraMm: 1_411, pecas: 2, m2CobradoPecaMilesimos: 1_000, precoUnitarioCentavos: 10_000 });
+    await expect(conferir(compra.id, item.id, { certas: 3 })).rejects.toThrow(/faltam chegar 2 peças/);
+    await expect(conferir(compra.id, item.id, { certas: 1, faltaram: 2 })).rejects.toThrow(/faltam chegar 2 peças/);
+    await expect(conferir(compra.id, item.id, {})).rejects.toThrow(/Informe o que chegou/);
+    await expect(conferir(compra.id, item.id, { comProblema: 1, problema: "OUTRO" })).rejects.toThrow(/Descreva o problema/);
+    await expect(conferir(compra.id, item.id, { comProblema: 1 })).rejects.toThrow(/Escolha o problema/);
+    await expect(conferir(compra.id, item.id, { certas: 1, abrirReposicao: { fornecedorId: null } })).rejects.toThrow(/para abrir a reposição, informe as peças com problema/);
+    expect(await entregas(item.id)).toHaveLength(0);
+    expect(await primeiraLinha(compra.id)).toMatchObject({ pecas: 2 });
+    expect(await prisma.itemCompra.count({ where: { reposicaoDeId: item.id } })).toBe(0);
+  });
+
+  it("a conferência por peça só vale em linha de vidro por peça, e a linha comum segue recebendo por quantidade", async () => {
+    const material = await criar([item0()], { tipo: "MATERIAL", destino: "OBRA", projetoId: obraId, fazerPedido: true });
+    const l = await primeiraLinha(material.id);
+    await expect(conferir(material.id, l.id, { certas: 1 })).rejects.toThrow(/só vale para linha de vidro por peça/);
+    expect((await receber(material.id, l.id, 1_000)).status).toBe("RECEBIDO");
   });
 });

@@ -183,3 +183,69 @@ export function conferirPedidoDeReposicao(e: {
   }
   return erros;
 }
+
+// ---- Conferência do recebimento peça a peça ----
+
+/** O que pode ter dado errado com uma peça que chegou (os mesmos motivos da reposição, sem "medida corrigida", que é decisão da obra). */
+export const PROBLEMAS_DE_RECEBIMENTO = ["PECA_QUEBRADA", "MEDIDA_ERRADA", "DEFEITO_FORNECEDOR", "OUTRO"] as const;
+export type ProblemaDeRecebimento = (typeof PROBLEMAS_DE_RECEBIMENTO)[number];
+
+/**
+ * Conferência de UMA linha de vidro no recebimento (o que o pedido pedia × o que chegou):
+ * - `certas`: chegaram certas (entram no custo);
+ * - `comProblema`: chegaram quebradas ou erradas. Se o fornecedor COBRA (`cobrarProblema`), contam como recebidas e entram no
+ *   custo; se NÃO cobra, SAEM do pedido, sem custo;
+ * - `faltaram`: não chegaram. Continuam pendentes no pedido, sem custo (só ficam registradas na divergência).
+ */
+export type ConferenciaDePecas = {
+  certas: number;
+  comProblema: number;
+  cobrarProblema: boolean;
+  problema: ProblemaDeRecebimento | null;
+  problemaObs: string | null;
+  faltaram: number;
+};
+
+/** Peças que contam como recebidas agora (e entram no custo): as certas e as com problema que o fornecedor cobra. */
+export function pecasRecebidasAgora(c: Pick<ConferenciaDePecas, "certas" | "comProblema" | "cobrarProblema">): number {
+  return c.certas + (c.cobrarProblema ? c.comProblema : 0);
+}
+
+/** Peças que SAEM do pedido (com problema e não cobradas pelo fornecedor). */
+export function pecasRetiradasDoPedido(c: Pick<ConferenciaDePecas, "comProblema" | "cobrarProblema">): number {
+  return c.cobrarProblema ? 0 : c.comProblema;
+}
+
+export type ErrosDaConferencia = Partial<Record<"certas" | "comProblema" | "problema" | "problemaObs" | "faltaram" | "total", string>>;
+
+/** Confere os números de uma linha: inteiros sem negativo, "outro" com texto, e o total nunca passa das peças que ainda faltam chegar. */
+export function conferirConferenciaDePecas(e: ConferenciaDePecas & { pecasDoPedido: number; jaRecebidas: number }): ErrosDaConferencia {
+  const erros: ErrosDaConferencia = {};
+  if (!naoNegativoInteiro(e.certas)) erros.certas = "Peças que chegaram certas: número inteiro, zero ou mais.";
+  if (!naoNegativoInteiro(e.comProblema)) erros.comProblema = "Peças com problema: número inteiro, zero ou mais.";
+  if (!naoNegativoInteiro(e.faltaram)) erros.faltaram = "Peças que faltaram: número inteiro, zero ou mais.";
+  if (Object.keys(erros).length > 0) return erros;
+  if (e.comProblema > 0) {
+    if (!e.problema || !(PROBLEMAS_DE_RECEBIMENTO as readonly string[]).includes(e.problema)) erros.problema = "Escolha o problema das peças.";
+    else if (e.problema === "OUTRO" && (e.problemaObs ?? "").trim().length < 3) erros.problemaObs = "Descreva o problema.";
+  }
+  const pendentes = e.pecasDoPedido - e.jaRecebidas;
+  if (e.certas + e.comProblema + e.faltaram > pendentes) erros.total = `Passa do pedido: faltam chegar ${pendentes} ${pendentes === 1 ? "peça" : "peças"} desta linha.`;
+  return erros;
+}
+
+const pecas = (n: number): string => `${n} ${n === 1 ? "peça" : "peças"}`;
+
+/**
+ * Texto da divergência para o registro do recebimento (ex.: "Item 2: 1 peça com problema (peça quebrada), não cobrada, saiu do
+ * pedido; 1 peça não chegou (continua pendente, sem custo)."). Sem divergência (só peças certas), null.
+ */
+export function descreverDivergencia(ordemDoItem: number, c: ConferenciaDePecas, rotuloDoProblema: string): string | null {
+  const partes: string[] = [];
+  if (c.comProblema > 0) {
+    const detalhe = c.problemaObs?.trim() ? `${rotuloDoProblema.toLowerCase()}: ${c.problemaObs.trim()}` : rotuloDoProblema.toLowerCase();
+    partes.push(`${pecas(c.comProblema)} com problema (${detalhe}), ${c.cobrarProblema ? "cobrada pelo fornecedor" : "não cobrada, saiu do pedido"}`);
+  }
+  if (c.faltaram > 0) partes.push(`${pecas(c.faltaram)} ${c.faltaram === 1 ? "não chegou" : "não chegaram"} (continua pendente, sem custo)`);
+  return partes.length > 0 ? `Item ${ordemDoItem}: ${partes.join("; ")}.` : null;
+}

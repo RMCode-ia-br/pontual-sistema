@@ -132,7 +132,8 @@ export type ItemDaCompraDetalhe = {
   m2CobradoPecaMilesimos: number | null;
   peliculaCentavos: number | null;
   /** Reposição: de que peça é (compra e item da original) e por quê. */
-  reposicaoDe: { compraId: string; compraNumero: string; item: number } | null;
+  /** `item` é null quando a peça original já saiu do pedido (retirada sem cobrança): ela não tem mais número de item. */
+  reposicaoDe: { compraId: string; compraNumero: string; item: number | null } | null;
   motivoReposicao: string | null;
   motivoReposicaoObs: string | null;
   /** Reposições desta peça que estão vivas (compra não cancelada). */
@@ -211,7 +212,7 @@ export async function obterCompra(id: string, hoje: string): Promise<CompraDetal
     pecas: i.pecas,
     m2CobradoPecaMilesimos: i.m2CobradoPeca == null ? null : milesimos(i.m2CobradoPeca),
     peliculaCentavos: i.peliculaCentavos,
-    reposicaoDe: i.reposicaoDe ? { compraId: i.reposicaoDe.compra.id, compraNumero: numeroDaCompra(i.reposicaoDe.compra.numero), item: i.reposicaoDe.ordem } : null,
+    reposicaoDe: i.reposicaoDe ? { compraId: i.reposicaoDe.compra.id, compraNumero: numeroDaCompra(i.reposicaoDe.compra.numero), item: i.reposicaoDe.ordem > 0 ? i.reposicaoDe.ordem : null } : null,
     motivoReposicao: i.motivoReposicao,
     motivoReposicaoObs: i.motivoReposicaoObs,
     reposicoes: i.reposicoes.map((r) => ({ compraId: r.compra.id, compraNumero: numeroDaCompra(r.compra.numero), motivo: r.motivoReposicao })),

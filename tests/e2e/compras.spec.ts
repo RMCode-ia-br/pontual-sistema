@@ -242,3 +242,51 @@ test("repor peça: abre a compra nova em rascunho ligada à original, completa o
   await dialogo(page).getByRole("button", { name: "Abrir reposição" }).click();
   await expect(dialogo(page).getByText(/reposição desta peça em aberto/)).toBeVisible();
 });
+
+test("conferência peça a peça: certas, com problema não cobrada, falta, e reposição aberta na própria conferência", async ({ page }) => {
+  await page.goto("/compras/nova?tipo=VIDRO");
+  const doFornecedor = page.getByRole("option", { name: new RegExp(`^${FORNECEDOR}`) });
+  await digitarAteAparecer(page.locator("#cmp-fornecedor"), "E2E Forn", doFornecedor);
+  await doFornecedor.first().click();
+  const daObra = page.getByRole("option", { name: /E2E Obra Compras/ });
+  await digitarAteAparecer(page.locator("#cmp-obra"), "E2E Obra Compras", daObra);
+  await daObra.first().click();
+  const linha = item(page, 1);
+  await linha.getByLabel(/Largura real/).fill("1600");
+  await linha.getByLabel(/Altura real/).fill("900");
+  await expect(linha.getByLabel(/m² cobrado por peça/)).toHaveValue("1,440");
+  await linha.getByLabel(/Espessura/).selectOption({ label: `${espessuraDeTeste} mm` });
+  await linha.getByLabel(/Tipo de vidro/).selectOption({ label: TIPO_DE_VIDRO });
+  await linha.getByLabel(/^Peças/).fill("3");
+  await linha.getByLabel(/Preço do m²/).fill("10000");
+  await page.getByRole("button", { name: "Salvar e fazer o pedido" }).click();
+  await expect(toast(page, "Pedido registrado.")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /3 peças · 1600 × 900 mm/ }).first()).toBeVisible({ timeout: 20_000 });
+  const urlDaCompra = new URL(page.url()).pathname;
+
+  // Chegaram: 1 certa, 1 com problema (o fornecedor NÃO cobra) e 1 faltou.
+  await page.getByRole("button", { name: "Receber material" }).click();
+  const d = dialogo(page);
+  await d.getByLabel("Chegaram certas").fill("1");
+  await d.getByLabel("Chegaram com problema").fill("1");
+  await d.getByLabel("Faltaram").fill("1");
+  // A pergunta "o fornecedor vai cobrar?" não vem respondida: sem resposta, nada é enviado.
+  await d.getByRole("button", { name: "Registrar recebimento" }).click();
+  await expect(d.getByText(/diga se o fornecedor vai cobrar/i).first()).toBeVisible();
+  await d.getByLabel(/Qual o problema/).selectOption("PECA_QUEBRADA");
+  await d.getByLabel(/Não cobra/).check();
+  await d.getByLabel(/Abrir reposição destas/).check();
+  await d.getByRole("button", { name: "Registrar recebimento" }).click();
+  await expect(toast(page, "Reposição aberta como rascunho")).toBeVisible();
+  await aguardarAvisosSumirem(page);
+
+  // A linha ficou com 2 peças (a quebrada saiu do pedido), 1 recebida; a que faltou segue pendente e a reposição está ligada à peça.
+  await expect(page.getByText("1 de 2 peças recebidas")).toBeVisible();
+  await expect(page.getByText(/Reposição:/)).toBeVisible();
+  await expect(page.getByText(/não cobrada, saiu do pedido/).first()).toBeVisible();
+  const recebimentos = await recebimentosDasComprasDeTeste(FORNECEDOR);
+  // 1 peça de 1,440 m² a R$ 100,00 = R$ 144,00 (o total vale só para as 2 peças que ficaram: R$ 288,00).
+  expect(recebimentos.at(-1)).toMatchObject({ valorCentavos: 14_400, quantidadeCompra: "1.440" });
+  await page.goto(urlDaCompra);
+  await expect(page.getByText("1 de 2 peças recebidas")).toBeVisible();
+});

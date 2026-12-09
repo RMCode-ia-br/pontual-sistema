@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { formatarQuantidade, lerQuantidade } from "@/lib/dominio/estoque";
 import { barrasInteirasSugeridas } from "@/lib/dominio/perfil-kg";
+import { formatarM2, PROBLEMAS_DE_RECEBIMENTO, ROTULO_MOTIVO_DE_REPOSICAO } from "@/lib/dominio/vidro-compra";
 import { formatarMoeda } from "@/lib/formatadores";
 import { mascararMoeda } from "@/lib/formatadores/mascaras";
 import { FORMAS_PAGAMENTO, ROTULO_FORMA } from "@/lib/dominio/parcelas";
@@ -23,6 +24,16 @@ import type { CompraDetalhe } from "../queries";
 
 type Item = CompraDetalhe["itens"][number];
 
+/** Conferência de uma linha de vidro por peça no recebimento (textos digitados; "" = zero). */
+type Conferencia = { certas: string; comProblema: string; cobrar: "" | "sim" | "nao"; problema: string; problemaObs: string; faltaram: string; abrirReposicao: boolean };
+
+/** Inteiro digitado: vazio = 0; texto que não é número inteiro, null (o servidor recusa com mensagem). */
+const lerInteiro = (t: string | undefined): number | null => {
+  const texto = (t ?? "").trim();
+  if (texto === "") return 0;
+  return /^\d{1,6}$/.test(texto) ? Number(texto) : null;
+};
+
 const quantidadeTexto = (m: number) => formatarQuantidade(m);
 
 function DialogoDeRecebimento({ compra, categoriasDeDespesa, hoje, aoFechar }: { compra: CompraDetalhe; categoriasDeDespesa: { id: string; nome: string }[]; hoje: string; aoFechar: () => void }) {
@@ -31,6 +42,10 @@ function DialogoDeRecebimento({ compra, categoriasDeDespesa, hoje, aoFechar }: {
   const [valores, setValores] = useState<Record<string, { quantidade: string; estoque: string; valor: string; precoKg: boolean }>>(() =>
     Object.fromEntries(pendentes.map((i) => [i.id, { quantidade: quantidadeTexto(i.quantidadeMilesimos - i.recebidaMilesimos).replace(/\./g, ""), estoque: "", valor: "", precoKg: true }])),
   );
+  // Linha de vidro por peça: o que chegou certo, com problema (cobrado ou não) e o que faltou. Começa com TODAS as peças pendentes como certas.
+  const pecasPendentes = (i: Item) => (i.pecas ?? 0) - (i.m2CobradoPecaMilesimos ? Math.round(i.recebidaMilesimos / i.m2CobradoPecaMilesimos) : 0);
+  const [conferencia, setConferencia] = useState<Record<string, Conferencia>>(() => Object.fromEntries(pendentes.filter((i) => i.pecas != null).map((i) => [i.id, { certas: String(pecasPendentes(i)), comProblema: "", cobrar: "", problema: "PECA_QUEBRADA", problemaObs: "", faltaram: "", abrirReposicao: false }])));
+  const mudarConferencia = (id: string, c: Partial<Conferencia>) => setConferencia((v) => ({ ...v, [id]: { ...v[id], ...c } }));
   const [gerarConta, setGerarConta] = useState(false);
   const [conta, setConta] = useState({ vencimento: "", parcelas: "1", categoriaId: "", forma: "" });
   const [data, setData] = useState(hoje);
@@ -46,7 +61,14 @@ function DialogoDeRecebimento({ compra, categoriasDeDespesa, hoje, aoFechar }: {
   function salvar() {
     setErros({});
     setGeral(null);
-    const itensTodos = compra.itens.map((i) => (valores[i.id] ? { itemCompraId: i.id, quantidade: valores[i.id].quantidade, quantidadeEstoque: valores[i.id].estoque, valorTotal: valores[i.id].valor, atualizarPrecoKg: valores[i.id].precoKg && i.custoPorKg && i.unidadeCompra === "KG" } : null)).filter((x) => x !== null);
+    // Peças com problema exigem dizer se o fornecedor cobra: a pergunta é feita aqui, sem valor pré-escolhido.
+    const semResposta = pendentes.find((i) => i.pecas != null && (lerInteiro(conferencia[i.id]?.comProblema) ?? 0) > 0 && conferencia[i.id].cobrar === "");
+    if (semResposta) {
+      setErros({ [`item:${compra.itens.findIndex((x) => x.id === semResposta.id)}:cobrar`]: "Diga se o fornecedor vai cobrar estas peças." });
+      setGeral(`Item ${semResposta.ordem}: diga se o fornecedor vai cobrar as peças com problema.`);
+      return;
+    }
+    const itensTodos = compra.itens.map((i) => (i.pecas != null && conferencia[i.id] ? { itemCompraId: i.id, quantidade: "", pecasCertas: conferencia[i.id].certas, pecasComProblema: conferencia[i.id].comProblema, problemaCobrar: conferencia[i.id].cobrar === "sim", problema: (lerInteiro(conferencia[i.id].comProblema) ?? 0) > 0 ? conferencia[i.id].problema : "", problemaObs: conferencia[i.id].problemaObs, pecasFaltaram: conferencia[i.id].faltaram, abrirReposicao: conferencia[i.id].abrirReposicao } : valores[i.id] ? { itemCompraId: i.id, quantidade: valores[i.id].quantidade, quantidadeEstoque: valores[i.id].estoque, valorTotal: valores[i.id].valor, atualizarPrecoKg: valores[i.id].precoKg && i.custoPorKg && i.unidadeCompra === "KG" } : null)).filter((x) => x !== null);
     iniciar(async () => {
       const r = await receberCompraAcao({ compraId: compra.id, data, observacao, itens: itensTodos, gerarConta, contaVencimento: conta.vencimento, contaParcelas: conta.parcelas, contaCategoriaId: conta.categoriaId, contaForma: conta.forma });
       if (r.ok) {
@@ -81,6 +103,73 @@ function DialogoDeRecebimento({ compra, categoriasDeDespesa, hoje, aoFechar }: {
 
           <ul className="grid gap-3">
             {pendentes.map((i) => {
+              if (i.pecas != null && conferencia[i.id]) {
+                const cf = conferencia[i.id];
+                const ec = (c: string) => erros[`item:${compra.itens.findIndex((x) => x.id === i.id)}:${c}`];
+                const pend = pecasPendentes(i);
+                const comProblema = lerInteiro(cf.comProblema) ?? 0;
+                return (
+                  <li key={i.id} className="grid gap-3 rounded-lg border p-3" aria-label={`Item ${i.ordem}`}>
+                    <p className="text-sm font-medium">
+                      Item {i.ordem}: {i.descricao}
+                      <span className="text-muted-foreground font-normal">
+                        {" "}
+                        · {i.larguraMm} × {i.alturaMm} mm · {i.pecas} {i.pecas === 1 ? "peça" : "peças"} no pedido, faltam chegar {pend}
+                        {i.m2CobradoPecaMilesimos ? ` (${formatarM2(i.m2CobradoPecaMilesimos)} m² cada)` : ""}
+                      </span>
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <Campo id={`rcc-${i.id}`} rotulo="Chegaram certas" erro={ec("certas")} dica="Entram no custo da obra.">
+                        <Input id={`rcc-${i.id}`} inputMode="numeric" value={cf.certas} onChange={(ev) => mudarConferencia(i.id, { certas: ev.target.value })} autoComplete="off" />
+                      </Campo>
+                      <Campo id={`rcp-${i.id}`} rotulo="Chegaram com problema" erro={ec("comProblema")} dica="Quebradas ou erradas.">
+                        <Input id={`rcp-${i.id}`} inputMode="numeric" value={cf.comProblema} onChange={(ev) => mudarConferencia(i.id, { comProblema: ev.target.value })} autoComplete="off" />
+                      </Campo>
+                      <Campo id={`rcf-${i.id}`} rotulo="Faltaram" erro={ec("faltaram")} dica="Continuam pendentes, sem custo.">
+                        <Input id={`rcf-${i.id}`} inputMode="numeric" value={cf.faltaram} onChange={(ev) => mudarConferencia(i.id, { faltaram: ev.target.value })} autoComplete="off" />
+                      </Campo>
+                    </div>
+                    {comProblema > 0 ? (
+                      <div className="grid gap-3 rounded-lg border border-dashed p-3">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <Campo id={`rcm-${i.id}`} rotulo="Qual o problema?" erro={ec("problema")} obrigatorio>
+                            <Selecao id={`rcm-${i.id}`} value={cf.problema} onChange={(ev) => mudarConferencia(i.id, { problema: ev.target.value })}>
+                              {PROBLEMAS_DE_RECEBIMENTO.map((m) => (
+                                <option key={m} value={m}>
+                                  {ROTULO_MOTIVO_DE_REPOSICAO[m]}
+                                </option>
+                              ))}
+                            </Selecao>
+                          </Campo>
+                          <Campo id={`rco-${i.id}`} rotulo={cf.problema === "OUTRO" ? "Descreva o problema" : "Observação (opcional)"} erro={ec("problemaObs")} obrigatorio={cf.problema === "OUTRO"}>
+                            <Input id={`rco-${i.id}`} value={cf.problemaObs} onChange={(ev) => mudarConferencia(i.id, { problemaObs: ev.target.value })} maxLength={200} autoComplete="off" />
+                          </Campo>
+                        </div>
+                        <fieldset className="grid gap-1" aria-describedby={`rcq-${i.id}`}>
+                          <legend className="text-sm font-medium">O fornecedor vai cobrar estas peças? *</legend>
+                          <div className="flex flex-wrap gap-4">
+                            <label className="flex items-center gap-2 text-sm">
+                              <input type="radio" name={`rcq-${i.id}`} checked={cf.cobrar === "sim"} onChange={() => mudarConferencia(i.id, { cobrar: "sim" })} /> Sim, cobra (contam como recebidas)
+                            </label>
+                            <label className="flex items-center gap-2 text-sm">
+                              <input type="radio" name={`rcq-${i.id}`} checked={cf.cobrar === "nao"} onChange={() => mudarConferencia(i.id, { cobrar: "nao" })} /> Não cobra (saem do pedido, sem custo)
+                            </label>
+                          </div>
+                          {ec("cobrar") ? (
+                            <p role="alert" className="text-destructive text-xs">
+                              {ec("cobrar")}
+                            </p>
+                          ) : null}
+                          <p id={`rcq-${i.id}`} className="text-muted-foreground text-xs">
+                            Se não cobra, o total da linha passa a valer só para as peças que ficaram no pedido.
+                          </p>
+                        </fieldset>
+                        <CaixaMarcacao id={`rcr-${i.id}`} rotulo={`Abrir reposição destas ${comProblema === 1 ? "peça" : "peças"} (compra nova em rascunho, mesma obra e fornecedor)`} checked={cf.abrirReposicao} onChange={(ev) => mudarConferencia(i.id, { abrirReposicao: ev.target.checked })} />
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              }
               const v = valores[i.id];
               const restante = i.quantidadeMilesimos - i.recebidaMilesimos;
               const kgDigitado = lerQuantidade(v.quantidade || "0") ?? 0;

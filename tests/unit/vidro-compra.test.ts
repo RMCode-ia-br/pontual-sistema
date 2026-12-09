@@ -4,7 +4,11 @@ import { totalDoPedido } from "@/lib/dominio/compras";
 import {
   areaRealMilesimosM2,
   chaveDaPeca,
+  conferirConferenciaDePecas,
   conferirPedidoDeReposicao,
+  descreverDivergencia,
+  pecasRecebidasAgora,
+  pecasRetiradasDoPedido,
   cobradoMenorQueAreaReal,
   conferirLinhaDeVidro,
   dividirMeioParaCima,
@@ -220,5 +224,52 @@ describe("chave da mesma peça (trava de duplicidade)", () => {
   it("campo ausente não colide com o valor 0 nem com outro campo", () => {
     expect(chaveDaPeca({ ...p, itemPropostaMedidaId: null })).toBe(chaveDaPeca({ ...p, itemPropostaMedidaId: undefined }));
     expect(chaveDaPeca({ itemPropostaMedidaId: null, larguraMm: 1, alturaMm: null, tipoVidroId: null, espessuraMm: null })).not.toBe(chaveDaPeca({ itemPropostaMedidaId: null, larguraMm: null, alturaMm: 1, tipoVidroId: null, espessuraMm: null }));
+  });
+});
+
+describe("conferência do recebimento peça a peça", () => {
+  const base = { certas: 2, comProblema: 0, cobrarProblema: false, problema: null, problemaObs: null, faltaram: 0 } as const;
+
+  it("conta como recebidas as peças certas e as com problema que o fornecedor COBRA; as não cobradas saem do pedido", () => {
+    expect(pecasRecebidasAgora({ certas: 2, comProblema: 1, cobrarProblema: true })).toBe(3);
+    expect(pecasRetiradasDoPedido({ comProblema: 1, cobrarProblema: true })).toBe(0);
+    expect(pecasRecebidasAgora({ certas: 2, comProblema: 1, cobrarProblema: false })).toBe(2);
+    expect(pecasRetiradasDoPedido({ comProblema: 1, cobrarProblema: false })).toBe(1);
+  });
+
+  it("as peças que faltaram não são recebidas nem saem do pedido: continuam pendentes, sem custo", () => {
+    const c = { ...base, certas: 1, faltaram: 2 };
+    expect(pecasRecebidasAgora(c)).toBe(1);
+    expect(pecasRetiradasDoPedido(c)).toBe(0);
+  });
+
+  it("confere inteiros, o texto de 'outro' e que o total não passa das peças pendentes", () => {
+    const ok = { ...base, pecasDoPedido: 5, jaRecebidas: 1 };
+    expect(conferirConferenciaDePecas(ok)).toEqual({});
+    expect(conferirConferenciaDePecas({ ...ok, certas: 2, comProblema: 1, problema: "PECA_QUEBRADA", faltaram: 1 })).toEqual({});
+    expect(conferirConferenciaDePecas({ ...ok, certas: 3, comProblema: 1, problema: "PECA_QUEBRADA", faltaram: 1 }).total).toMatch(/faltam chegar 4 peças/);
+    expect(conferirConferenciaDePecas({ ...ok, certas: 0, pecasDoPedido: 2, jaRecebidas: 1, faltaram: 1 }).total).toBeUndefined();
+    expect(conferirConferenciaDePecas({ ...ok, certas: 1, pecasDoPedido: 2, jaRecebidas: 1, faltaram: 1 }).total).toBeDefined();
+    expect(conferirConferenciaDePecas({ ...ok, certas: 1, pecasDoPedido: 2, jaRecebidas: 1, faltaram: 2 }).total).toMatch(/faltam chegar 1 peça /);
+    expect(conferirConferenciaDePecas({ ...ok, certas: -1 }).certas).toBeDefined();
+    expect(conferirConferenciaDePecas({ ...ok, certas: 1.5 }).certas).toBeDefined();
+    expect(conferirConferenciaDePecas({ ...ok, faltaram: -2 }).faltaram).toBeDefined();
+  });
+
+  it("peças com problema exigem o tipo do problema; 'outro' exige a descrição", () => {
+    const ok = { ...base, certas: 0, comProblema: 1, pecasDoPedido: 3, jaRecebidas: 0 };
+    expect(conferirConferenciaDePecas(ok).problema).toBeDefined();
+    expect(conferirConferenciaDePecas({ ...ok, problema: "QUALQUER" as never }).problema).toBeDefined();
+    expect(conferirConferenciaDePecas({ ...ok, problema: "OUTRO" }).problemaObs).toBeDefined();
+    expect(conferirConferenciaDePecas({ ...ok, problema: "OUTRO", problemaObs: "Furo fora do lugar" })).toEqual({});
+    expect(conferirConferenciaDePecas({ ...ok, comProblema: 0 })).toEqual({});
+  });
+
+  it("descreve a divergência para o registro: com problema cobrada ou não, e o que faltou; sem divergência, nada", () => {
+    expect(descreverDivergencia(2, { ...base, comProblema: 1, cobrarProblema: false, problema: "PECA_QUEBRADA" }, "Peça quebrada")).toBe("Item 2: 1 peça com problema (peça quebrada), não cobrada, saiu do pedido.");
+    expect(descreverDivergencia(1, { ...base, comProblema: 2, cobrarProblema: true, problema: "OUTRO", problemaObs: "Furo errado" }, "Outro motivo")).toBe("Item 1: 2 peças com problema (outro motivo: Furo errado), cobrada pelo fornecedor.");
+    expect(descreverDivergencia(3, { ...base, faltaram: 1 }, "")).toBe("Item 3: 1 peça não chegou (continua pendente, sem custo).");
+    expect(descreverDivergencia(3, { ...base, comProblema: 1, problema: "DEFEITO_FORNECEDOR", faltaram: 2 }, "Defeito do fornecedor")).toBe("Item 3: 1 peça com problema (defeito do fornecedor), não cobrada, saiu do pedido; 2 peças não chegaram (continua pendente, sem custo).");
+    expect(descreverDivergencia(1, base, "")).toBeNull();
   });
 });

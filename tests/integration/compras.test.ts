@@ -42,7 +42,11 @@ const perfilKg = (nome: string) => produto(nome, { unidade: "BARRA", custoPorKg:
 const item = (p: Partial<ItemDeCompraEntrada> & Pick<ItemDeCompraEntrada, "quantidadeMilesimos">): ItemDeCompraEntrada => ({ produtoId: null, descricao: `${PREFIXO} item`, unidadeCompra: "UN", precoUnitarioCentavos: null, ...p });
 const cabecalho = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> = {}): EntradaDeCompra => ({ fornecedorId, tipo: "MATERIAL", destino: "ESTOQUE", projetoId: null, previsaoEntrega: null, condicoes: null, observacao: null, itens, ...extra });
 const criar = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> & { fazerPedido?: boolean } = {}) => tx((t) => criarCompra(t, { ...cabecalho(itens, extra), fazerPedido: extra.fazerPedido ?? true }, ctx()));
-const receber = (compraId: string, itens: EntradaDeRecebimento["itens"], extra: Partial<EntradaDeRecebimento> = {}) => tx((t) => receberCompra(t, { compraId, data: dia, itens, ...extra }, ctx()));
+/** Recebimento com itens que chegaram: o registro de recebimento sempre existe (só a conferência sem entrega devolve `null`). */
+const receber = async (compraId: string, itens: EntradaDeRecebimento["itens"], extra: Partial<EntradaDeRecebimento> = {}) => {
+  const r = await tx((t) => receberCompra(t, { compraId, data: dia, itens, ...extra }, ctx()));
+  return { ...r, recebimentoId: r.recebimentoId as string };
+};
 /**
  * Linha de vidro POR PEÇA (a única forma de linha nova numa compra de vidro): 1 peça de 1 m² por padrão. Cada chamada usa uma LARGURA
  * diferente por padrão: a trava de duplicidade barra a mesma peça duas vezes no mesmo fornecedor e obra (passe `larguraMm` para fixar).
