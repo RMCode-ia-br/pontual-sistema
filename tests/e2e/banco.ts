@@ -85,6 +85,8 @@ async function limpar(c: Client): Promise<void> {
   await c.query(`DELETE FROM "MovimentoEstoque" WHERE "itemRecebimentoId" IN (SELECT id FROM "ItemRecebimento" WHERE "itemCompraId" IN (SELECT id FROM "ItemCompra" WHERE "compraId" IN (${comprasE2E})))`);
   await c.query(`DELETE FROM "ItemRecebimento" WHERE "itemCompraId" IN (SELECT id FROM "ItemCompra" WHERE "compraId" IN (${comprasE2E}))`);
   await c.query(`DELETE FROM "RecebimentoCompra" WHERE "compraId" IN (${comprasE2E})`);
+  // A reposição aponta para a peça original (FK RESTRICT): desfaz o vínculo antes de apagar as linhas.
+  await c.query(`UPDATE "ItemCompra" SET "reposicaoDeId" = NULL, "motivoReposicao" = NULL WHERE "compraId" IN (${comprasE2E})`);
   await c.query(`DELETE FROM "ItemCompra" WHERE "compraId" IN (${comprasE2E})`);
   await c.query(`DELETE FROM "Compra" WHERE id IN (${comprasE2E})`);
   await c.query(`DELETE FROM "ContaFinanceira" WHERE nome LIKE 'E2E %'`);

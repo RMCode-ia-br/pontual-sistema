@@ -11,8 +11,8 @@ import { can } from "@/lib/permissoes";
 import { revalidarEstoque } from "@/modules/estoque/rodar";
 import { revalidarFinanceiro } from "@/modules/financeiro/rodar";
 
-import { cancelarCompraSchema, compraIdSchema, compraSchema, estornoDeRecebimentoSchema, lerCompra, lerRecebimento, recebimentoSchema } from "./schemas";
-import { atualizarCompra, cancelarCompra, criarCompra, estornarRecebimento, fazerPedido, receberCompra } from "./servico";
+import { cancelarCompraSchema, compraIdSchema, compraSchema, estornoDeRecebimentoSchema, lerCompra, lerRecebimento, lerReposicao, recebimentoSchema, reposicaoSchema } from "./schemas";
+import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, criarCompra, estornarRecebimento, fazerPedido, receberCompra } from "./servico";
 
 async function rodar<T>(nome: string, fn: (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0], ip: string | null) => Promise<{ dados?: T; mensagem: string }>): Promise<ResultadoAcao<T>> {
   return executar(nome, async () => {
@@ -100,5 +100,19 @@ export async function estornarRecebimentoAcao(entrada: unknown): Promise<Resulta
   return rodar("compras.estornar-recebimento", async (tx, ip) => {
     await estornarRecebimento(tx, dados.data.recebimentoId, dados.data.motivo, { usuario: sessao, ip });
     return { mensagem: "Recebimento estornado." };
+  });
+}
+
+/** Reposição de uma peça de vidro: abre uma compra nova em rascunho (mesma obra) e devolve o id para a pessoa digitar o preço. */
+export async function abrirReposicaoDeVidroAcao(entrada: unknown): Promise<ResultadoAcao<{ id: string }>> {
+  const sessao = await exigirSessao();
+  if (!can(sessao, "criar", "compra")) return falha("Sem permissão.");
+  const dados = reposicaoSchema.safeParse(entrada);
+  if (!dados.success) return falhaDeValidacao(dados.error);
+  const lida = lerReposicao(dados.data);
+  if (!lida.ok) return falha(lida.erro, lida.campos);
+  return rodar("compras.abrir-reposicao", async (tx, ip) => {
+    const c = await abrirReposicaoDeVidro(tx, lida.entrada, { usuario: sessao, ip });
+    return { dados: { id: c.id }, mensagem: "Reposição aberta como rascunho: informe o preço." };
   });
 }

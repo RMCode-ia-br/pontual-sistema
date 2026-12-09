@@ -43,9 +43,13 @@ const item = (p: Partial<ItemDeCompraEntrada> & Pick<ItemDeCompraEntrada, "quant
 const cabecalho = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> = {}): EntradaDeCompra => ({ fornecedorId, tipo: "MATERIAL", destino: "ESTOQUE", projetoId: null, previsaoEntrega: null, condicoes: null, observacao: null, itens, ...extra });
 const criar = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> & { fazerPedido?: boolean } = {}) => tx((t) => criarCompra(t, { ...cabecalho(itens, extra), fazerPedido: extra.fazerPedido ?? true }, ctx()));
 const receber = (compraId: string, itens: EntradaDeRecebimento["itens"], extra: Partial<EntradaDeRecebimento> = {}) => tx((t) => receberCompra(t, { compraId, data: dia, itens, ...extra }, ctx()));
-/** Linha de vidro POR PEÇA (a única forma de linha nova numa compra de vidro): 1 peça de 1 m² por padrão. */
+/**
+ * Linha de vidro POR PEÇA (a única forma de linha nova numa compra de vidro): 1 peça de 1 m² por padrão. Cada chamada usa uma LARGURA
+ * diferente por padrão: a trava de duplicidade barra a mesma peça duas vezes no mesmo fornecedor e obra (passe `larguraMm` para fixar).
+ */
+let seqPeca = 0;
 const vidro = (extra: Partial<ItemDeCompraEntrada> = {}): ItemDeCompraEntrada =>
-  item({ descricao: `${PREFIXO} Vidro`, unidadeCompra: "M2", pecas: 1, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: (extra.pecas ?? 1) * (extra.m2CobradoPecaMilesimos ?? 1_000), larguraMm: 1_000, alturaMm: 1_000, tipoVidroId, espessuraMm: ESPESSURA_ATIVA, ...extra });
+  item({ descricao: `${PREFIXO} Vidro`, unidadeCompra: "M2", pecas: 1, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: (extra.pecas ?? 1) * (extra.m2CobradoPecaMilesimos ?? 1_000), larguraMm: 1_000 + (seqPeca += 1), alturaMm: 1_000, tipoVidroId, espessuraMm: ESPESSURA_ATIVA, ...extra });
 const compraDe = (id: string) => prisma.compra.findUniqueOrThrow({ where: { id }, include: { itens: { where: { deletadoEm: null }, orderBy: { ordem: "asc" } } } });
 const produtoDe = (id: string) => prisma.produto.findUniqueOrThrow({ where: { id } });
 const saldo = async (id: string) => Number((await produtoDe(id)).saldoCache.toString());
@@ -371,7 +375,7 @@ describe("vidro por peça: total com película, recebimento por peças e custo n
     const linha = await linhaDe(c.id);
     const cab = (it: ItemDeCompraEntrada) => cabecalho([it], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
     const editar = (it: ItemDeCompraEntrada) => tx((t) => atualizarCompra(t, c.id, cab(it), ctx()));
-    const base = (extra: Partial<ItemDeCompraEntrada>) => vidro({ id: linha.id, pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, ...extra });
+    const base = (extra: Partial<ItemDeCompraEntrada>) => vidro({ id: linha.id, larguraMm: linha.larguraMm, pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, ...extra });
     await expect(editar(base({ larguraMm: 1_100 }))).rejects.toThrow(/abra uma reposição/);
     await expect(editar(base({ pecas: 3, quantidadeMilesimos: 3_000 }))).rejects.toThrow(/abra uma reposição/);
     // Enquanto nada chegou: preço, m² cobrado e película mudam.

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
+import { ROTULO_MOTIVO_DE_REPOSICAO, type MotivoDeReposicao } from "@/lib/dominio/vidro-compra";
 import { numeroDaCompra } from "@/lib/dominio/compras";
 import { calcularCustoDaObra, custoEstimadoDeMaterialDaOpcao, type EntradaDoCustoDaObra, type ResultadoDoCustoDaObra } from "@/lib/dominio/custo-obra";
 import { ROTULO_TIPO_DE_MOVIMENTO, formatarQuantidade, type TipoDeMovimento } from "@/lib/dominio/estoque";
@@ -48,7 +49,7 @@ const buscar = {
     prisma.itemRecebimento.findMany({
       where: { deletadoEm: null, recebimento: { deletadoEm: null }, itemCompra: { compra: { projetoId: { in: ids }, destino: "OBRA", deletadoEm: null, status: { not: "CANCELADO" } } } },
       orderBy: [{ recebimento: { data: "asc" } }, { id: "asc" }],
-      select: { id: true, valorCentavos: true, recebimento: { select: { data: true } }, itemCompra: { select: { descricao: true, produto: { select: { descricao: true } }, compra: { select: { id: true, numero: true, projetoId: true } } } } },
+      select: { id: true, valorCentavos: true, recebimento: { select: { data: true } }, itemCompra: { select: { descricao: true, motivoReposicao: true, reposicaoDe: { select: { compra: { select: { numero: true } } } }, produto: { select: { descricao: true } }, compra: { select: { id: true, numero: true, projetoId: true } } } } },
     }),
   movimentos: (ids: string[]) =>
     prisma.movimentoEstoque.findMany({
@@ -185,7 +186,7 @@ function montarCustoDaObra(d: DadosDaObra, custoPorM2Centavos: number | null): C
     comprasDaObra: d.recebimentos.map((r) => {
       const id = `rec-${r.id}`;
       links.set(id, `/compras/${r.itemCompra.compra.id}`);
-      return { id, descricao: r.itemCompra.produto?.descricao ?? r.itemCompra.descricao ?? "Item", origem: `Compra ${numeroDaCompra(r.itemCompra.compra.numero)} recebida em ${formatarDataCalendario(comoTexto(r.recebimento.data))}`, valorCentavos: r.valorCentavos };
+      return { id, descricao: r.itemCompra.produto?.descricao ?? r.itemCompra.descricao ?? "Item", origem: `Compra ${numeroDaCompra(r.itemCompra.compra.numero)} recebida em ${formatarDataCalendario(comoTexto(r.recebimento.data))}${r.itemCompra.reposicaoDe && r.itemCompra.motivoReposicao ? `, reposição da peça de ${numeroDaCompra(r.itemCompra.reposicaoDe.compra.numero)} (${ROTULO_MOTIVO_DE_REPOSICAO[r.itemCompra.motivoReposicao as MotivoDeReposicao].toLowerCase()})` : ""}`, valorCentavos: r.valorCentavos };
     }),
     movimentosDeEstoque: d.movimentos.map((m) => {
       const id = `mov-${m.id}`;

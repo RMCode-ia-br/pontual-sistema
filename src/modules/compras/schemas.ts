@@ -2,10 +2,10 @@ import { z } from "zod";
 
 import { lerQuantidade } from "@/lib/dominio/estoque";
 import { textoParaInteiro } from "@/lib/dominio/numeros";
-import { quantidadeDaLinhaMilesimos } from "@/lib/dominio/vidro-compra";
+import { MOTIVOS_DE_REPOSICAO, quantidadeDaLinhaMilesimos } from "@/lib/dominio/vidro-compra";
 import { parseMoedaParaCentavos } from "@/lib/formatadores";
 
-import type { EntradaDeCompra, EntradaDeRecebimento, ItemDeCompraEntrada, ItemRecebido, UnidadeDeCompra } from "./servico";
+import type { EntradaDeCompra, EntradaDeReposicao, EntradaDeRecebimento, ItemDeCompraEntrada, ItemRecebido, UnidadeDeCompra } from "./servico";
 
 /** Texto ausente vira vazio. */
 const bruto = (max: number) => z.preprocess((v) => (typeof v === "string" ? v : ""), z.string().trim().max(max, `Use no máximo ${max} caracteres.`));
@@ -197,4 +197,30 @@ export function lerRecebimento(d: z.output<typeof recebimentoSchema>): { ok: tru
   }
   if (Object.keys(campos).length > 0) return { ok: false, erro: "Confira o que foi digitado.", campos };
   return { ok: true, entrada: { compraId: d.compraId, data: d.data, observacao: d.observacao || null, itens, contaPagar } };
+}
+
+export const reposicaoSchema = z
+  .object({
+    itemCompraId: id,
+    fornecedorId: bruto(64).refine((v) => v.length > 0, "Escolha o fornecedor."),
+    motivo: z.enum(MOTIVOS_DE_REPOSICAO, { message: "Escolha o motivo da reposição." }),
+    observacao: bruto(300),
+    pecas: bruto(6),
+    /** Só no motivo "medida corrigida". */
+    larguraMm: bruto(8),
+    alturaMm: bruto(8),
+  })
+  .strict();
+
+/** Converte o formulário da reposição em entrada do serviço (texto que não se lê vira erro por campo, nunca "vazio" em silêncio). */
+export function lerReposicao(d: z.output<typeof reposicaoSchema>): { ok: true; entrada: EntradaDeReposicao } | { ok: false; erro: string; campos: Record<string, string> } {
+  const campos: Record<string, string> = {};
+  const pecas = textoParaInteiro(d.pecas);
+  if (pecas === null || pecas <= 0) campos.pecas = "Peças: número inteiro maior que zero.";
+  const largura = medidaEmMm(d.larguraMm);
+  const altura = medidaEmMm(d.alturaMm);
+  if (largura.erro) campos.larguraMm = "Largura em mm, só números inteiros (ex.: 1200).";
+  if (altura.erro) campos.alturaMm = "Altura em mm, só números inteiros (ex.: 2100).";
+  if (Object.keys(campos).length > 0) return { ok: false, erro: "Confira o que foi digitado.", campos };
+  return { ok: true, entrada: { itemCompraId: d.itemCompraId, fornecedorId: d.fornecedorId, motivo: d.motivo, observacao: d.observacao || null, pecas, larguraNovaMm: largura.valor, alturaNovaMm: altura.valor } };
 }

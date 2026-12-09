@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { totalDoPedido } from "@/lib/dominio/compras";
 import {
   areaRealMilesimosM2,
+  chaveDaPeca,
+  conferirPedidoDeReposicao,
   cobradoMenorQueAreaReal,
   conferirLinhaDeVidro,
   dividirMeioParaCima,
@@ -170,5 +172,53 @@ describe("dividirMeioParaCima", () => {
     expect(dividirMeioParaCima(BigInt(4), BigInt(3))).toBe(BigInt(1));
     expect(dividirMeioParaCima(BigInt(0), BigInt(5))).toBe(BigInt(0));
     expect(() => dividirMeioParaCima(BigInt(1), BigInt(0))).toThrow();
+  });
+});
+
+describe("reposição de peça", () => {
+  const base = { motivo: "PECA_QUEBRADA", observacao: null, pecas: 1, pecasDaOriginal: 2, larguraOriginalMm: 1200, alturaOriginalMm: 2100, larguraNovaMm: null, alturaNovaMm: null };
+
+  it("peça quebrada, medida errada e defeito do fornecedor repetem a medida da original e não pedem texto", () => {
+    for (const motivo of ["PECA_QUEBRADA", "MEDIDA_ERRADA", "DEFEITO_FORNECEDOR"]) expect(conferirPedidoDeReposicao({ ...base, motivo })).toEqual({});
+  });
+
+  it("'outro' exige o texto do motivo", () => {
+    expect(conferirPedidoDeReposicao({ ...base, motivo: "OUTRO" }).observacao).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, motivo: "OUTRO", observacao: "  " }).observacao).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, motivo: "OUTRO", observacao: "Furo no lugar errado" })).toEqual({});
+  });
+
+  it("'medida corrigida' exige largura e altura novas e diferentes da original", () => {
+    const e = conferirPedidoDeReposicao({ ...base, motivo: "MEDIDA_CORRIGIDA" });
+    expect(e.larguraMm).toBeDefined();
+    expect(e.alturaMm).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, motivo: "MEDIDA_CORRIGIDA", larguraNovaMm: 1200, alturaNovaMm: 2100 }).larguraMm).toMatch(/igual/);
+    expect(conferirPedidoDeReposicao({ ...base, motivo: "MEDIDA_CORRIGIDA", larguraNovaMm: 1195, alturaNovaMm: 2100 })).toEqual({});
+  });
+
+  it("motivo inválido e peças fora de 1 até as da original são recusados", () => {
+    expect(conferirPedidoDeReposicao({ ...base, motivo: "QUALQUER" }).motivo).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, motivo: null }).motivo).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, pecas: 0 }).pecas).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, pecas: 3 }).pecas).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, pecas: null }).pecas).toBeDefined();
+    expect(conferirPedidoDeReposicao({ ...base, pecas: 2 })).toEqual({});
+  });
+});
+
+describe("chave da mesma peça (trava de duplicidade)", () => {
+  const p = { itemPropostaMedidaId: "m1", larguraMm: 1200, alturaMm: 2100, tipoVidroId: "t1", espessuraMm: 8 };
+  it("igual em tudo é a mesma peça; mudar qualquer campo é outra peça", () => {
+    expect(chaveDaPeca(p)).toBe(chaveDaPeca({ ...p }));
+    expect(chaveDaPeca(p)).not.toBe(chaveDaPeca({ ...p, larguraMm: 1150 }));
+    expect(chaveDaPeca(p)).not.toBe(chaveDaPeca({ ...p, alturaMm: 2000 }));
+    expect(chaveDaPeca(p)).not.toBe(chaveDaPeca({ ...p, tipoVidroId: "t2" }));
+    expect(chaveDaPeca(p)).not.toBe(chaveDaPeca({ ...p, espessuraMm: 10 }));
+    expect(chaveDaPeca(p)).not.toBe(chaveDaPeca({ ...p, itemPropostaMedidaId: "m2" }));
+    expect(chaveDaPeca(p)).not.toBe(chaveDaPeca({ ...p, itemPropostaMedidaId: null }));
+  });
+  it("campo ausente não colide com o valor 0 nem com outro campo", () => {
+    expect(chaveDaPeca({ ...p, itemPropostaMedidaId: null })).toBe(chaveDaPeca({ ...p, itemPropostaMedidaId: undefined }));
+    expect(chaveDaPeca({ itemPropostaMedidaId: null, larguraMm: 1, alturaMm: null, tipoVidroId: null, espessuraMm: null })).not.toBe(chaveDaPeca({ itemPropostaMedidaId: null, larguraMm: null, alturaMm: 1, tipoVidroId: null, espessuraMm: null }));
   });
 });

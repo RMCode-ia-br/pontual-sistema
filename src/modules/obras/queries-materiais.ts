@@ -38,7 +38,10 @@ export type VidroDaObra = {
   vaoLarguraMm: number;
   vaoAlturaMm: number;
   quantidade: number;
+  /** A compra mais recente desta medida (null = falta pedir). */
   compra: { id: string; numero: string; status: StatusDaCompra } | null;
+  /** TODAS as compras vivas desta medida (a peça pode ter mais de uma linha: a fixa e a de correr, ou uma reposição). */
+  compras: { id: string; numero: string; status: StatusDaCompra; reposicao: boolean }[];
 };
 
 export type MateriaisDaObra = {
@@ -104,7 +107,7 @@ export async function carregarMateriaisDaObra(projetoId: string): Promise<Materi
       // Vidros: itens com tipo de vidro definido; um por medida. O vão é só referência (a medida real da peça é digitada no pedido).
       if (it.tipoVidroId && it.tipoVidro) {
         for (const m of it.medidas) {
-          vidros.push({ proposta: p.numero, medidaId: m.id, itemId: it.id, itemNumero: numeroItem, descricao, local: m.local ?? it.local, tipoVidro: it.tipoVidro.nome, espessuraMm: it.espessuraVidroMm, vaoLarguraMm: m.larguraMm, vaoAlturaMm: m.alturaMm, quantidade: m.quantidade, compra: null });
+          vidros.push({ proposta: p.numero, medidaId: m.id, itemId: it.id, itemNumero: numeroItem, descricao, local: m.local ?? it.local, tipoVidro: it.tipoVidro.nome, espessuraMm: it.espessuraVidroMm, vaoLarguraMm: m.larguraMm, vaoAlturaMm: m.alturaMm, quantidade: m.quantidade, compra: null, compras: [] });
         }
       }
     }
@@ -152,12 +155,20 @@ export async function carregarMateriaisDaObra(projetoId: string): Promise<Materi
   if (vidros.length > 0) {
     const itensDeCompra = await prisma.itemCompra.findMany({
       where: { deletadoEm: null, itemPropostaMedidaId: { in: vidros.map((v) => v.medidaId) }, compra: { deletadoEm: null, status: { not: "CANCELADO" } } },
-      select: { itemPropostaMedidaId: true, compra: { select: { id: true, numero: true, status: true } } },
+      orderBy: [{ compra: { numero: "asc" } }, { ordem: "asc" }],
+      select: { itemPropostaMedidaId: true, reposicaoDeId: true, compra: { select: { id: true, numero: true, status: true } } },
     });
-    const porMedida = new Map(itensDeCompra.map((i) => [i.itemPropostaMedidaId!, i.compra]));
     for (const v of vidros) {
-      const c = porMedida.get(v.medidaId);
-      if (c) v.compra = { id: c.id, numero: numeroDaCompra(c.numero), status: c.status };
+      const doVidro = itensDeCompra.filter((i) => i.itemPropostaMedidaId === v.medidaId);
+      // Uma compra pode ter mais de uma linha da mesma medida: aparece uma vez só.
+      const vistas = new Set<string>();
+      for (const i of doVidro) {
+        if (vistas.has(i.compra.id)) continue;
+        vistas.add(i.compra.id);
+        v.compras.push({ id: i.compra.id, numero: numeroDaCompra(i.compra.numero), status: i.compra.status, reposicao: i.reposicaoDeId !== null });
+      }
+      const ultima = v.compras[v.compras.length - 1];
+      if (ultima) v.compra = { id: ultima.id, numero: ultima.numero, status: ultima.status };
     }
   }
 

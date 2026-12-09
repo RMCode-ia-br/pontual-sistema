@@ -17,6 +17,7 @@ const CODIGO_PERFIL = "E2E-KGC-1";
 // Categoria de despesa do próprio teste (o dono pode renomear ou excluir as do catálogo).
 const CATEGORIA_DESPESA = "E2E Despesa Compras";
 let compraUrl = "";
+let vidroUrl = "";
 let espessuraDeTeste = 0;
 const TIPO_DE_VIDRO = "E2E Vidro Compras";
 const dialogo = (page: Page) => page.getByRole("dialog");
@@ -195,14 +196,49 @@ test("vidro sob medida por peça: m² cobrado, área real, aviso, película e to
 
   await page.getByRole("button", { name: "Salvar e fazer o pedido" }).click();
   await expect(toast(page, "Pedido registrado.")).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: /2 peças · 1515 × 1003 mm/ }).first()).toBeVisible();
+  // A página da compra abre depois do toast; na primeira carga a navegação pode passar de 5 s.
+  await expect(page.getByRole("listitem").filter({ hasText: /2 peças · 1515 × 1003 mm/ }).first()).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("custo direto da obra").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Receber material" }).click();
   await dialogo(page).getByRole("button", { name: "Registrar recebimento" }).click();
   await expect(toast(page, "compra recebida por inteiro")).toBeVisible();
   await aguardarAvisosSumirem(page);
+  vidroUrl = new URL(page.url()).pathname;
   // Nenhum produto ganhou estoque (o vidro não tem produto) e o valor ficou congelado com a película.
   const recebimentos = await recebimentosDasComprasDeTeste(FORNECEDOR);
   expect(recebimentos.at(-1)).toMatchObject({ valorCentavos: 35_400, quantidadeCompra: "3.040", quantidadeEstoque: "3.040" });
+});
+
+test("repor peça: abre a compra nova em rascunho ligada à original, completa o preço e mostra o selo da reposição", async ({ page }) => {
+  await page.goto(vidroUrl);
+  await page.getByRole("button", { name: "Repor peça do item 1" }).click();
+  await expect(dialogo(page).getByRole("heading", { name: /Repor peça do item 1/ })).toBeVisible();
+  // "Outro motivo" exige o texto; peça quebrada não.
+  await dialogo(page).getByLabel(/^Motivo/).selectOption("OUTRO");
+  await dialogo(page).getByRole("button", { name: "Abrir reposição" }).click();
+  await expect(dialogo(page).getByText("Descreva o motivo.").first()).toBeVisible();
+  await dialogo(page).getByLabel(/^Motivo/).selectOption("PECA_QUEBRADA");
+  await dialogo(page).getByLabel(/Peças a repor/).fill("1");
+  await dialogo(page).getByLabel(/Observação/).fill("E2E caiu na descarga");
+  await dialogo(page).getByRole("button", { name: "Abrir reposição" }).click();
+  await expect(toast(page, "Reposição aberta")).toBeVisible();
+  await expect(page).toHaveURL(/\/compras\/[^/]+\/editar$/);
+
+  // A compra nova é rascunho, da mesma peça (medidas da original) e sem preço: a pessoa digita o preço novo.
+  await expect(item(page, 1).getByLabel(/Largura real/)).toHaveValue("1515");
+  await expect(item(page, 1).getByLabel(/Altura real/)).toHaveValue("1003");
+  await expect(item(page, 1).getByLabel(/Preço do m²/)).toHaveValue("");
+  await item(page, 1).getByLabel(/Preço do m²/).fill("13000");
+  await page.getByRole("button", { name: "Salvar alterações" }).click();
+  await expect(toast(page, "Compra atualizada.")).toBeVisible();
+  await expect(page.getByText("Reposição · Peça quebrada")).toBeVisible();
+  await expect(page.getByRole("link", { name: /da peça do item 1 da compra C-\d{4}/ })).toBeVisible();
+
+  // Na compra original aparece a reposição, e a peça não pode ser reposta de novo enquanto a primeira está em aberto.
+  await page.goto(vidroUrl);
+  await expect(page.getByText(/Reposição:/)).toBeVisible();
+  await page.getByRole("button", { name: "Repor peça do item 1" }).click();
+  await dialogo(page).getByRole("button", { name: "Abrir reposição" }).click();
+  await expect(dialogo(page).getByText(/reposição desta peça em aberto/)).toBeVisible();
 });

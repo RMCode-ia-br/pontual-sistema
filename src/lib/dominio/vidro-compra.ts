@@ -134,3 +134,52 @@ export function conferirLinhaDeVidro(l: {
   if (l.peliculaCentavos !== null && !naoNegativoInteiro(l.peliculaCentavos)) erros.pelicula = "Película em reais, zero ou mais.";
   return erros;
 }
+
+// ---- Reposição de peça e trava de duplicidade ----
+
+export const MOTIVOS_DE_REPOSICAO = ["PECA_QUEBRADA", "MEDIDA_ERRADA", "MEDIDA_CORRIGIDA", "DEFEITO_FORNECEDOR", "OUTRO"] as const;
+export type MotivoDeReposicao = (typeof MOTIVOS_DE_REPOSICAO)[number];
+
+export const ROTULO_MOTIVO_DE_REPOSICAO: Record<MotivoDeReposicao, string> = {
+  PECA_QUEBRADA: "Peça quebrada",
+  MEDIDA_ERRADA: "Medida errada",
+  MEDIDA_CORRIGIDA: "Medida corrigida",
+  DEFEITO_FORNECEDOR: "Defeito do fornecedor",
+  OUTRO: "Outro motivo",
+};
+
+/**
+ * A "mesma peça" para a trava de duplicidade: mesma medida da proposta (ou nenhuma, na peça avulsa), mesma largura e altura
+ * reais, mesmo tipo e mesma espessura. A obra e o fornecedor entram na consulta (a trava é por obra + fornecedor + peça).
+ */
+export function chaveDaPeca(p: { itemPropostaMedidaId: string | null | undefined; larguraMm: number | null | undefined; alturaMm: number | null | undefined; tipoVidroId: string | null | undefined; espessuraMm: number | null | undefined }): string {
+  return [p.itemPropostaMedidaId ?? "-", p.larguraMm ?? "-", p.alturaMm ?? "-", p.tipoVidroId ?? "-", p.espessuraMm ?? "-"].join("|");
+}
+
+export type ErrosDaReposicao = Partial<Record<"motivo" | "observacao" | "pecas" | "larguraMm" | "alturaMm", string>>;
+
+/**
+ * Confere o pedido de reposição. Motivo "outro" exige o texto; "medida corrigida" exige a largura e a altura NOVAS (e que alguma
+ * seja diferente da original); nos demais a peça repete a medida da original. A reposição é de 1 até as peças da original.
+ */
+export function conferirPedidoDeReposicao(e: {
+  motivo: string | null;
+  observacao: string | null;
+  pecas: number | null;
+  pecasDaOriginal: number;
+  larguraOriginalMm: number | null;
+  alturaOriginalMm: number | null;
+  larguraNovaMm: number | null;
+  alturaNovaMm: number | null;
+}): ErrosDaReposicao {
+  const erros: ErrosDaReposicao = {};
+  if (!e.motivo || !(MOTIVOS_DE_REPOSICAO as readonly string[]).includes(e.motivo)) erros.motivo = "Escolha o motivo da reposição.";
+  if (e.motivo === "OUTRO" && (e.observacao ?? "").trim().length < 3) erros.observacao = "Descreva o motivo.";
+  if (e.pecas === null || !positivoInteiro(e.pecas) || e.pecas > e.pecasDaOriginal) erros.pecas = `Peças da reposição: de 1 a ${e.pecasDaOriginal}.`;
+  if (e.motivo === "MEDIDA_CORRIGIDA") {
+    if (e.larguraNovaMm === null || !positivoInteiro(e.larguraNovaMm)) erros.larguraMm = "Informe a largura corrigida, em mm.";
+    if (e.alturaNovaMm === null || !positivoInteiro(e.alturaNovaMm)) erros.alturaMm = "Informe a altura corrigida, em mm.";
+    if (!erros.larguraMm && !erros.alturaMm && e.larguraNovaMm === e.larguraOriginalMm && e.alturaNovaMm === e.alturaOriginalMm) erros.larguraMm = "A medida corrigida é igual à da peça original.";
+  }
+  return erros;
+}

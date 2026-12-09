@@ -5,7 +5,7 @@ import { ErroNegocio } from "@/lib/acoes";
 import { registrarAuditoria } from "@/lib/auditoria";
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { conferirRecebimento, custoUnitarioDaEntrega, numeroDaCompra, podeCancelarCompra, statusAposRecebimento, type StatusDaCompra } from "@/lib/dominio/compras";
-import { conferirLinhaDeVidro, quantidadeDaLinhaMilesimos, totalDaLinhaDeVidroCentavos, valorDaEntregaDeVidroCentavos } from "@/lib/dominio/vidro-compra";
+import { areaRealMilesimosM2, chaveDaPeca, conferirLinhaDeVidro, conferirPedidoDeReposicao, quantidadeDaLinhaMilesimos, ROTULO_MOTIVO_DE_REPOSICAO, totalDaLinhaDeVidroCentavos, valorDaEntregaDeVidroCentavos, type MotivoDeReposicao } from "@/lib/dominio/vidro-compra";
 import { atualizarCustoPeloUltimoRecebimento } from "@/lib/dominio/custo-produto";
 import { valorDaEntrega } from "@/lib/dominio/perfil-kg";
 import { dataLocalDoInstante } from "@/lib/formatadores";
@@ -56,6 +56,10 @@ export type ItemDeCompraEntrada = {
   m2CobradoPecaMilesimos?: number | null;
   /** Película da linha inteira, em centavos (digitada). */
   peliculaCentavos?: number | null;
+  /** Reposição: preenchidos SÓ por `abrirReposicaoDeVidro` (a linha da peça original e o motivo). O formulário não tem como enviá-los. */
+  reposicaoDeId?: string | null;
+  motivoReposicao?: MotivoDeReposicao | null;
+  motivoReposicaoObs?: string | null;
 };
 
 export type EntradaDeCompra = {
@@ -108,6 +112,7 @@ async function conferirItens(tx: Tx, itens: readonly ItemDeCompraEntrada[]) {
  */
 async function conferirCatalogoDeVidro(tx: Tx, itens: readonly ItemDeCompraEntrada[], anteriores: ReadonlyMap<string, { tipoVidroId: string | null; espessuraMm: number | null }> = new Map()) {
   for (const [i, it] of itens.entries()) {
+    if (it.reposicaoDeId) continue; // repete uma peça que já foi pedida: tipo e espessura podem ter saído do catálogo depois
     const antes = it.id ? anteriores.get(it.id) : undefined;
     const nome = `Item ${i + 1}`;
     if (it.tipoVidroId && it.tipoVidroId !== (antes?.tipoVidroId ?? null)) {
@@ -121,7 +126,7 @@ async function conferirCatalogoDeVidro(tx: Tx, itens: readonly ItemDeCompraEntra
   }
 }
 
-type LinhaAnterior = { tipoVidroId: string | null; espessuraMm: number | null; pecas: number | null };
+type LinhaAnterior = { tipoVidroId: string | null; espessuraMm: number | null; pecas: number | null; reposicaoDeId: string | null };
 
 /**
  * Regras da linha de vidro POR PEÇA (nova ou editada). Vidro sob medida é custo direto de uma obra; a linha traz peças, m² cobrado
@@ -162,6 +167,50 @@ function conferirLinhasDeVidro(e: EntradaDeCompra, anteriores: ReadonlyMap<strin
   }
 }
 
+/** Colunas da reposição: só na criação da linha (a edição nunca as toca, então o vínculo com a peça original não se perde). */
+const dadosDaReposicao = (it: ItemDeCompraEntrada) => ({
+  reposicaoDeId: it.reposicaoDeId ?? null,
+  motivoReposicao: it.reposicaoDeId ? (it.motivoReposicao ?? null) : null,
+  motivoReposicaoObs: it.reposicaoDeId ? (it.motivoReposicaoObs?.trim() || null) : null,
+});
+
+/** Uma obra por vez: serializa criar e editar linhas de vidro da mesma obra (sem travar a linha do Projeto: ordem de locks das decisões 127 e 136). */
+async function travarVidrosDaObra(tx: Tx, projetoId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`compra-vidro:${projetoId}`}))`;
+}
+
+/**
+ * TRAVA DE DUPLICIDADE (PENDENCIAS:232): a mesma peça (medida da proposta, largura, altura, tipo e espessura) não entra duas vezes
+ * no pedido do MESMO fornecedor para a MESMA obra, nem repetida na mesma compra: peças iguais ficam numa linha só, com mais peças.
+ * Vale também para rascunho (só a compra cancelada libera). Fornecedor diferente passa. A EXCEÇÃO é a reposição (linha ligada à
+ * peça original, com motivo). Roda no servidor, com a obra travada, para duas pessoas ao mesmo tempo não furarem a regra.
+ */
+async function conferirDuplicidadeDeVidro(tx: Tx, e: EntradaDeCompra, compraAtualId: string | null, anteriores: ReadonlyMap<string, LinhaAnterior> = new Map()) {
+  const candidatas = e.itens.map((it, i) => ({ it, i })).filter(({ it }) => it.pecas != null && !it.reposicaoDeId && !(it.id && anteriores.get(it.id)?.reposicaoDeId));
+  if (candidatas.length === 0 || e.destino !== "OBRA" || !e.projetoId) return;
+  const chave = (it: ItemDeCompraEntrada) => chaveDaPeca({ itemPropostaMedidaId: it.itemPropostaMedidaId, larguraMm: it.larguraMm, alturaMm: it.alturaMm, tipoVidroId: it.tipoVidroId, espessuraMm: it.espessuraMm });
+  const descrever = (it: ItemDeCompraEntrada) => `${it.larguraMm} × ${it.alturaMm} mm, ${it.espessuraMm} mm`;
+  const vistas = new Map<string, number>();
+  for (const { it, i } of candidatas) {
+    const k = chave(it);
+    if (vistas.has(k)) throw new ErroNegocio(`Item ${i + 1}: a peça ${descrever(it)} já está no item ${(vistas.get(k) ?? 0) + 1} desta compra. Some as peças numa linha só.`, { [`item:${i}:pecas`]: "Peça repetida: some as peças numa linha só." });
+    vistas.set(k, i);
+  }
+  await travarVidrosDaObra(tx, e.projetoId);
+  const naCompra = new Set(e.itens.map((it) => it.id).filter((x): x is string => !!x));
+  const existentes = await tx.itemCompra.findMany({
+    where: { deletadoEm: null, pecas: { not: null }, reposicaoDeId: null, id: { notIn: [...naCompra] }, compra: { deletadoEm: null, status: { not: "CANCELADO" }, projetoId: e.projetoId, fornecedorId: e.fornecedorId, ...(compraAtualId ? { id: { not: compraAtualId } } : {}) } },
+    select: { larguraMm: true, alturaMm: true, tipoVidroId: true, espessuraMm: true, itemPropostaMedidaId: true, compra: { select: { numero: true } } },
+  });
+  const porChave = new Map(existentes.map((x) => [chaveDaPeca(x), x.compra.numero]));
+  for (const { it, i } of candidatas) {
+    const numero = porChave.get(chave(it));
+    if (numero !== undefined) {
+      throw new ErroNegocio(`Item ${i + 1}: a peça ${descrever(it)} já está no pedido ${numeroDaCompra(numero)} deste fornecedor para esta obra. Some às peças da linha que já existe ou, se a peça quebrou ou veio errada, abra uma reposição.`, { [`item:${i}:larguraMm`]: `Peça já pedida em ${numeroDaCompra(numero)}.` });
+    }
+  }
+}
+
 const dadosDoItem = (it: ItemDeCompraEntrada) => ({
   pecas: it.pecas ?? null,
   m2CobradoPeca: it.m2CobradoPecaMilesimos == null ? null : decimal(it.m2CobradoPecaMilesimos),
@@ -186,6 +235,7 @@ export async function criarCompra(tx: Tx, e: EntradaDeCompra & { fazerPedido?: b
   await conferirItens(tx, e.itens);
   conferirLinhasDeVidro(e);
   await conferirCatalogoDeVidro(tx, e.itens);
+  await conferirDuplicidadeDeVidro(tx, e, null);
   const numero = await proximoNumeroDeCompra(tx);
   const hoje = dataLocalDoInstante(ctx.agora ?? new Date());
   const compra = await tx.compra.create({
@@ -202,7 +252,7 @@ export async function criarCompra(tx: Tx, e: EntradaDeCompra & { fazerPedido?: b
       observacao: e.observacao?.trim() || null,
       criadoPorId: ctx.usuario.id,
       atualizadoPorId: ctx.usuario.id,
-      itens: { create: e.itens.map((it, ordem) => ({ ordem: ordem + 1, ...dadosDoItem(it), criadoPorId: ctx.usuario.id, atualizadoPorId: ctx.usuario.id })) },
+      itens: { create: e.itens.map((it, ordem) => ({ ordem: ordem + 1, ...dadosDoItem(it), ...dadosDaReposicao(it), criadoPorId: ctx.usuario.id, atualizadoPorId: ctx.usuario.id })) },
     },
     select: { id: true, numero: true, status: true },
   });
@@ -259,9 +309,10 @@ export async function atualizarCompra(tx: Tx, compraId: string, e: EntradaDeComp
   }
   await conferirCabecalho(tx, e);
   await conferirItens(tx, e.itens);
-  const anteriores = new Map(c.itens.map((i) => [i.id, { tipoVidroId: i.tipoVidroId, espessuraMm: i.espessuraMm, pecas: i.pecas }]));
+  const anteriores = new Map(c.itens.map((i) => [i.id, { tipoVidroId: i.tipoVidroId, espessuraMm: i.espessuraMm, pecas: i.pecas, reposicaoDeId: i.reposicaoDeId }]));
   conferirLinhasDeVidro(e, anteriores);
   await conferirCatalogoDeVidro(tx, e.itens, anteriores);
+  await conferirDuplicidadeDeVidro(tx, e, c.id, anteriores);
 
   const existentes = new Map(c.itens.map((i) => [i.id, i]));
   const mantidos = new Set<string>();
@@ -315,6 +366,94 @@ export async function fazerPedido(tx: Tx, compraId: string, ctx: ContextoCompras
   if (c.itens.length === 0) throw new ErroNegocio("Inclua ao menos um item.");
   await tx.compra.update({ where: { id: c.id }, data: { status: "PEDIDO", dataPedido: comoData(dataLocalDoInstante(ctx.agora ?? new Date())), atualizadoPorId: ctx.usuario.id } });
   await registrarAuditoria(tx, { usuario: ctx.usuario, entidade: "Compra", entidadeId: c.id, acao: "PEDIR", antes: { status: "RASCUNHO" }, depois: { status: "PEDIDO", numero: numeroDaCompra(c.numero) }, ip: ctx.ip });
+}
+
+export type EntradaDeReposicao = {
+  /** A linha da peça original (a que quebrou, veio errada ou precisa de outra medida). */
+  itemCompraId: string;
+  /** Quem fornece a reposição (começa no fornecedor da original; pode ser outro). */
+  fornecedorId: string;
+  motivo: string | null;
+  observacao: string | null;
+  /** Peças a repor: de 1 até as da original. */
+  pecas: number | null;
+  /** Só no motivo "medida corrigida": a largura e a altura novas, em mm. */
+  larguraNovaMm?: number | null;
+  alturaNovaMm?: number | null;
+};
+
+/**
+ * REPOSIÇÃO de peça de vidro: abre uma COMPRA NOVA em rascunho, da mesma obra, com a peça (e o motivo e o vínculo com a original).
+ * O preço é digitado nela (nova compra, outro preço) e o custo entra na obra UMA vez, pelo recebimento dela (decisão 114). A
+ * original não muda. Peça quebrada, medida errada e defeito do fornecedor repetem a medida da original; "medida corrigida" usa a
+ * medida nova. É a EXCEÇÃO explícita da trava de duplicidade, mas uma peça não tem duas reposições em aberto ao mesmo tempo.
+ */
+export async function abrirReposicaoDeVidro(tx: Tx, e: EntradaDeReposicao, ctx: ContextoCompras) {
+  const antes = await tx.itemCompra.findFirst({ where: { id: e.itemCompraId, deletadoEm: null }, select: { compra: { select: { projetoId: true } } } });
+  if (!antes) throw new ErroNegocio("Peça não encontrada.");
+  if (antes.compra.projetoId) await travarVidrosDaObra(tx, antes.compra.projetoId);
+  const o = await tx.itemCompra.findFirst({ where: { id: e.itemCompraId, deletadoEm: null }, include: { compra: { select: { id: true, numero: true, tipo: true, destino: true, status: true, projetoId: true, deletadoEm: true } } } });
+  if (!o || o.compra.deletadoEm) throw new ErroNegocio("Peça não encontrada.");
+  if (o.compra.tipo !== "VIDRO" || o.pecas == null || o.m2CobradoPeca == null) throw new ErroNegocio("Só a peça de vidro sob medida (linha por peça) tem reposição.");
+  if (o.compra.destino !== "OBRA" || !o.compra.projetoId) throw new ErroNegocio("A compra da peça não é de uma obra.");
+  if (o.compra.status === "RASCUNHO") throw new ErroNegocio("O pedido ainda é rascunho: corrija a peça na própria compra, sem reposição.");
+  if (o.compra.status === "CANCELADO") throw new ErroNegocio("A compra desta peça está cancelada: peça de novo normalmente, sem reposição.");
+
+  const erros = conferirPedidoDeReposicao({ motivo: e.motivo, observacao: e.observacao, pecas: e.pecas, pecasDaOriginal: o.pecas, larguraOriginalMm: o.larguraMm, alturaOriginalMm: o.alturaMm, larguraNovaMm: e.larguraNovaMm ?? null, alturaNovaMm: e.alturaNovaMm ?? null });
+  const campos = Object.entries(erros);
+  if (campos.length > 0) throw new ErroNegocio(campos[0][1] as string, Object.fromEntries(campos.map(([c, m]) => [c, m as string])));
+  const motivo = e.motivo as MotivoDeReposicao;
+
+  const aberta = await tx.itemCompra.findFirst({ where: { reposicaoDeId: o.id, deletadoEm: null, quantidadeRecebida: 0, compra: { deletadoEm: null, status: { not: "CANCELADO" } } }, select: { compra: { select: { numero: true } } } });
+  if (aberta) throw new ErroNegocio(`Já existe uma reposição desta peça em aberto (${numeroDaCompra(aberta.compra.numero)}). Termine ou cancele essa antes de abrir outra.`);
+
+  const corrigida = motivo === "MEDIDA_CORRIGIDA";
+  const larguraMm = corrigida ? (e.larguraNovaMm as number) : (o.larguraMm as number);
+  const alturaMm = corrigida ? (e.alturaNovaMm as number) : (o.alturaMm as number);
+  // O m² cobrado da peça repetida é o da original; na medida corrigida começa na área real da medida nova (a pessoa ajusta ao que o fornecedor cobrar).
+  const m2 = corrigida ? areaRealMilesimosM2(larguraMm, alturaMm) : milesimos(o.m2CobradoPeca);
+  if (m2 === null || m2 <= 0) throw new ErroNegocio("Não foi possível calcular a área da peça: confira a largura e a altura.");
+  const pecas = e.pecas as number;
+  const obs = e.observacao?.trim() || null;
+  const nota = `Reposição (${ROTULO_MOTIVO_DE_REPOSICAO[motivo].toLowerCase()}) da peça do item ${o.ordem} da compra ${numeroDaCompra(o.compra.numero)}.${obs ? ` ${obs}` : ""}`;
+
+  const nova = await criarCompra(
+    tx,
+    {
+      fornecedorId: e.fornecedorId,
+      tipo: "VIDRO",
+      destino: "OBRA",
+      projetoId: o.compra.projetoId,
+      previsaoEntrega: null,
+      condicoes: null,
+      observacao: nota,
+      fazerPedido: false,
+      itens: [
+        {
+          produtoId: null,
+          descricao: o.descricao?.trim() || "Vidro (reposição)",
+          unidadeCompra: "M2",
+          pecas,
+          m2CobradoPecaMilesimos: m2,
+          quantidadeMilesimos: quantidadeDaLinhaMilesimos(pecas, m2),
+          precoUnitarioCentavos: null,
+          larguraMm,
+          alturaMm,
+          espessuraMm: o.espessuraMm,
+          tipoVidroId: o.tipoVidroId,
+          beneficiamentos: o.beneficiamentos,
+          itemPropostaId: o.itemPropostaId,
+          itemPropostaMedidaId: o.itemPropostaMedidaId,
+          reposicaoDeId: o.id,
+          motivoReposicao: motivo,
+          motivoReposicaoObs: obs,
+        },
+      ],
+    },
+    ctx,
+  );
+  await registrarAuditoria(tx, { usuario: ctx.usuario, entidade: "Compra", entidadeId: o.compra.id, acao: "ABRIR_REPOSICAO", depois: { numero: numeroDaCompra(o.compra.numero), item: o.ordem, motivo, pecas, reposicao: numeroDaCompra(nova.numero) }, ip: ctx.ip });
+  return nova;
 }
 
 /** Cancela uma compra que não recebeu nada (com recebimento, estorna-se antes). */

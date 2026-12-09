@@ -131,6 +131,12 @@ export type ItemDaCompraDetalhe = {
   pecas: number | null;
   m2CobradoPecaMilesimos: number | null;
   peliculaCentavos: number | null;
+  /** Reposição: de que peça é (compra e item da original) e por quê. */
+  reposicaoDe: { compraId: string; compraNumero: string; item: number } | null;
+  motivoReposicao: string | null;
+  motivoReposicaoObs: string | null;
+  /** Reposições desta peça que estão vivas (compra não cancelada). */
+  reposicoes: { compraId: string; compraNumero: string; motivo: string | null }[];
 };
 
 export type CompraDetalhe = {
@@ -166,7 +172,12 @@ export async function obterCompra(id: string, hoje: string): Promise<CompraDetal
       itens: {
         where: { deletadoEm: null },
         orderBy: { ordem: "asc" },
-        include: { produto: { select: { id: true, codigo: true, descricao: true, unidade: true, pesoKgPorMetro: true, comprimentoBarraMm: true, custoPorKg: true, acabamento: { select: { nome: true } } } }, tipoVidro: { select: { nome: true } } },
+        include: {
+          produto: { select: { id: true, codigo: true, descricao: true, unidade: true, pesoKgPorMetro: true, comprimentoBarraMm: true, custoPorKg: true, acabamento: { select: { nome: true } } } },
+          tipoVidro: { select: { nome: true } },
+          reposicaoDe: { select: { ordem: true, compra: { select: { id: true, numero: true } } } },
+          reposicoes: { where: { deletadoEm: null, compra: { deletadoEm: null, status: { not: "CANCELADO" } } }, orderBy: { criadoEm: "asc" }, select: { motivoReposicao: true, compra: { select: { id: true, numero: true } } } },
+        },
       },
       recebimentos: { where: { deletadoEm: null }, orderBy: [{ data: "desc" }, { criadoEm: "desc" }], include: { itens: { where: { deletadoEm: null }, include: { itemCompra: { select: { descricao: true, produto: { select: { descricao: true } } } } } } } },
       contasPagar: { where: { deletadoEm: null }, orderBy: { vencimento: "asc" }, select: { id: true, descricao: true, valorCentavos: true, vencimento: true, status: true } },
@@ -200,6 +211,10 @@ export async function obterCompra(id: string, hoje: string): Promise<CompraDetal
     pecas: i.pecas,
     m2CobradoPecaMilesimos: i.m2CobradoPeca == null ? null : milesimos(i.m2CobradoPeca),
     peliculaCentavos: i.peliculaCentavos,
+    reposicaoDe: i.reposicaoDe ? { compraId: i.reposicaoDe.compra.id, compraNumero: numeroDaCompra(i.reposicaoDe.compra.numero), item: i.reposicaoDe.ordem } : null,
+    motivoReposicao: i.motivoReposicao,
+    motivoReposicaoObs: i.motivoReposicaoObs,
+    reposicoes: i.reposicoes.map((r) => ({ compraId: r.compra.id, compraNumero: numeroDaCompra(r.compra.numero), motivo: r.motivoReposicao })),
   }));
   const t = totalDoPedido(itens.map((i) => ({ quantidadeMilesimos: i.quantidadeMilesimos, precoUnitarioCentavos: i.precoUnitarioCentavos, peliculaCentavos: i.peliculaCentavos })));
   const previsao = comoTexto(c.previsaoEntrega);

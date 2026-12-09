@@ -129,10 +129,16 @@ export function MateriaisDaObra({ projetoId, m }: { projetoId: string; m: Materi
                   </p>
                 </div>
                 <div className="text-right">
-                  {v.compra ? (
-                    <Link href={`/compras/${v.compra.id}`} className="hover:underline">
-                      Pedido {v.compra.numero} · {ROTULO_STATUS_DA_COMPRA[v.compra.status]}
-                    </Link>
+                  {v.compras.length > 0 ? (
+                    <ul className="grid gap-0.5">
+                      {v.compras.map((c) => (
+                        <li key={c.id}>
+                          <Link href={`/compras/${c.id}`} className="hover:underline">
+                            {c.reposicao ? "Reposição" : "Pedido"} {c.numero} · {ROTULO_STATUS_DA_COMPRA[c.status]}
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
                   ) : (
                     <Badge variant="outline">Falta pedir</Badge>
                   )}

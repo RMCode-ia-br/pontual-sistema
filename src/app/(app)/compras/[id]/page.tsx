@@ -9,9 +9,11 @@ import { buttonVariants } from "@/components/ui/button";
 import { exigirModulo } from "@/lib/auth/modulo";
 import { ROTULO_STATUS_DA_COMPRA } from "@/lib/dominio/compras";
 import { formatarQuantidade } from "@/lib/dominio/estoque";
-import { formatarM2, totalDaLinhaDeVidroCentavos } from "@/lib/dominio/vidro-compra";
+import { formatarM2, ROTULO_MOTIVO_DE_REPOSICAO, totalDaLinhaDeVidroCentavos, type MotivoDeReposicao } from "@/lib/dominio/vidro-compra";
 import { dataLocalDoInstante, formatarDataCalendario, formatarMoeda } from "@/lib/formatadores";
+import { can } from "@/lib/permissoes";
 import { AcoesDaCompra, BotaoEstornarRecebimento } from "@/modules/compras/components/acoes-da-compra";
+import { BotaoReporPeca } from "@/modules/compras/components/reposicao-de-vidro";
 import { mensagemDoPedido } from "@/modules/compras/pedido";
 import { obterCompra, opcoesDeCompra } from "@/modules/compras/queries";
 
@@ -20,7 +22,8 @@ export const metadata: Metadata = { title: "Compra" };
 const ROTULO_CONTA = { ABERTA: "Em aberto", PARCIAL: "Paga em parte", PAGA: "Paga", CANCELADA: "Cancelada" } as const;
 
 export default async function PaginaDaCompra({ params }: { params: Promise<{ id: string }> }) {
-  await exigirModulo("ESTOQUE", { exige: ["valores"] });
+  const usuario = await exigirModulo("ESTOQUE", { exige: ["valores"] });
+  const podeRepor = can(usuario, "criar", "compra");
   const { id } = await params;
   const hoje = dataLocalDoInstante(new Date());
   const compra = await obterCompra(id, hoje);
@@ -134,6 +137,34 @@ export default async function PaginaDaCompra({ params }: { params: Promise<{ id:
                     {i.beneficiamentos ? ` · ${i.beneficiamentos}` : ""}
                     {i.produtoId && i.descricao ? ` · ${i.descricao}` : ""}
                   </p>
+                  {i.reposicaoDe && i.motivoReposicao ? (
+                    <p className="text-xs">
+                      <Badge variant="outline">Reposição · {ROTULO_MOTIVO_DE_REPOSICAO[i.motivoReposicao as MotivoDeReposicao]}</Badge>{" "}
+                      <Link href={`/compras/${i.reposicaoDe.compraId}`} className="text-muted-foreground hover:underline">
+                        da peça do item {i.reposicaoDe.item} da compra {i.reposicaoDe.compraNumero}
+                      </Link>
+                      {i.motivoReposicaoObs ? <span className="text-muted-foreground"> · {i.motivoReposicaoObs}</span> : null}
+                    </p>
+                  ) : null}
+                  {i.reposicoes.length > 0 ? (
+                    <p className="text-muted-foreground text-xs">
+                      Reposição:{" "}
+                      {i.reposicoes.map((r, n) => (
+                        <span key={r.compraId}>
+                          {n > 0 ? ", " : ""}
+                          <Link href={`/compras/${r.compraId}`} className="hover:underline">
+                            {r.compraNumero}
+                          </Link>
+                          {r.motivo ? ` (${ROTULO_MOTIVO_DE_REPOSICAO[r.motivo as MotivoDeReposicao].toLowerCase()})` : ""}
+                        </span>
+                      ))}
+                    </p>
+                  ) : null}
+                  {podeRepor && i.pecas != null && compra.status !== "RASCUNHO" && compra.status !== "CANCELADO" ? (
+                    <div className="pt-1">
+                      <BotaoReporPeca itemCompraId={i.id} ordem={i.ordem} pecas={i.pecas} fornecedor={{ id: compra.fornecedorId, nome: compra.fornecedor }} />
+                    </div>
+                  ) : null}
                 </div>
                 <div className="text-right">
                   {i.pecas != null && i.m2CobradoPecaMilesimos != null ? (
