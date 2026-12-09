@@ -55,6 +55,6 @@ test("o pedido de vidro nasce com destino à obra e sem medida de vidro presumid
   await expect(page.locator("#cmp-destino")).toHaveValue("OBRA");
   await expect(page.locator("#cmp-obra")).toContainText("E2E Obra Materiais");
   const item = page.getByRole("listitem", { name: "Item 1", exact: true });
-  await expect(item.getByLabel("Largura (mm)")).toHaveValue("");
-  await expect(item.getByLabel("Altura (mm)")).toHaveValue("");
+  await expect(item.getByLabel(/Largura real/)).toHaveValue("");
+  await expect(item.getByLabel(/Altura real/)).toHaveValue("");
 });

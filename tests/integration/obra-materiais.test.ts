@@ -25,6 +25,7 @@ let perfilId: string;
 let roldanaId: string;
 let fornecedorId: string;
 let medidaVidroId: string;
+let tipoVidroId: string;
 let numeroProposta: string;
 let contadorAntes: number | null = null;
 // A compra de vidro só aceita espessura do catálogo (o dono edita o de verdade): este arquivo cadastra a sua e só ela é apagada.
@@ -85,6 +86,7 @@ beforeAll(async () => {
   });
   const semComposicao = await prisma.tipologia.create({ data: { nome: `${PREFIXO} Box sem composição`, templateDescricao: "BOX" } });
   const tipoVidro = await prisma.tipoVidro.create({ data: { nome: `${PREFIXO} Vidro` } });
+  tipoVidroId = tipoVidro.id;
   await prisma.espessuraVidro.create({ data: { mm: ESPESSURA_DE_CATALOGO, ordem: 9999 } });
 
   numeroProposta = `INT-MAT-${randomUUID().slice(0, 5)}`;
@@ -196,7 +198,7 @@ describe("pedido de vidro", () => {
           condicoes: null,
           observacao: null,
           fazerPedido: true,
-          itens: [{ produtoId: null, descricao: `${PREFIXO} Vidro 8 mm`, unidadeCompra: "UN", quantidadeMilesimos: 2_000, precoUnitarioCentavos: null, larguraMm: 1180, alturaMm: 980, espessuraMm: ESPESSURA_DE_CATALOGO, itemPropostaMedidaId: medidaVidroId }],
+          itens: [{ produtoId: null, descricao: `${PREFIXO} Vidro 8 mm`, unidadeCompra: "M2", pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: null, larguraMm: 1180, alturaMm: 980, tipoVidroId, espessuraMm: ESPESSURA_DE_CATALOGO, itemPropostaMedidaId: medidaVidroId }],
         },
         { usuario, ip: null },
       ),

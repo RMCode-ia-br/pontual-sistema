@@ -101,7 +101,7 @@ export async function carregarMateriaisDaObra(projetoId: string): Promise<Materi
         if (r.ok) brutas.push(...r.linhas);
         else semComposicao.push({ proposta: p.numero, itemNumero: numeroItem, descricao, motivo: r.erro });
       }
-      // Vidros: itens com tipo de vidro definido; um por medida. O vão é só referência (a medida do vidro se confere depois).
+      // Vidros: itens com tipo de vidro definido; um por medida. O vão é só referência (a medida real da peça é digitada no pedido).
       if (it.tipoVidroId && it.tipoVidro) {
         for (const m of it.medidas) {
           vidros.push({ proposta: p.numero, medidaId: m.id, itemId: it.id, itemNumero: numeroItem, descricao, local: m.local ?? it.local, tipoVidro: it.tipoVidro.nome, espessuraMm: it.espessuraVidroMm, vaoLarguraMm: m.larguraMm, vaoAlturaMm: m.alturaMm, quantidade: m.quantidade, compra: null });

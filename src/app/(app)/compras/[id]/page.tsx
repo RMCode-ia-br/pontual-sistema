@@ -9,6 +9,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { exigirModulo } from "@/lib/auth/modulo";
 import { ROTULO_STATUS_DA_COMPRA } from "@/lib/dominio/compras";
 import { formatarQuantidade } from "@/lib/dominio/estoque";
+import { formatarM2, totalDaLinhaDeVidroCentavos } from "@/lib/dominio/vidro-compra";
 import { dataLocalDoInstante, formatarDataCalendario, formatarMoeda } from "@/lib/formatadores";
 import { AcoesDaCompra, BotaoEstornarRecebimento } from "@/modules/compras/components/acoes-da-compra";
 import { mensagemDoPedido } from "@/modules/compras/pedido";
@@ -126,6 +127,7 @@ export default async function PaginaDaCompra({ params }: { params: Promise<{ id:
                     )}
                   </p>
                   <p className="text-muted-foreground text-xs">
+                    {i.pecas != null ? `${i.pecas} ${i.pecas === 1 ? "peça" : "peças"} · ` : ""}
                     {i.larguraMm && i.alturaMm ? `${i.larguraMm} × ${i.alturaMm} mm` : ""}
                     {i.espessuraMm ? ` · ${i.espessuraMm} mm` : ""}
                     {i.tipoVidro ? ` · ${i.tipoVidro}` : ""}
@@ -134,12 +136,36 @@ export default async function PaginaDaCompra({ params }: { params: Promise<{ id:
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="tabular-nums">
-                    {formatarQuantidade(i.recebidaMilesimos)} de {formatarQuantidade(i.quantidadeMilesimos)} {sigla(i.unidadeCompra)} recebidos
-                  </p>
-                  <p className="text-muted-foreground text-xs">
-                    {i.precoUnitarioCentavos !== null ? `${formatarMoeda(i.precoUnitarioCentavos)} por ${sigla(i.unidadeCompra)}` : <Badge variant="outline">Sem preço</Badge>}
-                  </p>
+                  {i.pecas != null && i.m2CobradoPecaMilesimos != null ? (
+                    <>
+                      <p className="tabular-nums">
+                        {Math.round(i.recebidaMilesimos / i.m2CobradoPecaMilesimos)} de {i.pecas} {i.pecas === 1 ? "peça recebida" : "peças recebidas"}
+                      </p>
+                      <p className="text-muted-foreground text-xs tabular-nums">
+                        {formatarM2(i.m2CobradoPecaMilesimos)} m² cobrados por peça
+                        {i.precoUnitarioCentavos !== null ? ` · ${formatarMoeda(i.precoUnitarioCentavos)} por m²` : null}
+                        {i.peliculaCentavos ? ` · película ${formatarMoeda(i.peliculaCentavos)}` : null}
+                      </p>
+                      <p className="text-xs tabular-nums">
+                        {i.precoUnitarioCentavos !== null ? (
+                          <>
+                            Total da linha: <strong>{formatarMoeda(totalDaLinhaDeVidroCentavos({ pecas: i.pecas, m2CobradoPecaMilesimos: i.m2CobradoPecaMilesimos, precoM2Centavos: i.precoUnitarioCentavos, peliculaCentavos: i.peliculaCentavos }) ?? 0)}</strong>
+                          </>
+                        ) : (
+                          <Badge variant="outline">Sem preço</Badge>
+                        )}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="tabular-nums">
+                        {formatarQuantidade(i.recebidaMilesimos)} de {formatarQuantidade(i.quantidadeMilesimos)} {sigla(i.unidadeCompra)} recebidos
+                      </p>
+                      <p className="text-muted-foreground text-xs">
+                        {i.precoUnitarioCentavos !== null ? `${formatarMoeda(i.precoUnitarioCentavos)} por ${sigla(i.unidadeCompra)}` : <Badge variant="outline">Sem preço</Badge>}
+                      </p>
+                    </>
+                  )}
                 </div>
               </li>
             ))}

@@ -26,7 +26,10 @@ async function itensDeMateriais(texto: string | undefined): Promise<ItemInicial[
   });
 }
 
-/** Medidas de vidro a pedir (ids das medidas da proposta aprovada da obra) → itens com o vão só como REFERÊNCIA (a medida do vidro é digitada). */
+/**
+ * Medidas de vidro a pedir (ids das medidas da proposta aprovada da obra) → uma linha POR PEÇA, com o vão só como REFERÊNCIA:
+ * a largura e a altura reais da peça (as da Medição exata) são digitadas, e o m² cobrado nasce da área real e é o que o fornecedor cobra.
+ */
 async function itensDeVidro(texto: string | undefined, projetoId: string | null): Promise<{ itens: ItemInicial[]; observacao: string }> {
   const ids = (texto ?? "").split(",").filter((i) => /^[\w-]{1,64}$/.test(i)).slice(0, 100);
   if (ids.length === 0 || !projetoId) return { itens: [], observacao: "" };
@@ -40,10 +43,13 @@ async function itensDeVidro(texto: string | undefined, projetoId: string | null)
     itens: medidas.map((m) => ({
       descricao: `Vidro ${m.item.tipoVidro?.nome ?? ""}${m.item.espessuraVidroMm ? ` ${m.item.espessuraVidroMm} mm` : ""} — item ${m.item.ordem + 1}${m.local ? ` (${m.local})` : ""}`.replace(/\s+/g, " ").trim(),
       produto: null,
-      unidadeCompra: "UN",
-      quantidade: String(m.quantidade),
+      unidadeCompra: "M2",
+      quantidade: "",
       preco: "",
-      // O vão NÃO vira medida do vidro: a pessoa digita a medida conferida depois de instalar as esquadrias.
+      pecas: String(m.quantidade),
+      m2Cobrado: "",
+      pelicula: "",
+      // O vão NÃO vira medida do vidro: a pessoa digita a medida real da peça (a da Medição exata, já com a folga descontada).
       larguraMm: "",
       alturaMm: "",
       espessuraMm: m.item.espessuraVidroMm ? String(m.item.espessuraVidroMm) : "",
@@ -52,7 +58,7 @@ async function itensDeVidro(texto: string | undefined, projetoId: string | null)
       itemPropostaId: m.item.id,
       itemPropostaMedidaId: m.id,
     })),
-    observacao: referencia.length ? `Vãos de referência (a medida do vidro é a conferida depois da instalação das esquadrias): ${referencia.join("; ")}.` : "",
+    observacao: referencia.length ? `Vãos de referência (a medida real do vidro é a da Medição exata): ${referencia.join("; ")}.` : "",
   };
 }
 

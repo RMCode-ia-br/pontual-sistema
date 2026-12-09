@@ -112,7 +112,7 @@ export function MateriaisDaObra({ projetoId, m }: { projetoId: string; m: Materi
             </Link>
           ) : null}
         </div>
-        <p className="text-muted-foreground text-xs">O vão é só referência: a medida do vidro se digita no pedido, depois de conferir as esquadrias instaladas (o sistema não presume folga nem desconto).</p>
+        <p className="text-muted-foreground text-xs">O vão é só referência: a medida real de cada peça de vidro (a da Medição exata) se digita no pedido, e os m² cobrados são os que o fornecedor cobra. O sistema não presume folga nem desconto e não calcula arredondamento.</p>
         {m.vidros.length === 0 ? (
           <p className="text-muted-foreground rounded-lg border border-dashed p-4 text-sm">Nenhum item aprovado tem tipo de vidro definido.</p>
         ) : (

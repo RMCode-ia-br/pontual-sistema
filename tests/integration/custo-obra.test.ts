@@ -30,6 +30,9 @@ vi.mock("@/lib/db", async () => {
 });
 
 const PREFIXO = "Int Cus";
+// A compra de vidro só aceita tipo e espessura do catálogo (o dono edita os de verdade): este arquivo cadastra os seus e só eles são apagados.
+const ESPESSURA_DE_CATALOGO = 93;
+let tipoVidroId: string;
 const LOGIN = "int-custo-obra";
 const prisma = criarClientePrisma(process.env.DIRECT_URL ?? process.env.DATABASE_URL);
 const AGORA = new Date("2026-11-20T15:00:00Z");
@@ -66,6 +69,8 @@ async function limpar() {
     await c.query(`DELETE FROM "RecebimentoCompra" WHERE "compraId" IN (${compras})`);
     await c.query(`DELETE FROM "ItemCompra" WHERE "compraId" IN (${compras})`);
     await c.query(`DELETE FROM "Compra" WHERE id IN (${compras})`);
+    await c.query(`DELETE FROM "TipoVidro" WHERE nome LIKE '${PREFIXO}%'`);
+    await c.query(`DELETE FROM "EspessuraVidro" WHERE mm = ${ESPESSURA_DE_CATALOGO}`);
     await c.query(`DELETE FROM "Produto" WHERE codigo LIKE 'INT-CUS-%'`);
     // O pagamento e a cobrança deixam linha do tempo e tarefa no projeto e no cliente.
     await c.query(`DELETE FROM "Interacao" WHERE "projetoId" IN (${projetos}) OR "clienteId" IN (SELECT id FROM "Cliente" WHERE nome LIKE '${PREFIXO}%')`);
@@ -102,6 +107,8 @@ beforeAll(async () => {
   const u = await prisma.usuario.findUniqueOrThrow({ where: { login: LOGIN } });
   usuario = { id: u.id, nome: u.nome, login: u.login, email: u.email, papel: "ADMIN", precisaTrocarSenha: false };
   fornecedorId = (await prisma.fornecedor.create({ data: { razaoSocial: `${PREFIXO} Fornecedor` } })).id;
+  tipoVidroId = (await prisma.tipoVidro.create({ data: { nome: `${PREFIXO} Vidro tipo`, ordem: 9999 } })).id;
+  await prisma.espessuraVidro.create({ data: { mm: ESPESSURA_DE_CATALOGO, ordem: 9999 } });
   contaFinanceiraId = (await prisma.contaFinanceira.create({ data: { nome: `${PREFIXO} Banco`, saldoInicialInformado: true, saldoInicialCentavos: 0, dataSaldoInicial: new Date("2026-11-01T00:00:00Z") } })).id;
   categoriaDespesaId = (await prisma.categoriaFinanceira.create({ data: { nome: `${PREFIXO} Despesa`, tipo: "DESPESA", grupo: "CUSTOS_DIRETOS", grupoDre: "Custos diretos" } })).id;
   const clienteId = (await prisma.cliente.create({ data: { nome: `${PREFIXO} Cliente`, tipoPessoa: "PF" } })).id;
@@ -133,9 +140,9 @@ afterAll(async () => {
 
 describe("custo real da obra: nenhum custo contado duas vezes", () => {
   it("compra para a obra + conta a pagar da compra, compra para estoque + saída, despesas e mão de obra: cada custo entra UMA vez, com a origem", async () => {
-    // 1) Compra de vidro direto para a obra: 2 × R$ 1.500,00 = R$ 3.000,00, com a conta a pagar (3 parcelas) ligada à compra.
+    // 1) Compra de vidro direto para a obra: 2 peças de 1,000 m² × R$ 1.500,00/m² = R$ 3.000,00, com a conta a pagar (3 parcelas) ligada à compra.
     const vidro = await tx((t) =>
-      criarCompra(t, { fornecedorId, tipo: "VIDRO", destino: "OBRA", projetoId: obraId, previsaoEntrega: null, condicoes: null, observacao: null, fazerPedido: true, itens: [{ produtoId: null, descricao: `${PREFIXO} Vidro`, unidadeCompra: "UN", quantidadeMilesimos: 2_000, precoUnitarioCentavos: 150_000 }] }, ctx()),
+      criarCompra(t, { fornecedorId, tipo: "VIDRO", destino: "OBRA", projetoId: obraId, previsaoEntrega: null, condicoes: null, observacao: null, fazerPedido: true, itens: [{ produtoId: null, descricao: `${PREFIXO} Vidro`, unidadeCompra: "M2", pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 150_000, larguraMm: 1_000, alturaMm: 1_000, tipoVidroId, espessuraMm: ESPESSURA_DE_CATALOGO }] }, ctx()),
     );
     const itemVidro = (await prisma.itemCompra.findFirstOrThrow({ where: { compraId: vidro.id } })).id;
     await tx((t) => receberCompra(t, { compraId: vidro.id, data: DIA, itens: [{ itemCompraId: itemVidro, quantidadeCompraMilesimos: 2_000 }], contaPagar: { categoriaId: categoriaDespesaId, vencimento: "2026-12-10", parcelas: 3, forma: "BOLETO" } }, ctx()));

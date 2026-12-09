@@ -71,7 +71,7 @@ export async function listarCompras(f: { aba: AbaDeCompras; busca: string | unde
         previsaoEntrega: true,
         fornecedor: { select: { razaoSocial: true, nomeFantasia: true } },
         projeto: { select: { codigo: true, titulo: true } },
-        itens: { where: { deletadoEm: null }, select: { quantidade: true, precoUnitarioCentavos: true } },
+        itens: { where: { deletadoEm: null }, select: { quantidade: true, precoUnitarioCentavos: true, peliculaCentavos: true } },
       },
     }),
     Promise.all(ABAS_DE_COMPRAS.map((a) => prisma.compra.count({ where: { ...base, ...(STATUS_DA_ABA[a.id] ? { status: { in: STATUS_DA_ABA[a.id]! } } : {}) } }))),
@@ -81,7 +81,7 @@ export async function listarCompras(f: { aba: AbaDeCompras; busca: string | unde
     temMais: rows.length > limite,
     contagens,
     linhas: rows.slice(0, limite).map((c) => {
-      const t = totalDoPedido(c.itens.map((i) => ({ quantidadeMilesimos: milesimos(i.quantidade), precoUnitarioCentavos: i.precoUnitarioCentavos })));
+      const t = totalDoPedido(c.itens.map((i) => ({ quantidadeMilesimos: milesimos(i.quantidade), precoUnitarioCentavos: i.precoUnitarioCentavos, peliculaCentavos: i.peliculaCentavos })));
       const previsao = comoTexto(c.previsaoEntrega);
       return {
         id: c.id,
@@ -127,6 +127,10 @@ export type ItemDaCompraDetalhe = {
   beneficiamentos: string | null;
   itemPropostaId: string | null;
   itemPropostaMedidaId: string | null;
+  /** Vidro por peça (null = linha comum): peças, m² cobrado por peça (milésimos) e película da linha (centavos). */
+  pecas: number | null;
+  m2CobradoPecaMilesimos: number | null;
+  peliculaCentavos: number | null;
 };
 
 export type CompraDetalhe = {
@@ -193,8 +197,11 @@ export async function obterCompra(id: string, hoje: string): Promise<CompraDetal
     beneficiamentos: i.beneficiamentos,
     itemPropostaId: i.itemPropostaId,
     itemPropostaMedidaId: i.itemPropostaMedidaId,
+    pecas: i.pecas,
+    m2CobradoPecaMilesimos: i.m2CobradoPeca == null ? null : milesimos(i.m2CobradoPeca),
+    peliculaCentavos: i.peliculaCentavos,
   }));
-  const t = totalDoPedido(itens.map((i) => ({ quantidadeMilesimos: i.quantidadeMilesimos, precoUnitarioCentavos: i.precoUnitarioCentavos })));
+  const t = totalDoPedido(itens.map((i) => ({ quantidadeMilesimos: i.quantidadeMilesimos, precoUnitarioCentavos: i.precoUnitarioCentavos, peliculaCentavos: i.peliculaCentavos })));
   const previsao = comoTexto(c.previsaoEntrega);
   return {
     id: c.id,

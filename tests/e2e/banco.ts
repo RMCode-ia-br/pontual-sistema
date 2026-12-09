@@ -819,6 +819,15 @@ export async function criarEspessuraDeVidroDeTeste(): Promise<number> {
   });
 }
 
+/** Tipo de vidro de teste ("E2E ..."; a limpeza apaga os que começam com "E2E "): o dono pode renomear ou inativar os do catálogo. */
+export async function criarTipoDeVidroDeTeste(nome: string): Promise<string> {
+  return comConexao(async (c) => {
+    const id = randomUUID();
+    await c.query(`INSERT INTO "TipoVidro" (id, nome, ordem, "atualizadoEm") VALUES ($1, $2, 9999, now()) ON CONFLICT (nome) DO NOTHING`, [id, nome]);
+    return (await c.query<{ id: string }>(`SELECT id FROM "TipoVidro" WHERE nome = $1`, [nome])).rows[0].id;
+  });
+}
+
 /** Motivo de bloqueio de teste ("E2E ..."): `justificado` diz se a pausa estende o prazo prometido (R8). */
 export async function criarMotivoDeBloqueioDeTeste(nome: string, justificado: boolean): Promise<string> {
   return comConexao(async (c) => {

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { aguardarAvisosSumirem, entrarEEsperarPainel, semRolagemHorizontal, toast } from "./ajudantes";
-import { contasPagarDasComprasDeTeste, criarAcabamentoDeTeste, criarCategoriaFinanceiraDeTeste, criarEspessuraDeVidroDeTeste, criarObraDeTeste, criarPerfilPorKgDeTeste, estoqueDoProdutoDeTeste, lerCustoNoBanco, prepararUsuarioE2E, recebimentosDasComprasDeTeste } from "./banco";
+import { contasPagarDasComprasDeTeste, criarAcabamentoDeTeste, criarCategoriaFinanceiraDeTeste, criarEspessuraDeVidroDeTeste, criarObraDeTeste, criarTipoDeVidroDeTeste, criarPerfilPorKgDeTeste, estoqueDoProdutoDeTeste, lerCustoNoBanco, prepararUsuarioE2E, recebimentosDasComprasDeTeste } from "./banco";
 import { ipFalso, USUARIO_E2E } from "./dados";
 
 /**
@@ -18,6 +18,7 @@ const CODIGO_PERFIL = "E2E-KGC-1";
 const CATEGORIA_DESPESA = "E2E Despesa Compras";
 let compraUrl = "";
 let espessuraDeTeste = 0;
+const TIPO_DE_VIDRO = "E2E Vidro Compras";
 const dialogo = (page: Page) => page.getByRole("dialog");
 const item = (page: Page, n: number) => page.getByRole("listitem", { name: `Item ${n}`, exact: true });
 
@@ -26,6 +27,7 @@ test.beforeAll(async () => {
   await criarObraDeTeste("Compras");
   await criarCategoriaFinanceiraDeTeste(CATEGORIA_DESPESA, "DESPESA", "CUSTOS_DIRETOS");
   espessuraDeTeste = await criarEspessuraDeVidroDeTeste();
+  await criarTipoDeVidroDeTeste(TIPO_DE_VIDRO);
   const acabamentoId = await criarAcabamentoDeTeste("E2E Acabamento Compras");
   await criarPerfilPorKgDeTeste(CODIGO_PERFIL, "E2E Perfil Compra", acabamentoId, "0.500");
 });
@@ -160,7 +162,7 @@ test("o recebimento não se estorna com conta a pagar ativa; a lista mostra a co
   expect(await csv.text()).toContain("E2E Fornecedor Compras");
 });
 
-test("compra com destino à obra não passa pelo estoque; vidro sob medida entra com medidas e sem produto", async ({ page }) => {
+test("vidro sob medida por peça: m² cobrado, área real, aviso, película e total; recebe e o valor fica congelado", async ({ page }) => {
   await page.goto("/compras/nova?tipo=VIDRO");
   const doFornecedor = page.getByRole("option", { name: new RegExp(`^${FORNECEDOR}`) });
   await digitarAteAparecer(page.locator("#cmp-fornecedor"), "E2E Forn", doFornecedor);
@@ -169,24 +171,38 @@ test("compra com destino à obra não passa pelo estoque; vidro sob medida entra
   const daObra = page.getByRole("option", { name: /E2E Obra Compras/ });
   await digitarAteAparecer(page.locator("#cmp-obra"), "E2E Obra Compras", daObra);
   await daObra.first().click();
-  await item(page, 1).getByLabel("Largura (mm)").fill("1180");
-  await item(page, 1).getByLabel("Altura (mm)").fill("980");
-  // A espessura é escolhida na lista do catálogo: a do próprio teste (o dono pode alterar as de verdade).
-  await item(page, 1).getByLabel("Espessura (mm)").selectOption({ label: `${espessuraDeTeste} mm` });
-  await item(page, 1).getByLabel("Beneficiamentos (opcional)").fill("Temperado");
-  await item(page, 1).getByLabel("Quantidade").fill("2");
-  await item(page, 1).getByLabel(/Preço por unidade/).fill("19500");
+
+  const linha = item(page, 1);
+  await linha.getByLabel(/Largura real/).fill("1515");
+  await linha.getByLabel(/Altura real/).fill("1003");
+  // A área real aparece ao lado do m² cobrado e o campo nasce com ela, SEM arredondar para o múltiplo do fornecedor.
+  await expect(linha.getByText("Área real: 1,520 m²")).toBeVisible();
+  await expect(linha.getByLabel(/m² cobrado por peça/)).toHaveValue("1,520");
+  // Digitar MENOS que a área real mostra um aviso discreto (não bloqueia); voltar ao valor certo tira o aviso.
+  await linha.getByLabel(/m² cobrado por peça/).fill("1,519");
+  await expect(linha.getByText(/fornecedor costuma arredondar para cima; confira/)).toBeVisible();
+  await linha.getByLabel(/m² cobrado por peça/).fill("1,520");
+  await expect(linha.getByText(/fornecedor costuma arredondar para cima; confira/)).toHaveCount(0);
+
+  await linha.getByLabel(/Espessura/).selectOption({ label: `${espessuraDeTeste} mm` });
+  await linha.getByLabel(/Tipo de vidro/).selectOption({ label: TIPO_DE_VIDRO });
+  await linha.getByLabel(/^Peças/).fill("2");
+  await linha.getByLabel(/Preço do m²/).fill("10000");
+  await linha.getByLabel(/Película da linha/).fill("5000");
+  // 2 peças × 1,520 m² × R$ 100,00 + película R$ 50,00 = R$ 354,00.
+  await expect(linha.getByText(/Total da linha:/)).toContainText("354,00");
+  await expect(page.getByText(/Total do pedido:/)).toContainText("354,00");
+
   await page.getByRole("button", { name: "Salvar e fazer o pedido" }).click();
   await expect(toast(page, "Pedido registrado.")).toBeVisible();
-  // A medida aparece no item e também no texto da mensagem do pedido (dentro do <details>): confere o item.
-  await expect(page.getByRole("listitem").filter({ hasText: /1180 × 980 mm/ }).first()).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /2 peças · 1515 × 1003 mm/ }).first()).toBeVisible();
   await expect(page.getByText("custo direto da obra").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Receber material" }).click();
   await dialogo(page).getByRole("button", { name: "Registrar recebimento" }).click();
   await expect(toast(page, "compra recebida por inteiro")).toBeVisible();
   await aguardarAvisosSumirem(page);
-  // Nenhum produto ganhou estoque com este recebimento (o vidro não tem produto) e o valor ficou congelado.
+  // Nenhum produto ganhou estoque (o vidro não tem produto) e o valor ficou congelado com a película.
   const recebimentos = await recebimentosDasComprasDeTeste(FORNECEDOR);
-  expect(recebimentos.at(-1)).toMatchObject({ valorCentavos: 39_000, quantidadeCompra: "2.000", quantidadeEstoque: "2.000" });
+  expect(recebimentos.at(-1)).toMatchObject({ valorCentavos: 35_400, quantidadeCompra: "3.040", quantidadeEstoque: "3.040" });
 });

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { formatarQuantidade } from "@/lib/dominio/estoque";
 import { linkWhatsApp } from "@/lib/dominio/modelos-texto";
 import { dataDoPedido, montarTextoDoPedido } from "@/lib/dominio/texto-pedido-compra";
+import { formatarM2 } from "@/lib/dominio/vidro-compra";
 import { formatarDataCalendario, formatarMoeda } from "@/lib/formatadores";
 import { carregarLogo } from "@/modules/propostas/pdf/gerar";
 
@@ -15,7 +16,7 @@ import type { CompraDetalhe } from "./queries";
 const unidade = (u: string) => u.toLowerCase();
 
 function detalheDoItem(i: CompraDetalhe["itens"][number]): string | null {
-  const partes = [i.larguraMm && i.alturaMm ? `${i.larguraMm} × ${i.alturaMm} mm` : null, i.espessuraMm ? `${i.espessuraMm} mm` : null, i.tipoVidro, i.beneficiamentos, i.produtoId && i.descricao ? i.descricao : null].filter(Boolean);
+  const partes = [i.pecas != null ? `${i.pecas} ${i.pecas === 1 ? "peça" : "peças"}` : null, i.larguraMm && i.alturaMm ? `${i.larguraMm} × ${i.alturaMm} mm` : null, i.espessuraMm ? `${i.espessuraMm} mm` : null, i.tipoVidro, i.beneficiamentos, i.m2CobradoPecaMilesimos != null ? `${formatarM2(i.m2CobradoPecaMilesimos)} m² cobrados por peça` : null, i.peliculaCentavos ? `película ${formatarMoeda(i.peliculaCentavos)}` : null, i.produtoId && i.descricao ? i.descricao : null].filter(Boolean);
   return partes.length > 0 ? partes.join(" · ") : null;
 }
 
@@ -29,7 +30,7 @@ export async function dadosDoPedidoPdf(c: CompraDetalhe): Promise<{ dados: Dados
     quantidade: formatarQuantidade(i.quantidadeMilesimos),
     unidade: unidade(i.unidadeCompra),
     precoCentavos: i.precoUnitarioCentavos,
-    subtotalCentavos: i.precoUnitarioCentavos === null ? null : Math.round((i.quantidadeMilesimos * i.precoUnitarioCentavos) / 1000),
+    subtotalCentavos: i.precoUnitarioCentavos === null ? null : Math.round((i.quantidadeMilesimos * i.precoUnitarioCentavos) / 1000) + (i.peliculaCentavos ?? 0),
   }));
   return {
     logoCaminho: cfg?.logoCaminho ?? null,

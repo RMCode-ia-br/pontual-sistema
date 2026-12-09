@@ -5,6 +5,7 @@ import { ErroNegocio } from "@/lib/acoes";
 import { registrarAuditoria } from "@/lib/auditoria";
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { conferirRecebimento, custoUnitarioDaEntrega, numeroDaCompra, podeCancelarCompra, statusAposRecebimento, type StatusDaCompra } from "@/lib/dominio/compras";
+import { conferirLinhaDeVidro, quantidadeDaLinhaMilesimos, totalDaLinhaDeVidroCentavos, valorDaEntregaDeVidroCentavos } from "@/lib/dominio/vidro-compra";
 import { atualizarCustoPeloUltimoRecebimento } from "@/lib/dominio/custo-produto";
 import { valorDaEntrega } from "@/lib/dominio/perfil-kg";
 import { dataLocalDoInstante } from "@/lib/formatadores";
@@ -49,6 +50,12 @@ export type ItemDeCompraEntrada = {
   beneficiamentos?: string | null;
   itemPropostaId?: string | null;
   itemPropostaMedidaId?: string | null;
+  /** Vidro por peça: peças iguais da linha. Quando presente, a linha é M2, `quantidadeMilesimos` = peças × m² cobrado e `precoUnitarioCentavos` é o PREÇO DO m². */
+  pecas?: number | null;
+  /** m² cobrados por peça, em milésimos (digitado; o sistema não calcula arredondamento). */
+  m2CobradoPecaMilesimos?: number | null;
+  /** Película da linha inteira, em centavos (digitada). */
+  peliculaCentavos?: number | null;
 };
 
 export type EntradaDeCompra = {
@@ -114,7 +121,51 @@ async function conferirCatalogoDeVidro(tx: Tx, itens: readonly ItemDeCompraEntra
   }
 }
 
+type LinhaAnterior = { tipoVidroId: string | null; espessuraMm: number | null; pecas: number | null };
+
+/**
+ * Regras da linha de vidro POR PEÇA (nova ou editada). Vidro sob medida é custo direto de uma obra; a linha traz peças, m² cobrado
+ * por peça, medidas reais (largura e altura), tipo e espessura; a quantidade em m² é peças × m² cobrado (nunca digitada).
+ * Linha de vidro antiga (sem peças, já salva assim) continua como estava; linha NOVA de compra de vidro tem de ser por peça.
+ */
+function conferirLinhasDeVidro(e: EntradaDeCompra, anteriores: ReadonlyMap<string, LinhaAnterior> = new Map()) {
+  for (const [i, it] of e.itens.entries()) {
+    const nome = `Item ${i + 1}`;
+    const porPeca = it.pecas != null;
+    if (!porPeca) {
+      const antiga = it.id ? anteriores.get(it.id) : undefined;
+      if (antiga && antiga.pecas != null) throw new ErroNegocio(`${nome}: linha de vidro por peça não volta a ser linha comum.`);
+      if (e.tipo === "VIDRO" && !(antiga && antiga.pecas === null)) throw new ErroNegocio(`${nome}: no vidro sob medida cada linha informa as peças e os m² cobrados por peça.`, { [`item:${i}:pecas`]: "Informe as peças." });
+      if (it.m2CobradoPecaMilesimos != null || it.peliculaCentavos != null) throw new ErroNegocio(`${nome}: m² cobrado e película só existem na linha de vidro por peça.`);
+      continue;
+    }
+    if (e.tipo !== "VIDRO") throw new ErroNegocio(`${nome}: peças e m² cobrado são só do vidro sob medida (escolha o tipo “Vidro sob medida”).`);
+    if (e.destino !== "OBRA") throw new ErroNegocio("Vidro sob medida é custo direto de uma obra: escolha o destino “Obra”.", { destino: "Escolha o destino Obra." });
+    if (it.produtoId) throw new ErroNegocio(`${nome}: vidro sob medida não usa produto do estoque.`);
+    if (it.unidadeCompra !== "M2") throw new ErroNegocio(`${nome}: vidro por peça é comprado em m².`);
+    if (it.m2CobradoPecaMilesimos == null) throw new ErroNegocio(`${nome}: informe os m² cobrados por peça.`, { [`item:${i}:m2Cobrado`]: "Informe os m² cobrados por peça." });
+    const erros = conferirLinhaDeVidro({
+      pecas: it.pecas ?? null,
+      m2CobradoPecaMilesimos: it.m2CobradoPecaMilesimos,
+      larguraMm: it.larguraMm ?? null,
+      alturaMm: it.alturaMm ?? null,
+      espessuraMm: it.espessuraMm ?? null,
+      tipoVidroId: it.tipoVidroId ?? null,
+      precoM2Centavos: it.precoUnitarioCentavos,
+      peliculaCentavos: it.peliculaCentavos ?? null,
+    });
+    const campos = Object.entries(erros);
+    if (campos.length > 0) {
+      throw new ErroNegocio(`${nome}: ${campos[0][1]}`, Object.fromEntries(campos.map(([c, m]) => [`item:${i}:${c}`, m as string])));
+    }
+    if (it.quantidadeMilesimos !== quantidadeDaLinhaMilesimos(it.pecas!, it.m2CobradoPecaMilesimos)) throw new ErroNegocio(`${nome}: a quantidade em m² precisa ser peças × m² cobrado por peça.`);
+  }
+}
+
 const dadosDoItem = (it: ItemDeCompraEntrada) => ({
+  pecas: it.pecas ?? null,
+  m2CobradoPeca: it.m2CobradoPecaMilesimos == null ? null : decimal(it.m2CobradoPecaMilesimos),
+  peliculaCentavos: it.pecas != null ? (it.peliculaCentavos ?? null) : null,
   produtoId: it.produtoId,
   descricao: it.descricao?.trim() || null,
   unidadeCompra: it.unidadeCompra,
@@ -133,6 +184,7 @@ const dadosDoItem = (it: ItemDeCompraEntrada) => ({
 export async function criarCompra(tx: Tx, e: EntradaDeCompra & { fazerPedido?: boolean }, ctx: ContextoCompras) {
   await conferirCabecalho(tx, e);
   await conferirItens(tx, e.itens);
+  conferirLinhasDeVidro(e);
   await conferirCatalogoDeVidro(tx, e.itens);
   const numero = await proximoNumeroDeCompra(tx);
   const hoje = dataLocalDoInstante(ctx.agora ?? new Date());
@@ -165,6 +217,34 @@ async function travarCompra(tx: Tx, id: string) {
   return c;
 }
 
+type LinhaGravada = { pecas: number | null; m2CobradoPeca: { toString(): string } | null; peliculaCentavos: number | null; precoUnitarioCentavos: number | null; larguraMm: number | null; alturaMm: number | null; espessuraMm: number | null; tipoVidroId: string | null; itemPropostaId: string | null; itemPropostaMedidaId: string | null };
+
+/**
+ * Linha de vidro por peça já salva. RASCUNHO: tudo editável. Depois do pedido feito, as medidas, o tipo, a espessura, o vão de
+ * origem e as peças TRAVAM: corrigir a medida ou refazer a peça é uma REPOSIÇÃO com motivo (a peça original fica registrada).
+ * Depois de qualquer recebimento da linha, m² cobrado, preço do m² e película também travam (o valor das entregas já foi
+ * congelado e o resto da linha tem de fechar o total). Enquanto nada chegou, m² cobrado, preço e película seguem editáveis.
+ */
+function conferirEdicaoDeLinhaPorPeca(status: StatusDaCompra, atual: LinhaGravada, novo: ItemDeCompraEntrada, recebidaMilesimos: number, numero: number) {
+  const nome = `Item ${numero}`;
+  const m2Atual = atual.m2CobradoPeca == null ? null : milesimos(atual.m2CobradoPeca);
+  if (status !== "RASCUNHO") {
+    const mudouMedida =
+      (novo.pecas ?? null) !== atual.pecas ||
+      (novo.larguraMm ?? null) !== atual.larguraMm ||
+      (novo.alturaMm ?? null) !== atual.alturaMm ||
+      (novo.espessuraMm ?? null) !== atual.espessuraMm ||
+      (novo.tipoVidroId ?? null) !== atual.tipoVidroId ||
+      (novo.itemPropostaId ?? null) !== atual.itemPropostaId ||
+      (novo.itemPropostaMedidaId ?? null) !== atual.itemPropostaMedidaId;
+    if (mudouMedida) throw new ErroNegocio(`${nome}: depois do pedido feito, peças, medidas, tipo e espessura não mudam. Para corrigir a medida ou refazer a peça, abra uma reposição.`);
+  }
+  if (recebidaMilesimos > 0) {
+    const mudouValor = (novo.m2CobradoPecaMilesimos ?? null) !== m2Atual || novo.precoUnitarioCentavos !== atual.precoUnitarioCentavos || (novo.peliculaCentavos ?? null) !== atual.peliculaCentavos;
+    if (mudouValor) throw new ErroNegocio(`${nome}: já chegou peça desta linha: m² cobrado, preço do m² e película não mudam mais.`);
+  }
+}
+
 /**
  * Edita a compra. Sem recebimento, tudo pode mudar (itens novos, alterados e removidos). Com recebimento, o cabeçalho de
  * destino/fornecedor/obra e os itens já recebidos ficam travados: muda só a previsão, as condições, a observação, a quantidade
@@ -179,7 +259,9 @@ export async function atualizarCompra(tx: Tx, compraId: string, e: EntradaDeComp
   }
   await conferirCabecalho(tx, e);
   await conferirItens(tx, e.itens);
-  await conferirCatalogoDeVidro(tx, e.itens, new Map(c.itens.map((i) => [i.id, { tipoVidroId: i.tipoVidroId, espessuraMm: i.espessuraMm }])));
+  const anteriores = new Map(c.itens.map((i) => [i.id, { tipoVidroId: i.tipoVidroId, espessuraMm: i.espessuraMm, pecas: i.pecas }]));
+  conferirLinhasDeVidro(e, anteriores);
+  await conferirCatalogoDeVidro(tx, e.itens, anteriores);
 
   const existentes = new Map(c.itens.map((i) => [i.id, i]));
   const mantidos = new Set<string>();
@@ -189,6 +271,7 @@ export async function atualizarCompra(tx: Tx, compraId: string, e: EntradaDeComp
     if (!atual) throw new ErroNegocio("Algum item não pertence a esta compra. Recarregue a página.");
     mantidos.add(it.id);
     const recebida = milesimos(atual.quantidadeRecebida);
+    if (atual.pecas != null) conferirEdicaoDeLinhaPorPeca(c.status, atual, it, recebida, c.itens.indexOf(atual) + 1);
     if (recebida > 0) {
       if (it.quantidadeMilesimos < recebida) throw new ErroNegocio(`Item ${atual.ordem}: o pedido não pode ficar abaixo do que já chegou.`);
       if ((it.produtoId ?? null) !== (atual.produtoId ?? null) || it.unidadeCompra !== atual.unidadeCompra) throw new ErroNegocio(`Item ${atual.ordem}: produto e unidade não mudam depois do recebimento.`);
@@ -243,6 +326,26 @@ export async function cancelarCompra(tx: Tx, compraId: string, motivo: string, c
   if (!pode.ok) throw new ErroNegocio(pode.erro);
   await tx.compra.update({ where: { id: c.id }, data: { status: "CANCELADO", observacao: [c.observacao, `Cancelada: ${motivo.trim()}`].filter(Boolean).join("\n"), atualizadoPorId: ctx.usuario.id } });
   await registrarAuditoria(tx, { usuario: ctx.usuario, entidade: "Compra", entidadeId: c.id, acao: "CANCELAR", antes: { status: c.status }, depois: { status: "CANCELADO", motivo: motivo.trim() }, ip: ctx.ip });
+}
+
+/**
+ * Valor de uma entrega de linha de vidro por peça (regra do centavo em `vidro-compra.ts`): chegam peças INTEIRAS; a entrega que
+ * completa a linha leva o resto do total (vidro + película), as outras valem a parte proporcional. Lê só as entregas ATIVAS
+ * (estornada não conta). Linha sem preço do m² = sem valor ("sem custo"; a margem da obra fica incompleta).
+ */
+async function valorDaEntregaPorPeca(tx: Tx, item: { id: string; pecas: number | null; m2CobradoPeca: { toString(): string } | null; precoUnitarioCentavos: number | null; peliculaCentavos: number | null; quantidadeRecebida: { toString(): string } }, quantidadeCompraMilesimos: number, nome: string): Promise<number | null> {
+  const m2 = milesimos(item.m2CobradoPeca!);
+  if (quantidadeCompraMilesimos % m2 !== 0) throw new ErroNegocio(`${nome}: esta linha é por peça: informe peças inteiras (cada peça tem ${decimal(m2).replace(".", ",")} m²).`);
+  if (item.precoUnitarioCentavos === null) return null;
+  const total = totalDaLinhaDeVidroCentavos({ pecas: item.pecas!, m2CobradoPecaMilesimos: m2, precoM2Centavos: item.precoUnitarioCentavos, peliculaCentavos: item.peliculaCentavos });
+  const ativas = await tx.itemRecebimento.aggregate({ where: { itemCompraId: item.id, deletadoEm: null, recebimento: { deletadoEm: null } }, _sum: { valorCentavos: true } });
+  return valorDaEntregaDeVidroCentavos({
+    pecasDoPedido: item.pecas!,
+    totalDaLinhaCentavos: total!,
+    pecasJaRecebidas: Math.round(milesimos(item.quantidadeRecebida) / m2),
+    valorJaRecebidoCentavos: ativas._sum.valorCentavos ?? 0,
+    pecasAgora: quantidadeCompraMilesimos / m2,
+  });
 }
 
 export type ItemRecebido = {
@@ -303,7 +406,10 @@ export async function receberCompra(tx: Tx, e: EntradaDeRecebimento, ctx: Contex
       if (!r.quantidadeEstoqueMilesimos || r.quantidadeEstoqueMilesimos <= 0) throw new ErroNegocio(`${nome}: informe quantas ${produto.unidade === "BARRA" ? "barras" : produto.unidade === "M" ? "metros" : "unidades"} entraram no estoque (a compra foi em ${item.unidadeCompra.toLowerCase()}).`);
       qEstoque = r.quantidadeEstoqueMilesimos;
     }
-    const valor = r.valorTotalCentavos != null ? r.valorTotalCentavos : valorDaEntrega(r.quantidadeCompraMilesimos, item.precoUnitarioCentavos);
+    let valor: number | null;
+    if (r.valorTotalCentavos != null) valor = r.valorTotalCentavos;
+    else if (item.pecas != null && item.m2CobradoPeca != null) valor = await valorDaEntregaPorPeca(tx, item, r.quantidadeCompraMilesimos, nome);
+    else valor = valorDaEntrega(r.quantidadeCompraMilesimos, item.precoUnitarioCentavos);
     if (valor !== null && (!Number.isInteger(valor) || valor <= 0)) throw new ErroNegocio(`${nome}: o valor da entrega precisa ser maior que zero.`);
     const custoUnitario = custoUnitarioDaEntrega(valor, qEstoque);
 

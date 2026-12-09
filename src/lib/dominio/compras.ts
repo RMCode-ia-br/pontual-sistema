@@ -39,15 +39,18 @@ export function conferirRecebimento(e: { quantidadeMilesimos: number; recebidaMi
   return { ok: true, restanteMilesimos: restante - e.recebeMilesimos };
 }
 
-export type ItemParaTotal = { quantidadeMilesimos: number; precoUnitarioCentavos: number | null };
+export type ItemParaTotal = { quantidadeMilesimos: number; precoUnitarioCentavos: number | null; /** Vidro por peça: película da linha, em centavos. */ peliculaCentavos?: number | null };
 
-/** Total do pedido = soma de quantidade × preço dos itens COM preço; os sem preço são contados à parte (nunca valem zero). */
+/**
+ * Total do pedido = soma de quantidade × preço dos itens COM preço (mais a película da linha de vidro); os sem preço são
+ * contados à parte (nunca valem zero). A conta de cada linha é a mesma de `totalDaLinhaDeVidroCentavos` (vidro-compra.ts).
+ */
 export function totalDoPedido(itens: readonly ItemParaTotal[]): { totalCentavos: number; itensSemPreco: number } {
   let total = 0;
   let semPreco = 0;
   for (const i of itens) {
     if (i.precoUnitarioCentavos === null) semPreco += 1;
-    else total += Math.round((i.quantidadeMilesimos * i.precoUnitarioCentavos) / 1000);
+    else total += Math.round((i.quantidadeMilesimos * i.precoUnitarioCentavos) / 1000) + (i.peliculaCentavos ?? 0);
   }
   return { totalCentavos: total, itensSemPreco: semPreco };
 }

@@ -2494,6 +2494,15 @@ enum StatusCompra {
   CANCELADO
 }
 
+/// Por que uma peça de vidro é comprada de novo (reposição): o custo entra na obra pelo recebimento da compra nova.
+enum MotivoReposicaoVidro {
+  PECA_QUEBRADA
+  MEDIDA_ERRADA
+  MEDIDA_CORRIGIDA
+  DEFEITO_FORNECEDOR
+  OUTRO
+}
+
 /// Preço do kg do alumínio por acabamento (e, se quiser, por linha). A linha específica vale mais que a genérica.
 /// Vazio = "sem preço do kg". Único por (acabamento, linha) entre os não excluídos (índice parcial na migração).
 model PrecoKgAluminio {
@@ -2692,6 +2701,19 @@ model ItemCompra {
   itemProposta          ItemProposta?       @relation(fields: [itemPropostaId], references: [id], onDelete: Restrict)
   itemPropostaMedidaId  String?
   itemPropostaMedida    ItemPropostaMedida? @relation(fields: [itemPropostaMedidaId], references: [id], onDelete: Restrict)
+  // Vidro por peça (opcional; linha de material e linha de vidro antiga ficam sem estes campos)
+  /// Quantas peças iguais a linha tem. A quantidade (em m², unidade M2) é pecas × m2CobradoPeca.
+  pecas                 Int?
+  /// m² cobrados POR PEÇA, digitado (o fornecedor arredonda cada lado; o sistema não calcula arredondamento).
+  m2CobradoPeca         Decimal?            @db.Decimal(12, 3)
+  /// Película da linha inteira, em centavos (digitada). É a única cobrança extra: lapidação, furos e recortes já estão no preço do m².
+  peliculaCentavos      Int?
+  /// Reposição: a linha da peça original (peça quebrada, medida errada ou corrigida, defeito do fornecedor).
+  reposicaoDeId         String?
+  reposicaoDe           ItemCompra?         @relation("ReposicaoDeVidro", fields: [reposicaoDeId], references: [id], onDelete: Restrict)
+  reposicoes            ItemCompra[]        @relation("ReposicaoDeVidro")
+  motivoReposicao       MotivoReposicaoVidro?
+  motivoReposicaoObs    String?
   recebimentos          ItemRecebimento[]
 
   criadoEm        DateTime  @default(now())
@@ -2703,6 +2725,8 @@ model ItemCompra {
   @@unique([compraId, ordem])
   @@index([produtoId])
   @@index([itemPropostaId])
+  @@index([itemPropostaMedidaId])
+  @@index([reposicaoDeId])
 }
 
 model RecebimentoCompra {

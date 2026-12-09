@@ -1,0 +1,136 @@
+// Compra de vidro temperado sob medida, POR PEÇA (Fase "compras de vidro"). Funções puras, só inteiros: dinheiro em centavos,
+// área em MILÉSIMOS de m². Esta é a ÚNICA regra do centavo da compra de vidro (a tela, o servidor, o recebimento e o PDF a usam).
+//
+// O que o sistema NÃO faz (decisão do dono): não calcula o arredondamento do fornecedor (que arredonda cada lado para cima,
+// em múltiplos de 10 cm) e não calcula película. O m² cobrado e a película são DIGITADOS; a área real é só uma referência.
+//
+// Modelo da linha: `pecas` peças iguais, `m2CobradoPeca` m² cobrados por peça, preço por m² (digitado por compra) e película da
+// linha inteira (R$ digitado). Quantidade da linha, em m² (unidade M2) = pecas × m2CobradoPeca. Lapidação, furos e recortes já
+// estão no preço do m²: a película é a única cobrança extra.
+
+// O alvo do TypeScript do projeto não aceita literais `1000n`: as constantes BigInt saem de BigInt().
+const ZERO = BigInt(0);
+const DOIS = BigInt(2);
+const MIL = BigInt(1000);
+
+/** Divisão de inteiros positivos arredondando meio para cima (a única forma de arredondar dinheiro aqui). */
+export function dividirMeioParaCima(numerador: bigint, denominador: bigint): bigint {
+  if (denominador <= ZERO) throw new Error("Denominador precisa ser positivo.");
+  return (numerador * DOIS + denominador) / (denominador * DOIS);
+}
+
+const naoNegativoInteiro = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
+const positivoInteiro = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
+
+/**
+ * Área REAL da peça, em milésimos de m², a partir das medidas reais (mm): L × A ÷ 1.000, com meio para cima na terceira casa.
+ * Não arredonda para múltiplo de 10 cm nem presume folga: é só a precisão do campo (3 casas). Exemplo: 1515 × 1003 mm =
+ * 1,519545 m² → 1,520. Medida ausente ou inválida = null.
+ */
+export function areaRealMilesimosM2(larguraMm: number | null | undefined, alturaMm: number | null | undefined): number | null {
+  if (larguraMm == null || alturaMm == null || !positivoInteiro(larguraMm) || !positivoInteiro(alturaMm)) return null;
+  return Number(dividirMeioParaCima(BigInt(larguraMm) * BigInt(alturaMm), MIL));
+}
+
+/** O m² cobrado digitado é MENOR que a área real? Só serve para um aviso discreto (o fornecedor costuma arredondar para cima); nunca bloqueia. */
+export function cobradoMenorQueAreaReal(m2CobradoMilesimos: number | null | undefined, larguraMm: number | null | undefined, alturaMm: number | null | undefined): boolean {
+  const real = areaRealMilesimosM2(larguraMm, alturaMm);
+  return real !== null && m2CobradoMilesimos != null && positivoInteiro(m2CobradoMilesimos) && m2CobradoMilesimos < real;
+}
+
+/** "1,520": área ou m² cobrado em milésimos, três casas, vírgula brasileira (sem depender do locale do ambiente). */
+export function formatarM2(milesimos: number): string {
+  const sinal = milesimos < 0 ? "-" : "";
+  const abs = Math.abs(milesimos);
+  const inteiro = Math.floor(abs / 1000);
+  const frac = String(abs % 1000).padStart(3, "0");
+  return `${sinal}${String(inteiro).replace(/\B(?=(\d{3})+(?!\d))/g, ".")},${frac}`;
+}
+
+/** Quantidade da linha em milésimos de m²: peças × m² cobrado por peça (inteiros, exato). */
+export function quantidadeDaLinhaMilesimos(pecas: number, m2CobradoPecaMilesimos: number): number {
+  return pecas * m2CobradoPecaMilesimos;
+}
+
+export type LinhaDeVidro = {
+  pecas: number;
+  m2CobradoPecaMilesimos: number;
+  /** Preço do m² em centavos; null = sem preço ("sem custo", nunca zero). */
+  precoM2Centavos: number | null;
+  /** Película da linha inteira, em centavos; null = sem película. */
+  peliculaCentavos?: number | null;
+};
+
+/**
+ * Total da linha = arredondar(peças × m² cobrado por peça × preço do m²) + película. O arredondamento acontece UMA vez por
+ * linha (meio centavo para cima), nunca por peça. Sem preço do m², a linha é "sem preço": devolve null (a película sozinha
+ * não vira custo, para a margem ficar "incompleta" em vez de enganar).
+ */
+export function totalDaLinhaDeVidroCentavos(l: LinhaDeVidro): number | null {
+  if (l.precoM2Centavos === null) return null;
+  if (!positivoInteiro(l.pecas) || !positivoInteiro(l.m2CobradoPecaMilesimos) || !positivoInteiro(l.precoM2Centavos)) throw new Error("Peças, m² cobrado e preço do m² precisam ser inteiros positivos.");
+  const pelicula = l.peliculaCentavos ?? 0;
+  if (!naoNegativoInteiro(pelicula)) throw new Error("A película precisa ser um valor inteiro em centavos, sem negativo.");
+  const vidro = dividirMeioParaCima(BigInt(l.pecas) * BigInt(l.m2CobradoPecaMilesimos) * BigInt(l.precoM2Centavos), MIL);
+  return Number(vidro) + pelicula;
+}
+
+export type EntregaDeVidro = {
+  /** Peças que o pedido tem hoje na linha. */
+  pecasDoPedido: number;
+  /** Total da linha (vidro + película), em centavos. */
+  totalDaLinhaCentavos: number;
+  /** Peças já recebidas (recebimentos ativos) antes desta entrega. */
+  pecasJaRecebidas: number;
+  /** Soma do valor já congelado nos recebimentos ativos da linha. */
+  valorJaRecebidoCentavos: number;
+  /** Peças que chegam (e são cobradas) nesta entrega. */
+  pecasAgora: number;
+};
+
+/**
+ * Valor desta entrega. A que COMPLETA a linha leva o resto (total − o que já foi recebido): a soma das entregas fecha o total da
+ * linha ao centavo, mesmo depois de um estorno. As demais valem total × peças da entrega ÷ peças do pedido, meio centavo para
+ * cima. A película entra proporcional nas parciais e inteira (no resto) na última.
+ */
+export function valorDaEntregaDeVidroCentavos(e: EntregaDeVidro): number {
+  if (!positivoInteiro(e.pecasDoPedido) || !positivoInteiro(e.pecasAgora)) throw new Error("Peças do pedido e da entrega precisam ser inteiros positivos.");
+  if (!naoNegativoInteiro(e.pecasJaRecebidas) || !naoNegativoInteiro(e.valorJaRecebidoCentavos) || !naoNegativoInteiro(e.totalDaLinhaCentavos)) throw new Error("Valores da entrega inválidos.");
+  if (e.pecasJaRecebidas + e.pecasAgora > e.pecasDoPedido) throw new Error("A entrega passa das peças do pedido.");
+  if (e.pecasJaRecebidas + e.pecasAgora === e.pecasDoPedido) return e.totalDaLinhaCentavos - e.valorJaRecebidoCentavos;
+  return Number(dividirMeioParaCima(BigInt(e.totalDaLinhaCentavos) * BigInt(e.pecasAgora), BigInt(e.pecasDoPedido)));
+}
+
+/**
+ * Película que sobra quando peças saem do pedido sem cobrança: proporcional às peças que ficam, meio centavo para cima.
+ * (Quem digitou a película pode ajustá-la enquanto a linha não recebeu nada.)
+ */
+export function peliculaAposRetirarPecasCentavos(peliculaCentavos: number, pecasAntes: number, pecasDepois: number): number {
+  if (!naoNegativoInteiro(peliculaCentavos) || !positivoInteiro(pecasAntes) || !naoNegativoInteiro(pecasDepois) || pecasDepois > pecasAntes) throw new Error("Peças ou película inválidas.");
+  return Number(dividirMeioParaCima(BigInt(peliculaCentavos) * BigInt(pecasDepois), BigInt(pecasAntes)));
+}
+
+export type ErrosDaLinhaDeVidro = Partial<Record<"pecas" | "m2Cobrado" | "larguraMm" | "alturaMm" | "espessuraMm" | "tipoVidroId" | "preco" | "pelicula", string>>;
+
+/** Confere os campos obrigatórios da linha de vidro por peça (nova ou editada). Devolve os erros por campo; vazio = ok. */
+export function conferirLinhaDeVidro(l: {
+  pecas: number | null;
+  m2CobradoPecaMilesimos: number | null;
+  larguraMm: number | null;
+  alturaMm: number | null;
+  espessuraMm: number | null;
+  tipoVidroId: string | null;
+  precoM2Centavos: number | null;
+  peliculaCentavos: number | null;
+}): ErrosDaLinhaDeVidro {
+  const erros: ErrosDaLinhaDeVidro = {};
+  if (l.pecas === null || !positivoInteiro(l.pecas)) erros.pecas = "Informe quantas peças (número inteiro maior que zero).";
+  if (l.m2CobradoPecaMilesimos === null || !positivoInteiro(l.m2CobradoPecaMilesimos)) erros.m2Cobrado = "Informe os m² cobrados por peça (maior que zero, até 3 casas).";
+  if (l.larguraMm === null || !positivoInteiro(l.larguraMm)) erros.larguraMm = "Informe a largura real da peça, em mm.";
+  if (l.alturaMm === null || !positivoInteiro(l.alturaMm)) erros.alturaMm = "Informe a altura real da peça, em mm.";
+  if (l.espessuraMm === null || !positivoInteiro(l.espessuraMm)) erros.espessuraMm = "Escolha a espessura.";
+  if (!l.tipoVidroId) erros.tipoVidroId = "Escolha o tipo de vidro.";
+  if (l.precoM2Centavos !== null && !positivoInteiro(l.precoM2Centavos)) erros.preco = "Preço do m² em reais, maior que zero (ou vazio: sem preço).";
+  if (l.peliculaCentavos !== null && !naoNegativoInteiro(l.peliculaCentavos)) erros.pelicula = "Película em reais, zero ou mais.";
+  return erros;
+}

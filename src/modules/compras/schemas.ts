@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { lerQuantidade } from "@/lib/dominio/estoque";
 import { textoParaInteiro } from "@/lib/dominio/numeros";
+import { quantidadeDaLinhaMilesimos } from "@/lib/dominio/vidro-compra";
 import { parseMoedaParaCentavos } from "@/lib/formatadores";
 
 import type { EntradaDeCompra, EntradaDeRecebimento, ItemDeCompraEntrada, ItemRecebido, UnidadeDeCompra } from "./servico";
@@ -18,33 +19,42 @@ function dataValida(v: string): boolean {
 
 export const UNIDADES_DE_COMPRA = ["UN", "M", "M2", "KG", "BARRA", "L", "PAR", "CJ"] as const;
 
-const itemBruto = z.object({
-  id: z.string().max(64).nullish(),
-  produtoId: z.string().max(64).nullish(),
-  descricao: z.string().max(200).nullish(),
-  unidadeCompra: z.string().max(10),
-  quantidade: z.string().max(20),
-  preco: z.string().max(24),
-  larguraMm: z.string().max(8).nullish(),
-  alturaMm: z.string().max(8).nullish(),
-  espessuraMm: z.string().max(8).nullish(),
-  tipoVidroId: z.string().max(64).nullish(),
-  beneficiamentos: z.string().max(200).nullish(),
-  itemPropostaId: z.string().max(64).nullish(),
-  itemPropostaMedidaId: z.string().max(64).nullish(),
-});
+const itemBruto = z
+  .object({
+    id: z.string().max(64).nullish(),
+    produtoId: z.string().max(64).nullish(),
+    descricao: z.string().max(200).nullish(),
+    unidadeCompra: z.string().max(10),
+    quantidade: z.string().max(20),
+    /** Preço por unidade de compra; na linha de vidro por peça, o PREÇO DO m². */
+    preco: z.string().max(24),
+    larguraMm: z.string().max(8).nullish(),
+    alturaMm: z.string().max(8).nullish(),
+    espessuraMm: z.string().max(8).nullish(),
+    tipoVidroId: z.string().max(64).nullish(),
+    beneficiamentos: z.string().max(200).nullish(),
+    itemPropostaId: z.string().max(64).nullish(),
+    itemPropostaMedidaId: z.string().max(64).nullish(),
+    // Vidro por peça (vazio = linha comum): peças, m² cobrado POR PEÇA (digitado) e película da linha em reais (digitada).
+    pecas: z.string().max(6).nullish(),
+    m2Cobrado: z.string().max(14).nullish(),
+    pelicula: z.string().max(24).nullish(),
+  })
+  .strict();
 
-export const compraSchema = z.object({
-  fornecedorId: bruto(64).refine((v) => v.length > 0, "Escolha o fornecedor."),
-  tipo: z.enum(["MATERIAL", "VIDRO"], { message: "Escolha o tipo." }),
-  destino: z.enum(["ESTOQUE", "OBRA"], { message: "Escolha o destino." }),
-  projetoId: bruto(64),
-  previsaoEntrega: bruto(10).refine((v) => v === "" || dataValida(v), "Previsão: informe uma data válida."),
-  condicoes: bruto(300),
-  observacao: bruto(1000),
-  itens: z.array(itemBruto).min(1, "Inclua ao menos um item.").max(100, "No máximo 100 itens por compra."),
-  fazerPedido: z.boolean().optional(),
-});
+export const compraSchema = z
+  .object({
+    fornecedorId: bruto(64).refine((v) => v.length > 0, "Escolha o fornecedor."),
+    tipo: z.enum(["MATERIAL", "VIDRO"], { message: "Escolha o tipo." }),
+    destino: z.enum(["ESTOQUE", "OBRA"], { message: "Escolha o destino." }),
+    projetoId: bruto(64),
+    previsaoEntrega: bruto(10).refine((v) => v === "" || dataValida(v), "Previsão: informe uma data válida."),
+    condicoes: bruto(300),
+    observacao: bruto(1000),
+    itens: z.array(itemBruto).min(1, "Inclua ao menos um item.").max(100, "No máximo 100 itens por compra."),
+    fazerPedido: z.boolean().optional(),
+  })
+  .strict();
 
 /** Medida em mm: vazio = não informada (null). Texto que não se lê ("1.5", "abc") NÃO vira "sem medida" em silêncio: vira erro. */
 function medidaEmMm(t: string | null | undefined): { valor: number | null; erro: boolean } {
@@ -59,12 +69,32 @@ export function lerCompra(d: z.output<typeof compraSchema>): { ok: true; entrada
   const campos: Record<string, string> = {};
   const itens: ItemDeCompraEntrada[] = [];
   d.itens.forEach((i, n) => {
-    const q = lerQuantidade(i.quantidade);
-    if (q === null || q <= 0) campos[`item:${n}:quantidade`] = "Quantidade maior que zero, com até 3 casas.";
+    // Linha de vidro por peça: tem o campo "peças" preenchido (as demais seguem a regra de sempre).
+    const porPeca = (i.pecas ?? "").trim() !== "";
+    let q: number | null;
+    let pecas: number | null = null;
+    let m2Cobrado: number | null = null;
+    let pelicula: number | null = null;
+    if (porPeca) {
+      pecas = textoParaInteiro((i.pecas ?? "").trim());
+      if (pecas === null || pecas <= 0) campos[`item:${n}:pecas`] = "Peças: número inteiro maior que zero.";
+      m2Cobrado = lerQuantidade(i.m2Cobrado ?? "");
+      if (m2Cobrado === null || m2Cobrado <= 0) campos[`item:${n}:m2Cobrado`] = "m² cobrados por peça: maior que zero, com até 3 casas (ex.: 1,520).";
+      if ((i.pelicula ?? "").trim() !== "") {
+        pelicula = parseMoedaParaCentavos(i.pelicula ?? "");
+        if (pelicula === null || pelicula < 0) campos[`item:${n}:pelicula`] = "Película em reais, ex.: 50,00 (zero ou mais).";
+      }
+      // A quantidade da linha (m²) nunca é digitada: é peças × m² cobrado por peça.
+      q = pecas !== null && pecas > 0 && m2Cobrado !== null && m2Cobrado > 0 ? quantidadeDaLinhaMilesimos(pecas, m2Cobrado) : null;
+      if (i.unidadeCompra !== "M2") campos[`item:${n}:unidade`] = "Vidro por peça é comprado em m².";
+    } else {
+      q = lerQuantidade(i.quantidade);
+      if (q === null || q <= 0) campos[`item:${n}:quantidade`] = "Quantidade maior que zero, com até 3 casas.";
+    }
     let preco: number | null = null;
     if (i.preco.trim() !== "") {
       preco = parseMoedaParaCentavos(i.preco);
-      if (preco === null || preco <= 0) campos[`item:${n}:preco`] = "Preço em reais, ex.: 12,50.";
+      if (preco === null || preco <= 0) campos[`item:${n}:preco`] = porPeca ? "Preço do m² em reais, ex.: 180,00." : "Preço em reais, ex.: 12,50.";
     }
     if (!(UNIDADES_DE_COMPRA as readonly string[]).includes(i.unidadeCompra)) campos[`item:${n}:unidade`] = "Unidade inválida.";
     const largura = medidaEmMm(i.larguraMm);
@@ -87,6 +117,9 @@ export function lerCompra(d: z.output<typeof compraSchema>): { ok: true; entrada
       beneficiamentos: i.beneficiamentos?.trim() || null,
       itemPropostaId: i.itemPropostaId || null,
       itemPropostaMedidaId: i.itemPropostaMedidaId || null,
+      pecas: porPeca ? pecas : null,
+      m2CobradoPecaMilesimos: porPeca ? m2Cobrado : null,
+      peliculaCentavos: porPeca ? pelicula : null,
     });
   });
   if (Object.keys(campos).length > 0) return { ok: false, erro: "Confira os itens da compra.", campos };

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
+import { totalDoPedido } from "@/lib/dominio/compras";
 import { atualizarCompra, cancelarCompra, criarCompra, estornarRecebimento, fazerPedido, receberCompra, type EntradaDeCompra, type EntradaDeRecebimento, type ItemDeCompraEntrada } from "@/modules/compras/servico";
 
 import { comConexao, criarUsuarioDeTeste } from "./banco-teste";
@@ -19,6 +20,8 @@ let usuario: UsuarioSessao;
 let fornecedorId: string;
 let obraId: string;
 let leadId: string;
+let obra5EtapasId: string;
+let obra9EtapasId: string;
 let acabamentoId: string;
 let categoriaId: string;
 let tipoVidroId: string;
@@ -40,6 +43,9 @@ const item = (p: Partial<ItemDeCompraEntrada> & Pick<ItemDeCompraEntrada, "quant
 const cabecalho = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> = {}): EntradaDeCompra => ({ fornecedorId, tipo: "MATERIAL", destino: "ESTOQUE", projetoId: null, previsaoEntrega: null, condicoes: null, observacao: null, itens, ...extra });
 const criar = (itens: ItemDeCompraEntrada[], extra: Partial<EntradaDeCompra> & { fazerPedido?: boolean } = {}) => tx((t) => criarCompra(t, { ...cabecalho(itens, extra), fazerPedido: extra.fazerPedido ?? true }, ctx()));
 const receber = (compraId: string, itens: EntradaDeRecebimento["itens"], extra: Partial<EntradaDeRecebimento> = {}) => tx((t) => receberCompra(t, { compraId, data: dia, itens, ...extra }, ctx()));
+/** Linha de vidro POR PEÇA (a única forma de linha nova numa compra de vidro): 1 peça de 1 m² por padrão. */
+const vidro = (extra: Partial<ItemDeCompraEntrada> = {}): ItemDeCompraEntrada =>
+  item({ descricao: `${PREFIXO} Vidro`, unidadeCompra: "M2", pecas: 1, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: (extra.pecas ?? 1) * (extra.m2CobradoPecaMilesimos ?? 1_000), larguraMm: 1_000, alturaMm: 1_000, tipoVidroId, espessuraMm: ESPESSURA_ATIVA, ...extra });
 const compraDe = (id: string) => prisma.compra.findUniqueOrThrow({ where: { id }, include: { itens: { where: { deletadoEm: null }, orderBy: { ordem: "asc" } } } });
 const produtoDe = (id: string) => prisma.produto.findUniqueOrThrow({ where: { id } });
 const saldo = async (id: string) => Number((await produtoDe(id)).saldoCache.toString());
@@ -65,6 +71,7 @@ async function limpar() {
     await c.query(`DELETE FROM "AcabamentoAluminio" WHERE nome LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "CategoriaFinanceira" WHERE nome LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "Fornecedor" WHERE "razaoSocial" LIKE '${PREFIXO}%'`);
+    await c.query(`DELETE FROM "EtapaProjeto" WHERE "projetoId" IN (SELECT id FROM "Projeto" WHERE titulo LIKE '${PREFIXO}%')`);
     await c.query(`DELETE FROM "Projeto" WHERE titulo LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "Cliente" WHERE nome LIKE '${PREFIXO}%'`);
     await c.query(`DELETE FROM "Usuario" WHERE login = $1`, [LOGIN]);
@@ -88,6 +95,12 @@ beforeAll(async () => {
   const projeto = (titulo: string, status: "APROVADO" | "NOVO_LEAD") => prisma.projeto.create({ data: { codigo: `P-0000-${randomUUID().slice(0, 8)}`, titulo: `${PREFIXO} ${titulo}`, clienteId, status, responsavelId: usuario.id } });
   obraId = (await projeto("Obra", "APROVADO")).id;
   leadId = (await projeto("Lead", "NOVO_LEAD")).id;
+  // Modelo de etapas de hoje (5) e o antigo (9): o pedido de vidro não depende de etapa nenhuma.
+  const etapas = async (projetoId: string, tipos: string[]) => prisma.etapaProjeto.createMany({ data: tipos.map((tipo, ordem) => ({ projetoId, tipo: tipo as "OUTRA", nome: `${PREFIXO} ${tipo}`, ordem })) });
+  obra5EtapasId = (await projeto("Obra 5 etapas", "APROVADO")).id;
+  await etapas(obra5EtapasId, ["MEDICAO_EXATA", "PEDIDO_MATERIAL", "FABRICACAO", "INSTALACAO_ESQUADRIAS", "ACABAMENTO"]);
+  obra9EtapasId = (await projeto("Obra 9 etapas", "APROVADO")).id;
+  await etapas(obra9EtapasId, ["MEDICAO_EXATA", "PEDIDO_MATERIAL", "FABRICACAO", "INSTALACAO_ESQUADRIAS", "MEDICAO_VIDROS", "PEDIDO_VIDROS", "INSTALACAO_VIDROS", "ACABAMENTO", "ENTREGA"]);
 });
 
 afterAll(async () => {
@@ -196,7 +209,7 @@ describe("receber: estoque, custo congelado e último custo", () => {
   });
 
   it("o valor digitado vale no lugar de quantidade × preço (pesou diferente); item de vidro sem produto não vai ao estoque", async () => {
-    const c = await criar([item({ descricao: `${PREFIXO} Vidro 8 mm`, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, larguraMm: 1180, alturaMm: 980, espessuraMm: ESPESSURA_ATIVA })], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
+    const c = await criar([vidro({ descricao: `${PREFIXO} Vidro 8 mm`, pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, larguraMm: 1180, alturaMm: 980 })], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
     await receber(c.id, [{ itemCompraId: (await compraDe(c.id)).itens[0].id, quantidadeCompraMilesimos: 2_000, valorTotalCentavos: 19_500 }]);
     const ir = await prisma.itemRecebimento.findFirstOrThrow({ where: { itemCompra: { compraId: c.id } } });
     expect(ir.valorCentavos).toBe(19_500);
@@ -204,7 +217,6 @@ describe("receber: estoque, custo congelado e último custo", () => {
 });
 
 describe("vidro: tipo e espessura vêm do catálogo (ativos)", () => {
-  const vidro = (extra: Partial<ItemDeCompraEntrada>) => item({ descricao: `${PREFIXO} Vidro catálogo`, quantidadeMilesimos: 1_000, larguraMm: 1000, alturaMm: 1000, ...extra });
   const criarVidro = (extra: Partial<ItemDeCompraEntrada>) => criar([vidro(extra)], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId, fazerPedido: false });
 
   it("aceita tipo e espessura ativos do catálogo, inclusive 3 mm quando cadastrada (a espessura vem do cadastro, não de uma lista fixa)", async () => {
@@ -237,6 +249,144 @@ describe("vidro: tipo e espessura vêm do catálogo (ativos)", () => {
     } finally {
       await prisma.espessuraVidro.update({ where: { mm: ESPESSURA_ATIVA }, data: { ativo: true } });
     }
+  });
+});
+
+describe("vidro por peça: total com película, recebimento por peças e custo na obra", () => {
+  const criarEmObra = (itens: ItemDeCompraEntrada[], projetoId = obraId, extra: Partial<EntradaDeCompra> & { fazerPedido?: boolean } = {}) => criar(itens, { tipo: "VIDRO", destino: "OBRA", projetoId, ...extra });
+  const linhaDe = async (compraId: string) => (await compraDe(compraId)).itens[0];
+  const entregas = (itemCompraId: string) => prisma.itemRecebimento.findMany({ where: { itemCompraId, deletadoEm: null }, orderBy: { criadoEm: "asc" } });
+
+  it("grava peças, m² cobrado e película; a quantidade (m²) é peças × m² cobrado e o total da linha soma a película", async () => {
+    const c = await criarEmObra([vidro({ pecas: 2, m2CobradoPecaMilesimos: 1_520, quantidadeMilesimos: 3_040, precoUnitarioCentavos: 10_000, peliculaCentavos: 5_000, larguraMm: 1_515, alturaMm: 1_003 })]);
+    const linha = await linhaDe(c.id);
+    expect(linha).toMatchObject({ pecas: 2, peliculaCentavos: 5_000, unidadeCompra: "M2", precoUnitarioCentavos: 10_000, larguraMm: 1_515, alturaMm: 1_003 });
+    expect(linha.m2CobradoPeca?.toString()).toBe("1.52");
+    expect(linha.quantidade.toString()).toBe("3.04");
+    // Total do pedido (lista e detalhe): 3,040 m² × R$ 100,00 + película R$ 50,00 = R$ 354,00.
+    expect(totalDoPedido([{ quantidadeMilesimos: 3_040, precoUnitarioCentavos: 10_000, peliculaCentavos: 5_000 }]).totalCentavos).toBe(35_400);
+  });
+
+  it("recebimento de tudo: o valor congelado é o total da linha com a película, e entra no custo da obra uma única vez", async () => {
+    const c = await criarEmObra([vidro({ pecas: 2, m2CobradoPecaMilesimos: 1_520, quantidadeMilesimos: 3_040, precoUnitarioCentavos: 10_000, peliculaCentavos: 5_000 })]);
+    const linha = await linhaDe(c.id);
+    const r = await receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 3_040 }]);
+    expect(r).toMatchObject({ status: "RECEBIDO", valorCentavos: 35_400 });
+    const e = await entregas(linha.id);
+    expect(e).toHaveLength(1);
+    expect(e[0].valorCentavos).toBe(35_400);
+    // O vidro avulso não vai ao estoque nem mexe em histórico de preço (decisão 114).
+    expect(await prisma.historicoPreco.count({ where: { compraId: c.id } })).toBe(0);
+    expect(await prisma.movimentoEstoque.count({ where: { itemRecebimento: { itemCompra: { compraId: c.id } } } })).toBe(0);
+  });
+
+  it("peça a peça: três entregas de uma peça fecham o total ao centavo (3.336 + 3.336 + 3.337 = 10.009)", async () => {
+    const c = await criarEmObra([vidro({ pecas: 3, m2CobradoPecaMilesimos: 1_001, quantidadeMilesimos: 3_003, precoUnitarioCentavos: 3_333 })]);
+    const linha = await linhaDe(c.id);
+    const uma = { itemCompraId: linha.id, quantidadeCompraMilesimos: 1_001 };
+    expect((await receber(c.id, [uma])).status).toBe("RECEBIDO_PARCIAL");
+    expect((await receber(c.id, [uma])).status).toBe("RECEBIDO_PARCIAL");
+    expect((await receber(c.id, [uma])).status).toBe("RECEBIDO");
+    const valores = (await entregas(linha.id)).map((x) => x.valorCentavos);
+    expect(valores).toEqual([3_336, 3_336, 3_337]);
+    expect(valores.reduce<number>((s, v) => s + (v ?? 0), 0)).toBe(10_009);
+  });
+
+  it("recebimento parcial com película: a soma das entregas é o total da linha, sem contar a película duas vezes", async () => {
+    const c = await criarEmObra([vidro({ pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, peliculaCentavos: 1_001 })]);
+    const linha = await linhaDe(c.id);
+    await receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 1_000 }]);
+    await receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 1_000 }]);
+    const valores = (await entregas(linha.id)).map((x) => x.valorCentavos ?? 0);
+    expect(valores.reduce((s, v) => s + v, 0)).toBe(21_001); // 2 m² × R$ 100,00 + R$ 10,01
+    expect(valores).toEqual([10_501, 10_500]); // metade (arredondada para cima) e o resto
+  });
+
+  it("depois de estornar uma entrega, a última continua fechando o total da linha", async () => {
+    const c = await criarEmObra([vidro({ pecas: 3, m2CobradoPecaMilesimos: 1_001, quantidadeMilesimos: 3_003, precoUnitarioCentavos: 3_333 })]);
+    const linha = await linhaDe(c.id);
+    const uma = { itemCompraId: linha.id, quantidadeCompraMilesimos: 1_001 };
+    await receber(c.id, [uma]);
+    const segunda = await receber(c.id, [uma]);
+    await tx((t) => estornarRecebimento(t, segunda.recebimentoId, "Peça veio errada", ctx()));
+    await receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 2_002 }]);
+    const valores = (await entregas(linha.id)).map((x) => x.valorCentavos ?? 0);
+    expect(valores.reduce((s, v) => s + v, 0)).toBe(10_009);
+  });
+
+  it("recusa quantidade que não é número inteiro de peças e passar das peças do pedido", async () => {
+    const c = await criarEmObra([vidro({ pecas: 2, m2CobradoPecaMilesimos: 1_520, quantidadeMilesimos: 3_040, precoUnitarioCentavos: 10_000 })]);
+    const linha = await linhaDe(c.id);
+    await expect(receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 2_000 }])).rejects.toThrow(/peças inteiras/);
+    await expect(receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 4_560 }])).rejects.toThrow(/Passa do pedido/);
+    expect(await prisma.itemRecebimento.count({ where: { itemCompraId: linha.id } })).toBe(0);
+  });
+
+  it("sem preço do m² a linha entra 'sem custo' (null, nunca zero)", async () => {
+    const c = await criarEmObra([vidro({ pecas: 1, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 1_000, precoUnitarioCentavos: null, peliculaCentavos: 500 })]);
+    const linha = await linhaDe(c.id);
+    await receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 1_000 }]);
+    expect((await entregas(linha.id))[0].valorCentavos).toBeNull();
+  });
+
+  it("peças diferentes de um mesmo vão (a fixa e a de correr) são linhas diferentes da mesma compra", async () => {
+    const c = await criarEmObra([vidro({ descricao: `${PREFIXO} Fixa`, larguraMm: 1_200, alturaMm: 2_100 }), vidro({ descricao: `${PREFIXO} De correr`, larguraMm: 1_150, alturaMm: 2_100, pecas: 2, m2CobradoPecaMilesimos: 2_500, quantidadeMilesimos: 5_000 })]);
+    const itens = (await compraDe(c.id)).itens;
+    expect(itens.map((i) => [i.larguraMm, i.alturaMm, i.pecas])).toEqual([[1_200, 2_100, 1], [1_150, 2_100, 2]]);
+  });
+
+  it("vidro e kit de fornecedores diferentes na mesma obra são compras separadas, e cada uma entra no custo dela", async () => {
+    const outro = (await prisma.fornecedor.create({ data: { razaoSocial: `${PREFIXO} Fornecedor do kit` } })).id;
+    const v = await criarEmObra([vidro({ precoUnitarioCentavos: 10_000 })]);
+    const kit = await criar([item({ descricao: `${PREFIXO} Kit de ferragens`, quantidadeMilesimos: 1_000, precoUnitarioCentavos: 8_000 })], { fornecedorId: outro, tipo: "MATERIAL", destino: "OBRA", projetoId: obraId });
+    expect(v.id).not.toBe(kit.id);
+    const daObra = await prisma.compra.findMany({ where: { id: { in: [v.id, kit.id] } }, select: { fornecedorId: true, tipo: true, projetoId: true } });
+    expect(daObra.map((x) => x.projetoId)).toEqual([obraId, obraId]);
+    expect(new Set(daObra.map((x) => x.fornecedorId)).size).toBe(2);
+  });
+
+  it("funciona igual em obra de 5 etapas e em obra de 9 etapas (o pedido não depende de etapa)", async () => {
+    for (const projetoId of [obra5EtapasId, obra9EtapasId]) {
+      const c = await criarEmObra([vidro({ precoUnitarioCentavos: 10_000 })], projetoId);
+      const linha = await linhaDe(c.id);
+      const r = await receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 1_000 }]);
+      expect(r).toMatchObject({ status: "RECEBIDO", valorCentavos: 10_000 });
+    }
+  });
+
+  it("vidro sob medida exige destino obra, linha por peça com medidas reais, tipo e espessura, e não aceita peça em compra de material", async () => {
+    await expect(criar([vidro()], { tipo: "VIDRO", destino: "ESTOQUE" })).rejects.toThrow(/custo direto de uma obra/);
+    await expect(criarEmObra([vidro({ larguraMm: null })])).rejects.toThrow(/largura real/);
+    await expect(criarEmObra([vidro({ alturaMm: null })])).rejects.toThrow(/altura real/);
+    await expect(criarEmObra([vidro({ tipoVidroId: null })])).rejects.toThrow(/tipo de vidro/);
+    await expect(criarEmObra([vidro({ espessuraMm: null })])).rejects.toThrow(/espessura/i);
+    await expect(criarEmObra([vidro({ pecas: 0, quantidadeMilesimos: 0 })])).rejects.toThrow();
+    await expect(criarEmObra([vidro({ quantidadeMilesimos: 999 })])).rejects.toThrow(/peças × m² cobrado/);
+    await expect(criarEmObra([item({ descricao: `${PREFIXO} sem peças`, quantidadeMilesimos: 1_000 })])).rejects.toThrow(/cada linha informa as peças/);
+    await expect(criar([vidro()], { tipo: "MATERIAL", destino: "OBRA", projetoId: obraId })).rejects.toThrow(/só do vidro sob medida/);
+  });
+
+  it("depois do pedido feito, peças, medidas, tipo e espessura travam; m² cobrado, preço e película seguem editáveis até chegar peça; depois travam também", async () => {
+    const c = await criarEmObra([vidro({ pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000 })]);
+    const linha = await linhaDe(c.id);
+    const cab = (it: ItemDeCompraEntrada) => cabecalho([it], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId });
+    const editar = (it: ItemDeCompraEntrada) => tx((t) => atualizarCompra(t, c.id, cab(it), ctx()));
+    const base = (extra: Partial<ItemDeCompraEntrada>) => vidro({ id: linha.id, pecas: 2, m2CobradoPecaMilesimos: 1_000, quantidadeMilesimos: 2_000, precoUnitarioCentavos: 10_000, ...extra });
+    await expect(editar(base({ larguraMm: 1_100 }))).rejects.toThrow(/abra uma reposição/);
+    await expect(editar(base({ pecas: 3, quantidadeMilesimos: 3_000 }))).rejects.toThrow(/abra uma reposição/);
+    // Enquanto nada chegou: preço, m² cobrado e película mudam.
+    await editar(base({ precoUnitarioCentavos: 12_000, m2CobradoPecaMilesimos: 1_100, quantidadeMilesimos: 2_200, peliculaCentavos: 700 }));
+    expect(await linhaDe(c.id)).toMatchObject({ precoUnitarioCentavos: 12_000, peliculaCentavos: 700 });
+    // Depois de chegar uma peça: o valor trava.
+    await receber(c.id, [{ itemCompraId: linha.id, quantidadeCompraMilesimos: 1_100 }]);
+    await expect(editar(base({ precoUnitarioCentavos: 9_000, m2CobradoPecaMilesimos: 1_100, quantidadeMilesimos: 2_200, peliculaCentavos: 700 }))).rejects.toThrow(/já chegou peça/);
+  });
+
+  it("rascunho: tudo muda, inclusive medida e peças", async () => {
+    const c = await criarEmObra([vidro({ pecas: 1 })], obraId, { fazerPedido: false });
+    const linha = await linhaDe(c.id);
+    await tx((t) => atualizarCompra(t, c.id, cabecalho([vidro({ id: linha.id, pecas: 4, quantidadeMilesimos: 4_000, larguraMm: 900, alturaMm: 1_900 })], { tipo: "VIDRO", destino: "OBRA", projetoId: obraId }), ctx()));
+    expect(await linhaDe(c.id)).toMatchObject({ pecas: 4, larguraMm: 900, alturaMm: 1_900 });
   });
 });
 
