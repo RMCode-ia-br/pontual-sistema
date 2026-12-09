@@ -80,3 +80,30 @@ describe("restaurarConferirEApagar: o arquivo do contador só é apagado DEPOIS 
     expect(chamadas).toEqual(["restaurar"]);
   });
 });
+
+import { contadorDeComprasADevolver } from "../e2e/contador";
+
+/** Bloco 5 das compras de vidro: o E2E não pode consumir números reais de compra (o contador guarda o ÚLTIMO número usado). */
+describe("contadorDeComprasADevolver", () => {
+  it("rodada normal: devolve o valor guardado (as compras do teste já foram apagadas e a última real é menor)", () => {
+    expect(contadorDeComprasADevolver(146, 50)).toBe(146);
+    expect(contadorDeComprasADevolver(50, 50)).toBe(50);
+    expect(contadorDeComprasADevolver(50, null)).toBe(50);
+  });
+
+  it("NUNCA devolve abaixo de um número de compra que existe (uma compra real feita durante a rodada)", () => {
+    expect(contadorDeComprasADevolver(50, 51)).toBe(51);
+    expect(contadorDeComprasADevolver(146, 150)).toBe(150);
+  });
+
+  it("a linha do contador não existia no início: sem compras volta a não existir (nulo); com compras, vale o maior número", () => {
+    expect(contadorDeComprasADevolver(null, null)).toBeNull();
+    expect(contadorDeComprasADevolver(null, 50)).toBe(50);
+  });
+
+  it("a mensagem de erro da conferência diz de qual contador se trata (compras ou propostas)", async () => {
+    const falha = (qual?: string) => restaurarConferirEApagar({ restaurar: async () => {}, conferir: async () => false, apagarArquivo: () => {} }, qual);
+    await expect(falha("compras")).rejects.toThrow(/contador de compras não conferiu/);
+    await expect(falha()).rejects.toThrow(/contador de propostas não conferiu/);
+  });
+});

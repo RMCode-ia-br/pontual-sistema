@@ -14,6 +14,17 @@ export function contadorADevolver(guardado: number | null, maiorNumeroEmitido: n
   return maiorNumeroEmitido === null ? guardado : Math.max(guardado, maiorNumeroEmitido + 1);
 }
 
+/**
+ * Contador de COMPRAS (`ContadorSequencia` chave "compra"): guarda o ÚLTIMO número usado (o de propostas guarda o próximo). O valor a
+ * devolver é o guardado no início da rodada, mas NUNCA abaixo do maior número de compra que existe (uma compra real feita durante a
+ * rodada não pode ficar com número maior que o contador). `guardado` NULO = a linha do contador não existia: se não sobrou nenhuma
+ * compra, devolve NULO (a linha é removida, como estava); se sobrou, devolve o maior número.
+ */
+export function contadorDeComprasADevolver(guardado: number | null, maiorNumeroExistente: number | null): number | null {
+  if (guardado === null) return maiorNumeroExistente;
+  return maiorNumeroExistente === null ? guardado : Math.max(guardado, maiorNumeroExistente);
+}
+
 /** Horas depois das quais o arquivo guardado é considerado esquecido: o dono pode ter mudado o contador em Configurações desde então. */
 export const HORAS_ATE_O_ARQUIVO_VENCER = 24;
 
@@ -35,8 +46,8 @@ export const deveGuardarContador = (arquivoJaExiste: boolean, vencido: boolean):
  * certo" mas o valor lido de volta não conferir (por exemplo, o UPDATE não afetou nenhuma linha), o arquivo é MANTIDO e o erro sobe:
  * o valor original continua guardado para uma nova tentativa. As operações são injetadas para esta regra ser provada sem banco.
  */
-export async function restaurarConferirEApagar(d: { restaurar: () => Promise<void>; conferir: () => Promise<boolean>; apagarArquivo: () => void }): Promise<void> {
+export async function restaurarConferirEApagar(d: { restaurar: () => Promise<void>; conferir: () => Promise<boolean>; apagarArquivo: () => void }, qual = "propostas"): Promise<void> {
   await d.restaurar();
-  if (!(await d.conferir())) throw new Error("O contador de propostas não conferiu depois de restaurado: o arquivo do contador foi mantido para uma nova tentativa.");
+  if (!(await d.conferir())) throw new Error(`O contador de ${qual} não conferiu depois de restaurado: o arquivo do contador foi mantido para uma nova tentativa.`);
   d.apagarArquivo();
 }

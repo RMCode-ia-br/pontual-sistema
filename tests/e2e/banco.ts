@@ -16,7 +16,7 @@ import { Client } from "pg";
 
 import { gerarHashSenha } from "../../src/lib/auth/senha";
 
-import { arquivoVencido, contadorADevolver, deveGuardarContador, restaurarConferirEApagar } from "./contador";
+import { arquivoVencido, contadorADevolver, contadorDeComprasADevolver, deveGuardarContador, restaurarConferirEApagar } from "./contador";
 import { LOGINS_E2E, USUARIO_E2E } from "./dados";
 
 config({ path: ".env.local", quiet: true });
@@ -526,6 +526,60 @@ export async function devolverContadorDePropostas(): Promise<void> {
       }),
     apagarArquivo: () => rmSync(ARQUIVO_DO_CONTADOR, { force: true }),
   });
+}
+
+// ----- Contador de compras: o mesmo padrão do de propostas (guardar no início, restaurar sempre no fim, CONFERIR e só então apagar o arquivo) -----
+// O E2E cria compras de teste (que a limpeza apaga) e cada uma consome um número do contador "compra"; sem isto os números reais de compra
+// avançavam a cada rodada (a última compra real é C-0050 e o contador já passou de 140). O valor volta ao do início da rodada, nunca abaixo
+// do maior número de compra que existe. Sem a linha do contador no início, ela volta a não existir (se nenhuma compra sobrou).
+const ARQUIVO_DO_CONTADOR_DE_COMPRAS = join(PASTA_DO_ESTADO, "contador-compras.json");
+
+/** `valor` nulo = a linha do contador não existia. */
+type ContadorDeComprasGuardado = { valor: number | null; guardadoEm?: string };
+
+function lerContadorDeComprasGuardado(): ContadorDeComprasGuardado | null {
+  try {
+    return JSON.parse(readFileSync(ARQUIVO_DO_CONTADOR_DE_COMPRAS, "utf8")) as ContadorDeComprasGuardado;
+  } catch {
+    return null;
+  }
+}
+
+export async function guardarContadorDeCompras(): Promise<void> {
+  const existente = existsSync(ARQUIVO_DO_CONTADOR_DE_COMPRAS) ? lerContadorDeComprasGuardado() : null;
+  if (!deveGuardarContador(existsSync(ARQUIVO_DO_CONTADOR_DE_COMPRAS), existente === null || arquivoVencido(existente.guardadoEm))) return;
+  const linha = await comConexao(async (c) => (await c.query<{ valor: number }>(`SELECT valor FROM "ContadorSequencia" WHERE chave = 'compra'`)).rows[0]);
+  mkdirSync(PASTA_DO_ESTADO, { recursive: true });
+  writeFileSync(ARQUIVO_DO_CONTADOR_DE_COMPRAS, JSON.stringify({ valor: linha?.valor ?? null, guardadoEm: new Date().toISOString() } satisfies ContadorDeComprasGuardado), "utf8");
+}
+
+/** Chamar DEPOIS de apagar as compras de teste: o maior número que existe então é o das compras reais. */
+export async function devolverContadorDeCompras(): Promise<void> {
+  if (!existsSync(ARQUIVO_DO_CONTADOR_DE_COMPRAS)) return;
+  const guardado = lerContadorDeComprasGuardado();
+  if (guardado === null || arquivoVencido(guardado.guardadoEm)) {
+    rmSync(ARQUIVO_DO_CONTADOR_DE_COMPRAS, { force: true });
+    return;
+  }
+  let esperado: number | null | undefined;
+  await restaurarConferirEApagar(
+    {
+      restaurar: () =>
+        comConexao(async (c) => {
+          const maior = (await c.query<{ m: number | null }>(`SELECT max(numero) AS m FROM "Compra"`)).rows[0]?.m ?? null;
+          esperado = contadorDeComprasADevolver(guardado.valor, maior);
+          if (esperado === null) await c.query(`DELETE FROM "ContadorSequencia" WHERE chave = 'compra'`);
+          else await c.query(`INSERT INTO "ContadorSequencia" (chave, valor, "atualizadoEm") VALUES ('compra', $1, now()) ON CONFLICT (chave) DO UPDATE SET valor = $1, "atualizadoEm" = now()`, [esperado]);
+        }),
+      conferir: () =>
+        comConexao(async (c) => {
+          const lido = (await c.query<{ valor: number }>(`SELECT valor FROM "ContadorSequencia" WHERE chave = 'compra'`)).rows[0];
+          return esperado !== undefined && (lido?.valor ?? null) === esperado;
+        }),
+      apagarArquivo: () => rmSync(ARQUIVO_DO_CONTADOR_DE_COMPRAS, { force: true }),
+    },
+    "compras",
+  );
 }
 
 export async function definirUsuarioAtivo(ativo: boolean, login: string = USUARIO_E2E.login): Promise<void> {
