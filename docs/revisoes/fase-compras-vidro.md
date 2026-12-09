@@ -11,6 +11,7 @@ Pedido do Luan e do Marcelo (respostas de 07 e 08/12/2026): a Pontual só trabal
 - **B3, trava e reposição.** Trava de duplicidade no servidor (obra + fornecedor + peça, com `pg_advisory_xact_lock` por obra; PENDENCIAS:232 resolvida). "Repor peça" abre compra nova em rascunho ligada à original, com motivo; uma reposição em aberto por peça; custo pelo recebimento dela com a origem "reposição da peça de C-xxxx (motivo)"; aba da obra lista todas as compras da medida.
 - **B4, conferência do recebimento.** Certas / com problema (cobra ou não, **perguntado**, nada pré-escolhido) / faltaram; peça não cobrada sai do pedido; reposição pode ser aberta ali; a última peça pendente tira a linha por exclusão lógica; a compra só é cancelada se não resta linha viva **e** nada foi recebido (senão o status é recalculado); fechamento de centavos quando a retirada completa a linha.
 - **B5, fechamento.** Contador de compras protegido no E2E; mutação do B1; revisão sênior em 3 passes e correções; documentação.
+- **B6, cancelar peças pendentes** (decisão do dono depois do B5, decisão 246; sem migração). Em compra PEDIDO ou RECEBIDO_PARCIAL, o botão "Cancelar peças pendentes" tira do pedido de 1 até as peças que faltam chegar (padrão: todas), **sem custo**, com **motivo obrigatório** (não vem mais, o pedido mudou, o fornecedor não fabricou, outro com texto). Reaproveita o "sai do pedido sem cobrança" da conferência: peças, m² e película proporcional saem da linha; fechamento de centavos; status recalculado pela **mesma função** da conferência, **nunca CANCELADO se algo foi recebido** (só se não resta linha viva e nada chegou, e aí exige poder cancelar compras; a tela avisa); permissão `editar compra`; trava contra duplo clique (a ação leva o estado visto); registro na observação da compra e auditoria `CANCELAR_PECAS`.
 
 ## O que NÃO mudou (verificado)
 
@@ -76,11 +77,23 @@ Clone em `C:\RevisaoPontual\compras-vidro` (commit `3b5cd45`) e `compras-vidro-p
 
 | Etapa | Antes (proposta rápida) | Agora (área) |
 |---|---|---|
-| Unitários (suíte unitária inteira, sem banco) | 2.595 | **2.655** verdes (135 arquivos), mais typecheck e lint |
-| Integração (`compras`, `compras-vidro`, `obra-materiais`, `custo-obra`) | 815 (suíte toda) | 86 nos 4 arquivos, todos verdes |
-| E2E (`compras.spec` e `obra-materiais.spec`, desktop e 390 px) | 827 (suíte toda) | 18 de 18 |
+| Unitários (suíte unitária inteira, sem banco) | 2.595 | **2.663** verdes (135 arquivos), mais typecheck e lint |
+| Integração (`compras`, `compras-vidro`, `obra-materiais`, `custo-obra`) | 815 (suíte toda) | **94** nos 4 arquivos, todos verdes (8 novos do Bloco 6) |
+| E2E (`compras.spec` e `obra-materiais.spec`, desktop e 390 px) | 827 (suíte toda) | `compras.spec` **14 de 14** (7 testes × desktop e celular, incluindo o do Bloco 6); `obra-materiais.spec` 6 de 6 na rodada anterior (não mudou) |
 
 Antes de cada rodada longa: `npm run banco:latencia` (mediana de conexão nova entre 120 e 149 ms, abaixo do limite de 300 ms).
+
+## Bloco 6: cancelar peças pendentes (09/12/2026)
+
+Decisões do dono depois do Bloco 5: (1) construir "cancelar peça pendente"; (2) "ver valores" nas ações de compra fica para a **Fase 8**; (3) o contador de compras fica para **depois da suíte, com a equipe fora**.
+
+- **O que faz:** em compra PEDIDO ou RECEBIDO_PARCIAL, por linha de vidro por peça com peça pendente: de 1 até as pendentes (padrão: todas) saem do pedido, **sem custo**, com motivo obrigatório. Mesmo mecanismo da conferência (`retirarPecasDoPedido`, `fecharLinhaAposRetirada` e agora `recalcularStatusDaCompra`, extraída do recebimento para as duas operações usarem a mesma regra). **Sem migração.**
+- **Status:** nunca CANCELADO se algo foi recebido; esvaziar o pedido sem nada recebido cancela a compra e exige `cancelar` (a tela avisa).
+- **Duplo clique:** a ação leva o estado visto; o servidor recusa se mudou.
+- **Testes (8 de integração + 3 unitários da ação + 4 do domínio + E2E):** cancelar 1 de 3 (película proporcional, sem custo, sem recebimento, observação e auditoria); padrão "todas" com peça recebida (linha completa, RECEBIDO, última entrega absorve o centavo); com conta a pagar ativa (não mexe, `fechamentoSemAjuste`); última peça sem nada recebido (cancela só com permissão); **nunca cancela se algo foi recebido** (outra linha recebida e peça da própria linha recebida); duplo clique; motivo e limites; só pedido feito e não recebido por inteiro, só linha por peça.
+- **Mutação:** desliguei 7 regras do Bloco 6 e 7 testes caíram; a guarda de permissão de cancelar foi desligada à parte e os 2 testes dela caíram; arquivo restaurado e conferido (`git diff`).
+- **O E2E achou um defeito de tela** (a 1ª rodada falhou): o campo "Peças a cancelar" abria com 3 em vez de 2 pendentes, porque o botão já estava montado quando a página recebeu peças e o estado inicial ficou velho. Corrigido: os campos recomeçam do que está pendente a cada abertura.
+- **"Ver valores" (leitura, sem mudar nada):** nenhum perfil pronto tem acesso a compras sem a chave. Dono (Estoque alterar e destrutivo) e Escritório (alterar, sem destrutivo) têm `verValores` ligado; o Campo não tem acesso ao Estoque. Só um **ajuste por usuário** (Estoque liberado e `verValores: false`) abriria a brecha. No banco hoje: 4 Dono ativos (um com ajuste só em Relatórios, nenhum com `verValores: false`) e 1 Campo inativo sem ajuste: **ninguém é afetado hoje**. Registrado em PENDENCIAS para a Fase 8.
 
 ## Contador de compras: dá para reiniciar para o último número real + 1? (decisão do dono; nada aplicado)
 
@@ -99,6 +112,6 @@ Antes de cada rodada longa: `npm run banco:latencia` (mediana de conexão nova e
 
 ## O que o Régis precisa conferir
 
-- **CI e Vercel de cada push** desta fase: `1e1a6c5` (B1), `ecc5e74` (B2, com a migração já aplicada antes do push), `e283966` (B3), `c16a90f` (B4), `e242d72` (contador no E2E), `3b5cd45` (CSV), `4dcfeac` (correções da revisão, passes 1 e 2) e o commit de fechamento (correções do passe 3 e documentação).
-- **Decisões do dono pendentes:** (1) reiniciar o contador de compras (acima); (2) "peça que faltou e nunca virá": hoje não há como tirá-la do pedido depois do pedido feito (PENDENCIAS); (3) exigir "ver valores" nas ações de compra (PENDENCIAS); (4) rodar a **suíte completa** quando a equipe estiver fora.
+- **CI e Vercel de cada push** desta fase: `1e1a6c5` (B1), `ecc5e74` (B2, com a migração já aplicada antes do push), `e283966` (B3), `c16a90f` (B4), `e242d72` (contador no E2E), `3b5cd45` (CSV), `4dcfeac` (correções da revisão, passes 1 e 2), `ba3ca9c` e `cfed201` (passe 3 e documentação) e os commits do Bloco 6 (cancelar peças pendentes, documentação).
+- **Decisões do dono:** (1) "peça que faltou e nunca virá": **resolvida no Bloco 6**; (2) "ver valores" nas ações de compra: **Fase 8**; (3) reiniciar o contador de compras: **depois da suíte, com a equipe fora**; (4) a **suíte completa** aguarda o seu aviso de equipe fora.
 - **Para o Luan e o Marcelo testarem:** criar um pedido de vidro com 2 ou 3 peças e película; receber uma peça certa, uma quebrada (não cobrada) e uma que falta; abrir a reposição pela conferência; conferir o custo da obra, o PDF e a mensagem do WhatsApp.
