@@ -11,8 +11,11 @@ export function dataDoPedido(dataPedido: string | null, agora: Date = new Date()
   return dataPedido ?? dataLocalDoInstante(agora);
 }
 
-/** Unidade como o fornecedor lê: "m²" (nunca "m2", que parece metro vezes dois); as demais em minúsculas, como sempre. */
-export const unidadeDoPedido = (unidadeCompra: string): string => (unidadeCompra === "M2" ? "m²" : unidadeCompra.toLowerCase());
+/**
+ * Unidade como o fornecedor lê. Na linha de vidro POR PEÇA o m² é escrito "m²" (nunca "m2", que parece metro vezes dois); toda outra linha,
+ * inclusive material comum em M2, continua como sempre (minúsculas), para o pedido de material não mudar um caractere.
+ */
+export const unidadeDoPedido = (unidadeCompra: string, linhaPorPeca = false): string => (linhaPorPeca && unidadeCompra === "M2" ? "m²" : unidadeCompra.toLowerCase());
 
 /** O que o pedido precisa saber de uma linha (as mesmas colunas de `ItemDaCompraDetalhe`). */
 export type LinhaDoPedido = {

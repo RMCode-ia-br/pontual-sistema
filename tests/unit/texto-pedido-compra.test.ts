@@ -66,8 +66,10 @@ const semNbsp = (texto: string | null): string => (texto ?? "").split(String.fro
 describe("pedido de vidro por peça: o fornecedor entende a linha sem refazer a conta", () => {
   const vidro: LinhaDoPedido = { produtoId: null, descricao: "Vidro", unidadeCompra: "M2", quantidadeMilesimos: 3_040, precoUnitarioCentavos: 10_000, larguraMm: 1515, alturaMm: 1003, espessuraMm: 8, tipoVidro: "Temperado", beneficiamentos: null, pecas: 2, m2CobradoPecaMilesimos: 1_520, peliculaCentavos: 5_000 };
 
-  it("a unidade em m² é 'm²' (nunca 'm2'); as demais continuam em minúsculas", () => {
-    expect(unidadeDoPedido("M2")).toBe("m²");
+  it("na linha de vidro por peça o m² é 'm²' (nunca 'm2'); material em M2 e as demais unidades continuam em minúsculas, como sempre", () => {
+    expect(unidadeDoPedido("M2", true)).toBe("m²");
+    expect(unidadeDoPedido("M2")).toBe("m2"); // linha de material em m² (ou vidro antigo): o texto não muda
+    expect(unidadeDoPedido("M2", false)).toBe("m2");
     expect(unidadeDoPedido("UN")).toBe("un");
     expect(unidadeDoPedido("KG")).toBe("kg");
     expect(unidadeDoPedido("M")).toBe("m");
@@ -100,7 +102,7 @@ describe("pedido de vidro por peça: o fornecedor entende a linha sem refazer a 
       empresa: "Pontual",
       fornecedor: "Vidraçaria X",
       numero: "C-0123",
-      itens: [{ descricao: "Vidro temperado", quantidade: quantidadeDaLinhaDoPedido(vidro), unidade: unidadeDoPedido("M2"), detalhe: detalheDaLinhaDoPedido(vidro), preco: "R$ 100,00", subtotal: "R$ 354,00" }],
+      itens: [{ descricao: "Vidro temperado", quantidade: quantidadeDaLinhaDoPedido(vidro), unidade: unidadeDoPedido("M2", true), detalhe: detalheDaLinhaDoPedido(vidro), preco: "R$ 100,00", subtotal: "R$ 354,00" }],
       previsaoEntrega: null,
       condicoes: null,
       observacao: null,

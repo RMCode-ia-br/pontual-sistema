@@ -175,7 +175,7 @@ export default async function PaginaDaCompra({ params }: { params: Promise<{ id:
                       <p className="text-muted-foreground text-xs tabular-nums">
                         {formatarM2(i.m2CobradoPecaMilesimos)} m² cobrados por peça
                         {i.precoUnitarioCentavos !== null ? ` · ${formatarMoeda(i.precoUnitarioCentavos)} por m²` : null}
-                        {i.peliculaCentavos ? ` · película ${formatarMoeda(i.peliculaCentavos)}` : null}
+                        {i.peliculaCentavos && i.precoUnitarioCentavos !== null ? ` · película ${formatarMoeda(i.peliculaCentavos)}` : null}
                       </p>
                       <p className="text-xs tabular-nums">
                         {i.precoUnitarioCentavos !== null ? (

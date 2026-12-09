@@ -233,6 +233,9 @@ test("repor peça: abre a compra nova em rascunho ligada à original, completa o
   await page.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(toast(page, "Compra atualizada.")).toBeVisible();
   await expect(page.getByText("Reposição · Peça quebrada")).toBeVisible();
+  // A reposição é rascunho de vidro por peça: ainda não há o que conferir (o servidor recusa), então só aparece "Fazer o pedido".
+  await expect(page.getByRole("button", { name: "Fazer o pedido" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Receber material" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /da peça do item 1 da compra C-\d{4}/ })).toBeVisible();
 
   // Na compra original aparece a reposição, e a peça não pode ser reposta de novo enquanto a primeira está em aberto.

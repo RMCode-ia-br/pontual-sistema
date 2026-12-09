@@ -545,11 +545,15 @@ describe("conferência do recebimento peça a peça", () => {
         await segura; // a compra fica travada e cancelada, sem commit
       });
       await new Promise((r) => setTimeout(r, 500));
-      const t2 = repor(item.id);
+      // A rejeição de t2 é tratada logo que nasce (sem "unhandled rejection" se ela falhar antes de t1 terminar).
+      const r2 = repor(item.id).then(
+        () => null,
+        (erro: unknown) => erro as Error,
+      );
       await new Promise((r) => setTimeout(r, 500));
       liberar();
       await t1;
-      await expect(t2).rejects.toThrow(/cancelada/);
+      expect((await r2)?.message).toMatch(/cancelada/);
       expect(await prisma.itemCompra.count({ where: { reposicaoDeId: item.id } })).toBe(0);
     });
 

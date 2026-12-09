@@ -351,9 +351,12 @@ export function AcoesDaCompra({ compra, categoriasDeDespesa, hoje }: { compra: C
             <Send aria-hidden /> Fazer o pedido
           </Button>
         ) : null}
-        <Button type="button" variant={compra.status === "RASCUNHO" ? "outline" : "default"} onClick={() => setDialogo("receber")}>
-          <PackageCheck aria-hidden /> Receber material
-        </Button>
+        {/* Vidro por peça só se confere depois do pedido feito (o servidor recusa em rascunho): o botão aparece quando já dá para conferir. */}
+        {compra.status === "RASCUNHO" && compra.itens.some((i) => i.pecas != null) ? null : (
+          <Button type="button" variant={compra.status === "RASCUNHO" ? "outline" : "default"} onClick={() => setDialogo("receber")}>
+            <PackageCheck aria-hidden /> Receber material
+          </Button>
+        )}
         <Link href={`/compras/${compra.id}/editar`} className={buttonVariants({ variant: "outline" })}>
           <Pencil aria-hidden /> Editar
         </Link>

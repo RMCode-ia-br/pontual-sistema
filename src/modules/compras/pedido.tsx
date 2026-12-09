@@ -19,7 +19,7 @@ export async function dadosDoPedidoPdf(c: CompraDetalhe): Promise<{ dados: Dados
     descricao: i.produto ?? i.descricao ?? "Item",
     detalhe: detalheDaLinhaDoPedido(i),
     quantidade: quantidadeDaLinhaDoPedido(i),
-    unidade: unidadeDoPedido(i.unidadeCompra),
+    unidade: unidadeDoPedido(i.unidadeCompra, i.pecas != null),
     precoCentavos: i.precoUnitarioCentavos,
     subtotalCentavos: subtotalDaLinhaDoPedidoCentavos(i),
   }));
@@ -56,7 +56,7 @@ export async function mensagemDoPedido(c: CompraDetalhe): Promise<{ texto: strin
     itens: c.itens.map((i) => ({
       descricao: i.produto ?? i.descricao ?? "Item",
       quantidade: quantidadeDaLinhaDoPedido(i),
-      unidade: unidadeDoPedido(i.unidadeCompra),
+      unidade: unidadeDoPedido(i.unidadeCompra, i.pecas != null),
       detalhe: detalheDaLinhaDoPedido(i),
       preco: i.precoUnitarioCentavos === null ? null : formatarMoeda(i.precoUnitarioCentavos),
       // Vidro por peça: o fornecedor vê o total da linha (quantidade × preço + película) e não precisa refazer a conta.
