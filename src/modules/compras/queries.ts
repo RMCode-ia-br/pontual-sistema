@@ -45,6 +45,9 @@ export type CompraDaLista = {
   itens: number;
   totalCentavos: number;
   itensSemPreco: number;
+  /** Vidro por peça: soma das peças das linhas e da película (centavos). Compra de material: 0. */
+  pecasDeVidro: number;
+  peliculaCentavos: number;
 };
 
 /** Número da compra ("C-12", "12") ou texto do fornecedor/obra (sem acento nem maiúscula: ids vindos de `idsDeCompras`). */
@@ -71,7 +74,7 @@ export async function listarCompras(f: { aba: AbaDeCompras; busca: string | unde
         previsaoEntrega: true,
         fornecedor: { select: { razaoSocial: true, nomeFantasia: true } },
         projeto: { select: { codigo: true, titulo: true } },
-        itens: { where: { deletadoEm: null }, select: { quantidade: true, precoUnitarioCentavos: true, peliculaCentavos: true } },
+        itens: { where: { deletadoEm: null }, select: { quantidade: true, precoUnitarioCentavos: true, peliculaCentavos: true, pecas: true } },
       },
     }),
     Promise.all(ABAS_DE_COMPRAS.map((a) => prisma.compra.count({ where: { ...base, ...(STATUS_DA_ABA[a.id] ? { status: { in: STATUS_DA_ABA[a.id]! } } : {}) } }))),
@@ -97,6 +100,8 @@ export async function listarCompras(f: { aba: AbaDeCompras; busca: string | unde
         itens: c.itens.length,
         totalCentavos: t.totalCentavos,
         itensSemPreco: t.itensSemPreco,
+        pecasDeVidro: c.itens.reduce((acc, i) => acc + (i.pecas ?? 0), 0),
+        peliculaCentavos: c.itens.reduce((acc, i) => acc + (i.peliculaCentavos ?? 0), 0),
       };
     }),
   };

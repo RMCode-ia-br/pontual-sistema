@@ -37,9 +37,11 @@ export async function GET(requisicao: NextRequest) {
     c.itens,
     reais(c.totalCentavos),
     c.itensSemPreco,
+    c.pecasDeVidro,
+    reais(c.peliculaCentavos),
   ]);
   if (temMais) registros.push(["AVISO: exportação limitada às 5.000 compras mais recentes. Use a busca para obter o restante."]);
-  const csv = gerarCsv(["Número", "Fornecedor", "Tipo", "Destino", "Obra", "Situação", "Pedido em", "Previsão", "Entrega atrasada", "Itens", "Total (R$)", "Itens sem preço"], registros);
+  const csv = gerarCsv(["Número", "Fornecedor", "Tipo", "Destino", "Obra", "Situação", "Pedido em", "Previsão", "Entrega atrasada", "Itens", "Total (R$)", "Itens sem preço", "Peças de vidro", "Película (R$)"], registros);
   await registrarAuditoria(prisma, { usuario, entidade: "Compra", entidadeId: "exportacao", acao: "EXPORTAR", depois: { linhas: linhas.length, truncado: temMais, filtro } });
 
   return new NextResponse(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="compras.csv"', "Cache-Control": "no-store" } });

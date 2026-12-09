@@ -289,4 +289,10 @@ test("conferência peça a peça: certas, com problema não cobrada, falta, e re
   expect(recebimentos.at(-1)).toMatchObject({ valorCentavos: 14_400, quantidadeCompra: "1.440" });
   await page.goto(urlDaCompra);
   await expect(page.getByText("1 de 2 peças recebidas")).toBeVisible();
+  // A exportação CSV traz as peças de vidro e a película de cada compra.
+  const csv = await page.request.get("/api/exportar/compras?aba=todas&busca=E2E%20Fornecedor");
+  expect(csv.status()).toBe(200);
+  const texto = await csv.text();
+  expect(texto).toContain("Peças de vidro");
+  expect(texto).toContain("Película (R$)");
 });

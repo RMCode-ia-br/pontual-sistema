@@ -7,7 +7,7 @@ import type { UsuarioSessao } from "@/lib/auth/sessao";
 import { criarClientePrisma } from "@/lib/db/criar-cliente";
 import { abrirReposicaoDeVidro, atualizarCompra, cancelarCompra, criarCompra, estornarRecebimento, fazerPedido, receberCompra, type EntradaDeCompra, type EntradaDeReposicao, type ItemDeCompraEntrada } from "@/modules/compras/servico";
 import { totalDaLinhaDeVidroCentavos, peliculaAposRetirarPecasCentavos, type ConferenciaDePecas } from "@/lib/dominio/vidro-compra";
-import { obterCompra } from "@/modules/compras/queries";
+import { lerFiltroDeCompras, listarCompras, obterCompra } from "@/modules/compras/queries";
 import { carregarCustoDaObra } from "@/modules/obras/queries-custo";
 import { carregarMateriaisDaObra } from "@/modules/obras/queries-materiais";
 
@@ -491,5 +491,22 @@ describe("conferência do recebimento peça a peça", () => {
     const l = await primeiraLinha(material.id);
     await expect(conferir(material.id, l.id, { certas: 1 })).rejects.toThrow(/só vale para linha de vidro por peça/);
     expect((await receber(material.id, l.id, 1_000)).status).toBe("RECEBIDO");
+  });
+});
+
+describe("lista de compras (e CSV): peças e película", () => {
+  it("a linha da lista traz as peças e a película do vidro, e o total já inclui a película; compra de material fica com zero", async () => {
+    const v = await criar([linha({ larguraMm: 1_501, pecas: 2, m2CobradoPecaMilesimos: 1_520, precoUnitarioCentavos: 10_000, peliculaCentavos: 5_000 }), linha({ larguraMm: 1_502, pecas: 3, m2CobradoPecaMilesimos: 1_000, precoUnitarioCentavos: 10_000, peliculaCentavos: 1_250 })], { fazerPedido: true });
+    const kit = await criar([item0()], { tipo: "MATERIAL", destino: "OBRA", projetoId: obraId, fazerPedido: true });
+    const lista = async (id: string) => {
+      const numero = (await prisma.compra.findUniqueOrThrow({ where: { id }, select: { numero: true } })).numero;
+      const { linhas } = await listarCompras(lerFiltroDeCompras({ aba: "todas", busca: `C-${numero}` }), DIA, 50);
+      return linhas.find((x) => x.id === id)!;
+    };
+    const dv = await lista(v.id);
+    expect(dv).toMatchObject({ tipo: "VIDRO", pecasDeVidro: 5, peliculaCentavos: 6_250, itens: 2, itensSemPreco: 0 });
+    // 2 × 1,520 m² × R$ 100,00 + R$ 50,00 = 354,00 e 3 × 1,000 m² × R$ 100,00 + R$ 12,50 = 312,50.
+    expect(dv.totalCentavos).toBe(35_400 + 31_250);
+    expect(await lista(kit.id)).toMatchObject({ tipo: "MATERIAL", pecasDeVidro: 0, peliculaCentavos: 0, totalCentavos: 8_000 });
   });
 });
